@@ -370,57 +370,68 @@ Live adapters must declare pagination, consistency, inference, timeout, and samp
 
 ## Implementation status
 
-All five phases are implemented. Phase 5 ships one generic SPARQL adapter; other stores plug in through a small protocol and are deliberately not bundled.
+All five phases are implemented, and so are the metric families the first pass left out (identity and linkage, adoption summaries, property population details). Phase 5 ships one generic SPARQL adapter; other stores plug in through a small protocol and are deliberately not bundled. Every emitted key is documented in [`metric-catalog.md`](metric-catalog.md) with its definition, interpretation, non-interpretation and the decision it informs; a test fails when a key has no row. A worked run on real data is in [`examples/foaf-card.md`](examples/foaf-card.md).
 
 ```
 ontolint-profile population --ontology onto.ttl (--data data.ttl | --sparql ENDPOINT) \
     [--reasoning none|rdfs] [--format json|text] [--no-terms] [--include-deprecated] \
-    [--shapes shapes.ttl] [--manifest manifest.json] [--source-map GRAPH=SOURCE ...]
+    [--base-iri IRI] [--ontology-base-iri IRI] \
+    [--shapes shapes.ttl] [--manifest manifest.json] [--source-map GRAPH=SOURCE ...] \
+    [--source-system S] [--tenant T] [--pipeline-version V] [--dataset-version V] \
+    [--time-window-start ISO] [--time-window-end ISO] \
+    [--top-k N] [--terms-offset N] [--terms-limit N] [--abstract-term IRI ...] \
+    [--identity] [--identifier-property IRI ...] [--fingerprint-property IRI ...] [--local-authority AUTH ...]
 ontolint-profile diff before.json after.json [--force]
 ontolint-profile regression p1.json p2.json p3.json ...
 ```
 
-Exit codes: `0` success, `2` usage or input error (reported on stderr as `error: ...`, never a traceback), `3` `diff` found the profiles not comparable. Optional report sections (`shapes`, `provenance`, `manifest`) are `null` when not requested, never an empty object.
+Exit codes: `0` success, `2` usage or input error (reported on stderr as `error: ...`, never a traceback), `3` `diff` found the profiles not comparable. Optional report sections (`shapes`, `provenance`, `manifest`, `identity`) are `null` when not requested, never an empty object.
 
-Output schema version: `1`. Adding keys is compatible; removing or renaming a key, or changing its meaning, bumps the version.
+### Schema version
 
-### Phase 1 (done)
+Output schema version: `2`. Adding keys is compatible; removing or renaming a key, or changing its meaning, bumps the version. Version 2 changed one meaning: when the ontology has unresolved `owl:imports`, an assertion whose predicate has no declared domain or range used to be `not_applicable` and is now `not_evaluable_unresolved_imports`, because the constraint may live in an import that was not followed. `diff` refuses to compare profiles of different schema versions.
 
-- `context`: ontology and dataset identifier, sha256 of the file bytes, format, profiler and schema version, observation time (injected, never read inside the profiler), reasoning mode, data status, unresolved `owl:imports` (listed, never fetched), sample (`null`), completeness.
-- `graph`: triples, subjects, predicates, objects, typed and untyped entity counts and rates, object-kind split, literal-to-resource and blank-node ratios, self-loops, in and out degree distributions with a p99 hub threshold.
-- `terms`: per class and per property inventory with counts, status, deprecation, cardinality tails, datatype and language distributions.
+### What a profile contains
 
-### Phase 2 (done)
+- `context`: ontology and dataset identifier, sha256 of the file bytes, format, version (the ontology's `owl:versionIRI` or `owl:versionInfo`; the dataset's as supplied), the base IRI used and whether it was supplied, profiler and schema version, observation time (injected, never read inside the profiler), source system, tenant, pipeline version and time window (each only as supplied, never invented), reasoning mode, data status, unresolved `owl:imports` (listed, never fetched), sample, completeness, named-graph scope, whether blank nodes and provenance were retained, and for a live source the full snapshot declaration.
+- `graph`: triples, entities, object kinds, typed and untyped rates, degree distributions with a p99 hub threshold, self-loops, weakly connected components, asserted and inferred triple counts, named-graph count, and `relative_iri_count`. Isomorphic subgraph detection is reported as `not_evaluable`.
+- `terms`: one record per class and property: counts, usage rate and its denominator, status, eligibility, deprecated, abstract and annotation-only flags, declared types, the sources that observed it (when named graphs are attributed), and for properties cardinality tails, zero-value rate against a single declared domain, object uniqueness, object namespaces, self-loops, subject and object type distributions, inverse and reciprocal usage, datatypes and languages.
+- `adoption`, `top_terms`, `terms_page`: adoption by term and by volume over an explicit eligible set, never-observed terms, terms seen only in metadata; a top-k summary and paging of the inventory. These are computed from the full inventory, so they do not change when terms are paged or omitted.
+- `semantic`: domain and range, literals, hierarchy and `reasoning_sensitivity` (below).
+- `shapes`, `provenance`, `manifest`, `identity`: present only when requested.
 
-- `semantic.mode`: `asserted` (default) or `rdfs`. `rdfs` adds `rdfs:subClassOf` closure only. `rdfs:subPropertyOf` closure is implemented in `reasoning.py` but is not applied to property counts or domain/range.
-- `semantic.domain_range`: compatible, incompatible, unknown, not applicable and not evaluable counts for `domain` and `range`, with rates over the applicable assertions, per-property breakdowns, and up to 100 sample violations.
-- `semantic.literals`: invalid lexical forms, unevaluable datatypes, language-tag shape and coverage, empty and whitespace-only strings, length distribution, per-property datatype drift.
-- `semantic.hierarchy`: class depth, leaf classes, classes per entity, multi-typing, generic-type usage, hierarchy coverage, disjointness co-occurrence.
-- Term records carry `inferred_count`. A class observed only through inference keeps `assertion_count: 0` and status `not_observed`: inferred is not adopted.
+### Phases 1 and 2
 
-### Phase 3 (done)
+Snapshot description and semantic profiling, as in the phase list above. `semantic.mode` is `asserted` (default) or `rdfs`; `rdfs` adds `rdfs:subClassOf` closure. `rdfs:subPropertyOf` closure is implemented in `reasoning.py` but is not applied to property counts or to domain and range. A class observed only through inference keeps `assertion_count: 0` and status `not_observed`: inferred is not adopted.
 
-- **Named graphs.** TriG, N-Quads and TriX inputs keep their graphs. The main profile covers the union, `context.named_graph_scope` becomes `named_graphs`, and a `provenance` section profiles each graph and each source separately. A graph with no `--source-map` entry is `unattributed`; a source is never guessed from a graph name.
-- **Per-source comparison.** Every number is computed from that source's graphs alone, not from the pooled graph. A term absent from a source is listed under `missing_from`, never marked invalid.
-- **SHACL.** `--shapes` profiles the data against the shapes with pyshacl (no inference, no imports followed, no advanced features). Targets are resolved by the profiler so that a shape with zero targets is reported `not_observed` rather than conforming, and shape coverage drops accordingly. Shapes using `sh:sparql`, `sh:target`, `sh:rule` or `sh:js` are `not_evaluable` and listed under `skipped_constraints`. A malformed shapes graph yields an `error` string and `not_evaluable` shapes, not a traceback. `sh:severity` on a node shape does not propagate to its property shapes.
-- **Pipeline manifests.** `--manifest` takes telemetry from the pipeline, validates it strictly (negative counts and `accepted + rejected > read` are rejected), and reports acceptance, rejection, partial-mapping and zero-triple rates. Missing fields stay `null`, never `0`. These numbers come only from the manifest and are never inferred from the graph. When named graphs are present the manifest's `triples_generated` is reconciled with the observed triples per source. A difference is reported as `relation: delta_nonzero`; it is an observation, not a verdict.
+`semantic.reasoning_sensitivity` was added after running the tool on real data (FOAF and a FOAF card): in asserted mode a node typed `foaf:Person` using `foaf:mbox`, whose domain is `foaf:Agent`, is reported incompatible because the hierarchy is not applied, although it is not a violation. Domain and range are therefore evaluated under both regimes whichever mode was requested, and the profile reports how many incompatible results subclass reasoning resolves. It is `not_applicable` when the ontology declares no subclass axiom.
 
-### Phase 4 (done)
+### Phase 3
 
-- `diff` refuses to compare profiles that are not comparable (different schema version, reasoning mode, data status, completeness, named-graph scope, import handling or sample) unless `--force` is given, and says why. Changed ontology or dataset digests are warnings and drive attribution.
-- Attribution says which of ontology, dataset, mapper, inference configuration and sample changed, using only context fields. `unknown` means a digest or version is missing; a numeric change is never attributed further. The mapper is always `unknown` until profiles carry a `pipeline_version`.
-- Growth, new and unused terms, newly undeclared terms, datatype and language drift, rate deltas, and term churn (added, removed, Jaccard) are reported. Entity churn, update and deletion rates, and freshness are reported as `not_evaluable`: a profile does not contain entity sets, so they cannot be derived and are not estimated.
-- `regression` runs consecutive diffs over an ordered series and lists every non-comparable adjacent pair instead of skipping it. Change points use a median/MAD z-score over the preceding window, computed per comparable segment so a window never spans a gap. The detector is deliberately simple and can flag consecutive points after a level shift until the window absorbs it.
+- **Named graphs.** TriG, N-Quads and TriX inputs keep their graphs. The main profile covers the union, and a `provenance` section profiles each graph and each source separately. A graph with no `--source-map` entry is `unattributed`; a source is never guessed from a graph name. Every number is computed from that source's graphs alone, including domain and range, literal quality and datatype use; a term absent from a source is listed under `missing_from`, never marked invalid. Datatype drift is reported only where the dominant datatype differs between sources.
+- **SHACL.** `--shapes` profiles the data with pyshacl (no inference, no imports, no advanced features). A shape with zero targets is `not_observed`, never conforming. Shapes using `sh:sparql`, `sh:target`, `sh:rule` or `sh:js` are `not_evaluable`. Missing-property, invalid-value and excess-value rates are over distinct target nodes. `sh:severity` on a node shape does not propagate to its property shapes.
+- **Pipeline manifests.** `--manifest` takes telemetry from the pipeline and validates it strictly: negative counts, `accepted + rejected > read` and more zero-triple records than accepted ones are rejected. Missing fields stay `null`, never `0`. Mapping coverage is the share of records read that were accepted and produced at least one triple. These numbers come only from the manifest and are never inferred from the graph. With named graphs, `triples_generated` is reconciled with the observed triples per source; a difference is reported as `delta_nonzero`, an observation and not a verdict.
 
-### Phase 5 (done)
+### Phase 4
 
-- `--sparql ENDPOINT` fetches a SPARQL 1.1 endpoint into a local snapshot, which the same profiler then reads. GraphDB and RDF4J repositories are plain SPARQL endpoints; `rdf4j_repository_url` and `graphdb_repository_url` build their URLs. Neo4j and other non-SPARQL stores are intentionally not bundled and plug in by implementing `SnapshotAdapter.fetch()`.
-- The fetch is declared in `context.snapshot`: pagination (method, page size, pages fetched), consistency (`none_guaranteed` for paged reads of a mutable store), inference as declared by the caller (`unknown` by default), timeout, sampling, completeness (`complete`, `partial`, `sampled` or `truncated`), named graph, start and end time. `context.completeness` and `context.sample` follow it, and a live source has no byte digest (`dataset.digest` is `null`).
-- A failed page raises an error; a partial graph is returned only with `--sparql-allow-partial`, and is then labelled `partial`. Hitting `--sparql-max-pages` is `truncated`; `--sparql-limit` is `sampled`.
-- Credentials: userinfo in the URL is sent as a Basic header and removed from everything that is declared or reported. A bearer or other `Authorization` value can be supplied through the `ONTOLINT_SPARQL_AUTHORIZATION` environment variable, which keeps it out of the process list. Headers never appear in the declaration or in error messages.
-- Redirects are refused. urllib would replay the request headers, including credentials, to the redirect target, so the adapter fails with a message naming the target and asks for the final endpoint URL.
-- `--sparql-graph` rejects characters that are not valid in an IRI rather than escaping them, so the value cannot alter the query.
-- Blank-node labels are not stable across pages, so a fetch that contains blank nodes carries an explicit warning in the declaration.
+- `diff` refuses to compare profiles that are not comparable (schema version, reasoning mode, data status, completeness, named-graph scope, import handling or sample) unless `--force`. Changed digests, source system, tenant, pipeline version or time window are warnings and drive attribution, which names which of ontology, dataset, mapper, inference configuration, sample, source system and tenant changed, using only context fields. A numeric change is never attributed further.
+- Growth, term movement, datatype and language drift, rate deltas, term churn and source drift (added and removed sources, triple share, undeclared-class and domain-violation deltas) are reported. When either profile's term inventory was paged or omitted, every term-level section is `not_evaluable` instead of reading the missing terms as removed. Entity churn, update and deletion rates, freshness and stale-data rate are `not_evaluable`: a profile holds no entity sets or source timestamps.
+- `regression` runs consecutive diffs over an ordered series, lists every non-comparable pair instead of skipping it, detects change points per comparable segment (median/MAD), and reports a per-term history: first and last sighting, gaps, terms that became unused or reappeared.
+
+### Phase 5
+
+- `--sparql ENDPOINT` fetches a SPARQL 1.1 endpoint into a local snapshot that the same profiler reads. GraphDB and RDF4J repositories are plain SPARQL endpoints. Neo4j and other non-SPARQL stores are intentionally not bundled and plug in by implementing `SnapshotAdapter.fetch()`.
+- The fetch is declared in `context.snapshot`: pagination, consistency (`none_guaranteed` for paged reads of a mutable store), inference as declared by the caller (`unknown` by default), timeout, sampling, completeness (`complete`, `partial`, `sampled` or `truncated`), named graph, and start and end time. A live source has no byte digest.
+- A failed page raises an error; a partial graph is returned only with `--sparql-allow-partial` and is labelled `partial`.
+- Credentials in the endpoint URL are sent as a Basic header and removed from everything reported. An `Authorization` value can come from `ONTOLINT_SPARQL_AUTHORIZATION`, which keeps it out of the process list. Redirects are refused, because urllib would replay the request headers to the new target. `--sparql-graph` rejects characters that are not valid in an IRI instead of escaping them. A fetch that contains blank nodes carries a warning, because their labels are not stable across pages.
+
+### Identity and linkage
+
+`--identity` adds `owl:sameAs` count and reciprocity, the external-link rate against an explicit list of local authorities (reported in `links.local_authorities`), orphan nodes, dangling local references, URI normalization collisions, namespace-migration candidates, blank-node reuse and functional-property conflicts. Duplicate identifiers and fingerprint duplicates need `--identifier-property` and `--fingerprint-property` and are `not_evaluable` without them. Authorities are normalized before they are compared, and credentials in an IRI never reach the report. **Broken external links are `not_evaluable` and will stay so**: finding them means dereferencing URLs taken from untrusted data, and the profiler never opens a connection for that; a test asserts it.
+
+### Relative IRIs
+
+Every input is parsed against an explicit base. rdflib would otherwise resolve a relative Turtle IRI against the current directory as a `file://` URI (so the profile depended on where the tool was run, and local paths leaked into the report) and leave a relative RDF/XML reference as it is. With no `--base-iri`, a fixed placeholder on the reserved `.invalid` host is used, `graph.relative_iri_count` counts the affected IRIs, and the text report says what to do. The count is `null` once a base is supplied, because the IRIs were resolved before they could be counted.
 
 ### Semantic choices
 
@@ -428,31 +439,35 @@ Output schema version: `1`. Adding keys is compatible; removing or renaming a ke
 - With several constraints on one property, any definite violation gives `incompatible`; otherwise any unevaluable constraint (for example a blank-node restriction) gives `not_evaluable`; otherwise an untyped node gives `unknown`; otherwise `compatible`.
 - `rdfs:Resource` and `owl:Thing` accept any resource, including untyped ones.
 - A literal against a class range is incompatible. A resource against a datatype range is incompatible.
-- Datatype ranges match the exact datatype. There is no XSD subtype derivation, so an `xsd:integer` literal does not satisfy `xsd:decimal`. Some conforming data will be reported as incompatible until derivation is added.
+- Datatype ranges match the exact datatype. There is no XSD subtype derivation, so an `xsd:integer` literal does not satisfy `xsd:decimal`.
 - A plain literal is `xsd:string`. A language-tagged literal is `rdf:langString`.
-- A literal with an unknown datatype is `unevaluable`, never invalid.
+- A literal with an unknown datatype is unevaluable, never invalid. Well-formedness of numbers and date-times is decided by the profiler's own checks, not by rdflib.
 - `rdf:type` triples are excluded from property and literal statistics.
-- Deprecated terms (`owl:deprecated true`) are excluded from the `unused_*` lists unless `--include-deprecated` is given. They are still listed in `terms` with `deprecated: true`.
+- Deprecated terms (`owl:deprecated true`) and terms passed with `--abstract-term` are excluded from the `unused_*` lists and from the eligible set; `--include-deprecated` puts deprecated ones back. `adoption_rate_by_volume` counts all usage of declared terms, because volume measures usage and eligibility governs only the unused lists.
 - Rates whose denominator is zero are `null`, never `0`.
 
 ### Known limitations
 
 - Disjointness co-occurrence is a lower bound under `asserted`, because inferred types are not visible.
-- The language-tag check is a shape check, not registry validation. rdflib rejects malformed tags at parse time, so `language_tag_invalid_count` is rarely non-zero on parsed files.
-- Zero-value rates for properties are not reported. They need a defined applicable population, which depends on domain evaluation per class.
-- The whole graph is held in memory, including for live sources, which are paged into a local graph. Very large stores need `--sparql-limit` sampling; a streaming profiler is not implemented.
-- Paged LIMIT/OFFSET reads of a store that is being written to can miss or repeat triples. The declaration says `none_guaranteed`; use a quiet store or a snapshot-isolated endpoint for a regression baseline.
-- Operational metrics (section 11 of this document: query latency, index usage, storage cost) are not implemented. They need database-specific telemetry and belong in optional adapters, and a snapshot profile must not be read as operational behaviour.
-- Identity and linkage (section 8) is not implemented beyond what falls out of the per-source comparison.
-- Property `inferred_count` is always `0`.
+- With unresolved imports every domain and range result is provisional: it covers only the constraints in the ontology provided.
+- The language-tag check is a shape check, and rdflib rejects malformed tags at parse time, so `language_tag_invalid_count` is rarely non-zero on parsed files.
+- The whole graph is held in memory, including for live sources, which are paged into a local graph. Measured on a synthetic 100,000-triple graph: about 4 seconds for a profile and about 6 with `--identity` (reading the file with rdflib is a large share of that). Time grows roughly linearly, but nothing here is streaming, so very large stores need `--sparql-limit` sampling. A streaming profiler is not implemented.
+- Paged LIMIT/OFFSET reads of a store that is being written to can miss or repeat triples. The declaration says `none_guaranteed`.
+- Property `inferred_count` is always `0`: `rdfs:subPropertyOf` is not applied.
+- Per-tenant and per-time distributions are not computed inside one profile. Profile each tenant or window separately (the context records both) and compare with `diff` and `regression`.
+- Operational metrics (family 11: query latency, index usage, storage cost) are not implemented. They need database telemetry and belong in optional adapters; a snapshot profile must not be read as operational behaviour.
+- Isomorphic or duplicate subgraph counts are not implemented.
+- Several keys duplicate or complement one another (`data_triples` and `graph.triples`, `untyped_entity_rate` and `typed_entity_rate`), and some are constants or placeholders. They are listed, with the reason each exists, in the catalog's "Metrics with no direct decision" section, together with 25 smaller inconsistencies found while documenting every key.
 
-### Acceptance criteria still open
+### Acceptance criteria
 
-The synthetic-test criterion is met for every Phase 1 and 2 metric. These are not yet met, so the schema should be treated as provisional:
+Criteria 1 to 6 (definition, numerator and denominator, scope, asserted versus inferred, missing-data behaviour, synthetic test) hold for every metric.
 
-- a real-data example for each metric (criterion 7);
-- a stability assessment across repeated runs on different serializations of the same graph (criterion 8). Output is deterministic for a fixed input and clock, but digests change when bytes change even if the graphs are isomorphic;
-- a written interpretation and non-interpretation for each metric (criterion 9).
+- **7, real-data example:** met for one document pair, FOAF and a FOAF card ([`examples/foaf-card.md`](examples/foaf-card.md)). It found two real bugs. One example is thin evidence; the metrics that depend on named graphs, shapes, manifests and live sources have been exercised on synthetic data only.
+- **8, stability:** `tests/test_stability.py` checks that a profile is identical across serializations, triple order and blank-node labels, and the real example repeats it on real data. Digests still differ for isomorphic graphs serialized differently, by design: they identify bytes.
+- **9 and 10, interpretation and decision:** every emitted key has a row in [`metric-catalog.md`](metric-catalog.md), and `tests/test_metric_catalog.py` fails when a key has none or a row has an empty cell. The test cannot judge whether the text is good. The catalog lists the keys for which no decision could honestly be named, so they can be demoted or removed.
+
+The schema is therefore still best treated as provisional: it has met these criteria on one real dataset.
 
 ## Explicit non-goals
 
