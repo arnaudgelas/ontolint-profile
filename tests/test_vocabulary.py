@@ -101,9 +101,10 @@ def test_property_values_per_subject_distribution_shows_the_tail() -> None:
     assert p["single_value_subject_count"] == 49
 
 
-def test_zero_value_rate_is_not_reported_without_an_applicable_population() -> None:
+def test_zero_value_rate_is_null_without_an_applicable_population() -> None:
     p = _terms(profile_population(graph((EX.p, RDF.type, RDF.Property)), graph((EX.a, EX.p, EX.b))), "property")
-    assert "zero_value_rate" not in p[str(EX.p)]  # needs domain evaluation (Phase 2)
+    assert p[str(EX.p)]["zero_value_rate"] is None  # no declared domain, so no population to measure against
+    assert p[str(EX.p)]["zero_value_applicability"] == "not_applicable"
 
 
 def test_datatype_and_language_distribution() -> None:

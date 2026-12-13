@@ -1,0 +1,223 @@
+"""Pure helpers for the core population metrics.
+
+Everything here is a function of already-parsed graphs and never mutates them.
+Every pass is near-linear in the number of triples.
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from rdflib import RDF, RDFS, Graph, Literal, URIRef
+from rdflib.namespace import OWL
+from rdflib.term import Node
+
+from .stats import summarize
+
+TOP_N = 10
+NEVER_OBSERVED_CAP = 100
+
+
+def ratio(numerator: int, denominator: int) -> float | None:
+    """A rate is undefined (``None``) when its denominator is empty; never 0."""
+    return numerator / denominator if denominator else None
+
+
+def ontology_version(ontology: Graph) -> str | None:
+    """``owl:versionIRI`` of the ontology, else ``owl:versionInfo``; the smallest string if several."""
+    nodes = set(ontology.subjects(RDF.type, OWL.Ontology))
+    iris = sorted(str(o) for n in nodes for o in ontology.objects(n, OWL.versionIRI) if isinstance(o, URIRef))
+    if iris:
+        return iris[0]
+    infos = sorted(str(o) for n in nodes for o in ontology.objects(n, OWL.versionInfo) if isinstance(o, Literal))
+    return infos[0] if infos else None
+
+
+def connected_components(data: Graph) -> dict[str, Any]:
+    """Weakly connected components over IRI/blank nodes joined by non-``rdf:type`` resource triples.
+
+    Nodes are subjects and resource objects of non-type triples. A subject with only type or literal
+    triples is a singleton; classes reached only as ``rdf:type`` objects are not nodes.
+    """
+    parent: dict[Node, Node] = {}
+
+    def find(node: Node) -> Node:
+        root = node
+        while parent[root] != root:
+            root = parent[root]
+        while parent[node] != root:
+            parent[node], node = root, parent[node]
+        return root
+
+    for subject, predicate, obj in data:
+        parent.setdefault(subject, subject)
+        if predicate == RDF.type or isinstance(obj, Literal):
+            continue
+        parent.setdefault(obj, obj)
+        a, b = find(subject), find(obj)
+        if a != b:
+            parent[a] = b
+    sizes = Counter(find(node) for node in parent)
+    values = list(sizes.values())
+    return {
+        "count": len(values),
+        "largest_size": max(values) if values else None,
+        "size_distribution": summarize(values),
+    }
+
+
+def namespace_of(iri: str) -> str:
+    """The IRI up to and including the last ``#`` or ``/``; the whole IRI when it has neither."""
+    cut = max(iri.rfind("#"), iri.rfind("/"))
+    return iri[: cut + 1] if cut >= 0 else iri
+
+
+def _top(counter: Counter[str], key: str) -> tuple[list[dict[str, Any]], int]:
+    ranked = sorted(counter.items(), key=lambda item: (-item[1], item[0]))
+    return [{key: k, "count": c} for k, c in ranked[:TOP_N]], sum(c for _, c in ranked[TOP_N:])
+
+
+def type_distribution(
+    nodes: Iterable[Node], types: Mapping[Node, frozenset[URIRef]], *, count_literals: bool
+) -> dict[str, Any]:
+    """Per-assertion type distribution; a multi-typed node adds one count to each of its classes."""
+    classes: Counter[str] = Counter()
+    untyped = literal = 0
+    for node in nodes:
+        if isinstance(node, Literal):
+            literal += 1
+        elif not types.get(node):
+            untyped += 1
+        else:
+            classes.update(str(c) for c in types[node])
+    top, other = _top(classes, "class")
+    result: dict[str, Any] = {"classes": top, "untyped": untyped, "other": other}
+    if count_literals:
+        result["literal"] = literal
+    return result
+
+
+class PropertyAnalyzer:
+    """Per-property metrics that need the type index, the ontology axioms or reciprocal lookups."""
+
+    def __init__(self, ontology: Graph, data: Graph, types: Mapping[Node, frozenset[URIRef]]) -> None:
+        self._ontology = ontology
+        self._data = data
+        self._types = types
+        self._pairs: defaultdict[URIRef, list[tuple[Node, Node]]] = defaultdict(list)
+        for subject, predicate, obj in data:
+            if predicate != RDF.type and isinstance(predicate, URIRef):
+                self._pairs[predicate].append((subject, obj))
+        self._members: defaultdict[URIRef, set[Node]] = defaultdict(set)
+        for subject, classes in types.items():
+            for cls in classes:
+                self._members[cls].add(subject)
+
+    def analyze(self, term: URIRef, subjects_with_values: Iterable[Node]) -> dict[str, Any]:
+        pairs = self._pairs.get(term, [])
+        return {
+            **self._zero_value(term, subjects_with_values),
+            "object_uniqueness_rate": ratio(len({o for _, o in pairs}), len(pairs)),
+            **self._namespaces(pairs),
+            **self._self_loops(pairs),
+            "subject_types": type_distribution((s for s, _ in pairs), self._types, count_literals=False),
+            "object_types": type_distribution((o for _, o in pairs), self._types, count_literals=True),
+            "inverse": self._inverse(term, pairs),
+        }
+
+    def _zero_value(self, term: URIRef, valued: Iterable[Node]) -> dict[str, Any]:
+        domains = list(self._ontology.objects(term, RDFS.domain))
+        result: dict[str, Any] = {
+            "zero_value_applicability": "not_applicable",
+            "domain_subject_count": None,
+            "zero_value_subject_count": None,
+            "zero_value_rate": None,
+        }
+        if not domains:
+            return result
+        if len(domains) != 1 or not isinstance(domains[0], URIRef):
+            result["zero_value_applicability"] = "not_evaluable"
+            return result
+        members = self._members.get(domains[0], set())
+        zero = len(members.difference(valued))
+        result.update(
+            zero_value_applicability="applicable",
+            domain_subject_count=len(members),
+            zero_value_subject_count=zero,
+            zero_value_rate=ratio(zero, len(members)),
+        )
+        return result
+
+    @staticmethod
+    def _namespaces(pairs: list[tuple[Node, Node]]) -> dict[str, Any]:
+        counts = Counter(namespace_of(str(o)) for _, o in pairs if isinstance(o, URIRef))
+        top, other = _top(counts, "namespace")
+        return {"object_namespaces": top, "object_namespaces_other": other}
+
+    @staticmethod
+    def _self_loops(pairs: list[tuple[Node, Node]]) -> dict[str, Any]:
+        resources = sum(1 for _, o in pairs if not isinstance(o, Literal))
+        loops = sum(1 for s, o in pairs if s == o and not isinstance(o, Literal))
+        return {"self_loop_count": loops, "self_loop_rate": ratio(loops, resources)}
+
+    def _inverse(self, term: URIRef, pairs: list[tuple[Node, Node]]) -> dict[str, Any] | None:
+        inverses = {o for o in self._ontology.objects(term, OWL.inverseOf) if isinstance(o, URIRef)}
+        inverses |= {s for s in self._ontology.subjects(OWL.inverseOf, term) if isinstance(s, URIRef)}
+        if (term, RDF.type, OWL.SymmetricProperty) in self._ontology:
+            inverses.add(term)
+        if not inverses:
+            return None
+        reciprocal = sum(
+            1 for s, o in pairs if not isinstance(o, Literal) and any((o, inv, s) in self._data for inv in inverses)
+        )
+        return {
+            "inverse_of": sorted(str(i) for i in inverses),
+            "inverse_assertion_count": sum(len(self._pairs.get(i, ())) for i in inverses),
+            "reciprocal_count": reciprocal,
+            "reciprocal_rate": ratio(reciprocal, len(pairs)),
+        }
+
+
+def _kind_adoption(records: list[dict[str, Any]], *, include_deprecated: bool) -> dict[str, Any]:
+    declared = [r for r in records if r["declared"]]
+    eligible = [r for r in declared if r["eligible"]]
+    observed = [r for r in eligible if r["assertion_count"] > 0]
+    never = sorted(r["term"] for r in eligible if r["assertion_count"] == 0)
+    total = sum(r["assertion_count"] for r in records)
+    declared_volume = sum(r["assertion_count"] for r in declared)
+    return {
+        "eligible_declared": len(eligible),
+        "observed_declared": len(observed),
+        "adoption_rate_by_term": ratio(len(observed), len(eligible)),
+        "adoption_rate_by_volume": ratio(declared_volume, total),
+        "never_observed": {
+            "count": len(never),
+            "terms": never[:NEVER_OBSERVED_CAP],
+            "truncated": len(never) > NEVER_OBSERVED_CAP,
+        },
+        "observed_only_in_metadata": sum(1 for r in eligible if r["observed_only_in_metadata"]),
+        "excluded_deprecated": 0 if include_deprecated else sum(1 for r in declared if r["deprecated"]),
+        "excluded_abstract": sum(1 for r in declared if r["abstract"]),
+    }
+
+
+def adoption(records: Iterable[dict[str, Any]], *, include_deprecated: bool) -> dict[str, Any]:
+    """Vocabulary adoption from the full term inventory (never from a page of it)."""
+    everything = list(records)
+    return {
+        key: _kind_adoption([r for r in everything if r["kind"] == kind], include_deprecated=include_deprecated)
+        for kind, key in (("class", "classes"), ("property", "properties"))
+    }
+
+
+def top_terms(records: Iterable[dict[str, Any]], top_k: int) -> dict[str, list[dict[str, Any]]]:
+    """Top-k observed terms per kind by assertion count desc, then term asc."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    everything = list(records)
+    for kind, key in (("class", "classes"), ("property", "properties")):
+        observed = [r for r in everything if r["kind"] == kind and r["assertion_count"] > 0]
+        observed.sort(key=lambda r: (-r["assertion_count"], r["term"]))
+        out[key] = [{"term": r["term"], "assertion_count": r["assertion_count"]} for r in observed[:top_k]]
+    return out

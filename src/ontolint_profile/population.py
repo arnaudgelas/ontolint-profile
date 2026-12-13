@@ -23,11 +23,13 @@ from rdflib import RDF, RDFS, BNode, Graph, Literal, URIRef
 from rdflib.namespace import OWL
 from rdflib.term import Node
 
+from . import _population_extras as extras
 from ._version import SCHEMA_VERSION, __version__
 from .datatypes import profile_literals
 from .domain_range import evaluate_domain_range
 from .hierarchy import analyze_hierarchy
-from .reasoning import Mode, inferred_type_counts, type_index
+from .identity import IdentityConfig
+from .reasoning import Mode, inferred_type_counts, type_index, unresolved_imports
 from .stats import percentile, summarize
 
 _PROPERTY_TYPES = frozenset(
@@ -55,6 +57,7 @@ class InputInfo:
     identifier: str | None = None
     digest: str | None = None
     format: str | None = None
+    version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,11 @@ class ObservationContext:
     completeness: str = "complete_input"
     sample: dict[str, Any] | None = None
     snapshot: dict[str, Any] | None = None
+    source_system: str | None = field(default=None, kw_only=True)
+    tenant: str | None = field(default=None, kw_only=True)
+    pipeline_version: str | None = field(default=None, kw_only=True)
+    time_window: tuple[datetime | None, datetime | None] | None = field(default=None, kw_only=True)
+    named_graph_count: int = field(default=1, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -80,6 +88,16 @@ class ProfileOptions:
     shapes_path: Path | None = None
     manifest_path: Path | None = None
     source_map: Mapping[str, str] | None = None
+    abstract_terms: frozenset[str] = frozenset()
+    top_k: int = 10
+    terms_offset: int = 0
+    terms_limit: int | None = None
+    identity: IdentityConfig | None = None
+    source_system: str | None = None
+    tenant: str | None = None
+    pipeline_version: str | None = None
+    dataset_version: str | None = None
+    time_window: tuple[datetime | None, datetime | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -106,6 +124,10 @@ class PopulationProfile:
     shapes: dict[str, Any] | None = None
     provenance: dict[str, Any] | None = None
     manifest: dict[str, Any] | None = None
+    adoption: dict[str, Any] = field(default_factory=dict)
+    top_terms: dict[str, Any] = field(default_factory=dict)
+    terms_page: dict[str, Any] = field(default_factory=dict)
+    identity: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """Return stable JSON-compatible data."""
@@ -262,6 +284,22 @@ def _status(*, declared: bool, observed: bool, excluded: bool) -> str:
     return "excluded_by_scope" if excluded else "not_observed"
 
 
+@dataclass(frozen=True)
+class _TermEnv:
+    scan: _Scan
+    ontology: Graph
+    declared_classes: set[URIRef]
+    declared_properties: set[URIRef]
+    deprecated: set[URIRef]
+    abstract: set[URIRef]
+    include_deprecated: bool
+    inferred: dict[URIRef, int]
+    analyzer: extras.PropertyAnalyzer
+
+    def excluded(self, term: URIRef) -> bool:
+        return term in self.abstract or (term in self.deprecated and not self.include_deprecated)
+
+
 def _class_term(term: URIRef, scan: _Scan, *, declared: bool, deprecated: bool, excluded: bool) -> dict[str, Any]:
     count = scan.class_assertions[term]
     return {
@@ -301,41 +339,54 @@ def _property_term(
     }
 
 
-def _term_inventory(
-    scan: _Scan,
-    declared: tuple[set[URIRef], set[URIRef]],
-    deprecated: set[URIRef],
-    include_deprecated: bool,
-    inferred: dict[URIRef, int],
-) -> tuple[dict[str, Any], ...]:
-    declared_classes, declared_properties = declared
+def _term_meta(term: URIRef, env: _TermEnv, *, declared: bool, count: int, is_property: bool) -> dict[str, Any]:
+    types = {t for t in env.ontology.objects(term, RDF.type) if isinstance(t, URIRef)}
+    in_data = term in env.scan.out_degree or term in env.scan.objects
+    return {
+        "eligible": not env.excluded(term),
+        "abstract": term in env.abstract,
+        "annotation_only": is_property and (types & _PROPERTY_TYPES) == {OWL.AnnotationProperty},
+        "declared_types": sorted(str(t) for t in types),
+        "sources": None,
+        "source_assertion_counts": None,
+        "observed_only_in_metadata": declared and count == 0 and in_data,
+    }
 
-    def excluded(term: URIRef) -> bool:
-        return term in deprecated and not include_deprecated
 
+def _class_record(term: URIRef, env: _TermEnv) -> dict[str, Any]:
+    declared = term in env.declared_classes
+    record = _class_term(
+        term, env.scan, declared=declared, deprecated=term in env.deprecated, excluded=env.excluded(term)
+    )
+    record["inferred_count"] = env.inferred.get(term, 0)
+    return {
+        **record,
+        "usage_rate": extras.ratio(record["distinct_entity_count"], len(env.scan.typed_subjects)),
+        "usage_denominator": "typed_subjects",
+        **_term_meta(term, env, declared=declared, count=record["assertion_count"], is_property=False),
+    }
+
+
+def _property_record(term: URIRef, env: _TermEnv) -> dict[str, Any]:
+    declared = term in env.declared_properties
+    stats = env.scan.properties.get(term)
+    record = _property_term(
+        term, stats, declared=declared, deprecated=term in env.deprecated, excluded=env.excluded(term)
+    )
+    return {
+        **record,
+        "usage_rate": extras.ratio(record["distinct_subject_count"], len(env.scan.out_degree)),
+        "usage_denominator": "subjects",
+        **_term_meta(term, env, declared=declared, count=record["assertion_count"], is_property=True),
+        **env.analyzer.analyze(term, stats.per_subject if stats else ()),
+    }
+
+
+def _term_inventory(env: _TermEnv) -> tuple[dict[str, Any], ...]:
     records = [
-        {
-            **_class_term(
-                term,
-                scan,
-                declared=term in declared_classes,
-                deprecated=term in deprecated,
-                excluded=excluded(term),
-            ),
-            "inferred_count": inferred.get(term, 0),
-        }
-        for term in declared_classes | set(scan.class_assertions) | set(inferred)
+        _class_record(term, env) for term in env.declared_classes | set(env.scan.class_assertions) | set(env.inferred)
     ]
-    records += [
-        _property_term(
-            term,
-            scan.properties.get(term),
-            declared=term in declared_properties,
-            deprecated=term in deprecated,
-            excluded=excluded(term),
-        )
-        for term in declared_properties | set(scan.properties)
-    ]
+    records += [_property_record(term, env) for term in env.declared_properties | set(env.scan.properties)]
     return tuple(sorted(records, key=lambda r: (r["kind"], r["term"])))
 
 
@@ -345,18 +396,35 @@ def _context_dict(ontology: Graph, context: ObservationContext, mode: Mode) -> d
         "schema_version": SCHEMA_VERSION,
         "profiler_version": __version__,
         "observed_at": observed_at.isoformat() if observed_at else None,
-        "ontology": asdict(context.ontology),
+        "ontology": {
+            **asdict(context.ontology),
+            "version": context.ontology.version or extras.ontology_version(ontology),
+        },
         "dataset": asdict(context.dataset),
         "reasoning": "none" if mode == "asserted" else mode,
         "data_status": "asserted" if mode == "asserted" else "asserted_and_inferred",
         "imports_followed": False,
-        "unresolved_imports": sorted(str(o) for o in _uris(ontology.objects(None, OWL.imports))),
+        "unresolved_imports": unresolved_imports(ontology),
         "named_graph_scope": context.named_graph_scope,
         "sample": context.sample,
         "completeness": context.completeness,
         "snapshot": context.snapshot,
         "excluded_predicates": [str(RDF.type)],
+        "source_system": context.source_system,
+        "tenant": context.tenant,
+        "pipeline_version": context.pipeline_version,
+        "time_window": _time_window(context.time_window),
+        "blank_nodes_retained": True,
+        "provenance_retained": context.named_graph_scope == "named_graphs",
+        "excluded_namespaces": [],
     }
+
+
+def _time_window(window: tuple[datetime | None, datetime | None] | None) -> dict[str, str | None] | None:
+    if window is None or window == (None, None):
+        return None
+    start, end = window
+    return {"start": start.isoformat() if start else None, "end": end.isoformat() if end else None}
 
 
 @contextmanager
@@ -374,13 +442,51 @@ def quiet_rdflib() -> Generator[None]:
 def _semantic(ontology: Graph, data: Graph, mode: Mode) -> dict[str, Any]:
     types = type_index(ontology, data, mode=mode)
     with quiet_rdflib():
-        literals = profile_literals(data)
+        literals = profile_literals(data, ontology=ontology)
     return {
         "mode": mode,
-        "domain_range": evaluate_domain_range(ontology, data, types),
+        "domain_range": evaluate_domain_range(
+            ontology, data, types, imports_unresolved=bool(unresolved_imports(ontology))
+        ),
         "literals": literals,
         "hierarchy": analyze_hierarchy(ontology, data, types),
     }
+
+
+def _resolve_options(
+    options: ProfileOptions | None, *, include_deprecated: bool, include_terms: bool, reasoning: Mode
+) -> ProfileOptions:
+    """``options`` wins over the legacy keywords, which stay for compatibility."""
+    resolved = options or ProfileOptions(
+        include_deprecated=include_deprecated, include_terms=include_terms, reasoning=reasoning
+    )
+    if resolved.reasoning not in ("asserted", "rdfs"):
+        raise ValueError(f"unsupported reasoning mode: {resolved.reasoning!r}")
+    if resolved.terms_offset < 0 or (resolved.terms_limit is not None and resolved.terms_limit < 0):
+        raise ValueError("terms_offset and terms_limit must not be negative")
+    if resolved.top_k < 0:
+        raise ValueError("top_k must not be negative")
+    return resolved
+
+
+def _graph_extras(scan: _Scan, data: Graph, context: ObservationContext, inferred: dict[URIRef, int]) -> dict[str, Any]:
+    return {
+        "named_graph_count": context.named_graph_count,
+        "asserted_triples": scan.triples,
+        "inferred_triples": sum(inferred.values()),
+        "connected_components": extras.connected_components(data),
+        "isomorphic_subgraphs": {
+            "status": "not_evaluable",
+            "reason": "isomorphic subgraph detection is not implemented",
+        },
+    }
+
+
+def _declared_class_entity_rate(scan: _Scan, declared_classes: set[URIRef]) -> float | None:
+    entities: set[Node] = set()
+    for cls in declared_classes:
+        entities |= scan.class_subjects.get(cls, set())
+    return extras.ratio(len(entities), len(scan.typed_subjects))
 
 
 def profile_population(  # noqa: PLR0913
@@ -391,19 +497,45 @@ def profile_population(  # noqa: PLR0913
     include_deprecated: bool = False,
     include_terms: bool = True,
     reasoning: Mode = "asserted",
+    options: ProfileOptions | None = None,
 ) -> PopulationProfile:
     """Build a descriptive population profile from two parsed RDF graphs.
 
-    Deprecated terms are excluded from the ``unused_*`` lists unless ``include_deprecated``.
+    Deprecated and abstract terms are excluded from the ``unused_*`` lists (deprecated ones unless
+    ``include_deprecated``). ``options``, when given, takes precedence over the legacy keywords.
+
+    Type distributions (``subject_types``/``object_types``) count assertions: a multi-typed node adds
+    one count to every class of its type set, so class counts may sum to more than the assertions.
+    ``inferred_triples`` is the number of (subject, class) type facts present only via the
+    ``rdfs:subClassOf`` closure (0 in asserted mode).
     """
-    if reasoning not in ("asserted", "rdfs"):
-        raise ValueError(f"unsupported reasoning mode: {reasoning!r}")
+    opts = _resolve_options(
+        options, include_deprecated=include_deprecated, include_terms=include_terms, reasoning=reasoning
+    )
+    mode = opts.reasoning
+    ctx = context or ObservationContext()
     declared_classes, declared_properties = _declared_terms(ontology)
     deprecated = _deprecated(ontology, declared_classes | declared_properties)
+    abstract = {URIRef(term) for term in opts.abstract_terms}
     scan = _scan(data)
     observed_classes = set(scan.class_assertions)
     observed_predicates = set(scan.properties)
-    skipped = set() if include_deprecated else deprecated
+    skipped = (set() if opts.include_deprecated else deprecated) | abstract
+    inferred = inferred_type_counts(ontology, data) if mode == "rdfs" else {}
+    env = _TermEnv(
+        scan=scan,
+        ontology=ontology,
+        declared_classes=declared_classes,
+        declared_properties=declared_properties,
+        deprecated=deprecated,
+        abstract=abstract,
+        include_deprecated=opts.include_deprecated,
+        inferred=inferred,
+        analyzer=extras.PropertyAnalyzer(ontology, data, type_index(ontology, data, mode=mode)),
+    )
+    inventory = _term_inventory(env)
+    limit = opts.terms_limit
+    page = inventory[opts.terms_offset : None if limit is None else opts.terms_offset + limit]
 
     return PopulationProfile(
         ontology_triples=len(ontology),
@@ -419,16 +551,19 @@ def profile_population(  # noqa: PLR0913
         unused_properties=_sorted_terms(declared_properties - observed_predicates - skipped),
         undeclared_classes=_sorted_terms(observed_classes - declared_classes),
         undeclared_predicates=_sorted_terms(observed_predicates - declared_properties),
-        context=_context_dict(ontology, context or ObservationContext(), reasoning),
-        graph=_graph_shape(scan),
-        terms=_term_inventory(
-            scan,
-            (declared_classes, declared_properties),
-            deprecated,
-            include_deprecated,
-            inferred_type_counts(ontology, data) if reasoning == "rdfs" else {},
-        )
-        if include_terms
-        else (),
-        semantic=_semantic(ontology, data, reasoning),
+        context=_context_dict(ontology, ctx, mode),
+        graph={**_graph_shape(scan), **_graph_extras(scan, data, ctx, inferred)},
+        terms=page if opts.include_terms else (),
+        semantic=_semantic(ontology, data, mode),
+        adoption={
+            **extras.adoption(inventory, include_deprecated=opts.include_deprecated),
+            "declared_class_entity_rate": _declared_class_entity_rate(scan, declared_classes),
+        },
+        top_terms=extras.top_terms(inventory, opts.top_k),
+        terms_page={
+            "total": len(inventory),
+            "offset": opts.terms_offset,
+            "limit": limit,
+            "returned": len(page) if opts.include_terms else 0,
+        },
     )

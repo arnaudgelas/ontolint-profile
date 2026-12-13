@@ -18,6 +18,7 @@ from collections import defaultdict
 from typing import Literal
 
 from rdflib import RDF, RDFS, Graph, URIRef
+from rdflib.namespace import OWL
 from rdflib.term import Node
 
 Mode = Literal["asserted", "rdfs"]
@@ -81,3 +82,8 @@ def inferred_type_counts(ontology: Graph, data: Graph) -> dict[URIRef, int]:
         for cls in classes - asserted.get(subject, frozenset()):
             counts[cls] += 1
     return dict(sorted(counts.items()))
+
+
+def unresolved_imports(ontology: Graph) -> list[str]:
+    """The ``owl:imports`` targets of the ontology. They are never fetched, so every one is unresolved."""
+    return sorted(str(o) for o in ontology.objects(None, OWL.imports) if isinstance(o, URIRef))
