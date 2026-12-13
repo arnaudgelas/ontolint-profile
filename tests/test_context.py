@@ -25,7 +25,7 @@ def _write(tmp_path: Path, ontology: str = ONTOLOGY, data: str = DATA) -> tuple[
 
 def test_file_profile_records_digests_of_file_bytes(tmp_path: Path) -> None:
     o, d = _write(tmp_path)
-    ctx = profile_files(o, d, observed_at=FIXED)["context"]  # type: ignore[index]
+    ctx = profile_files(o, d, observed_at=FIXED)["context"]
     assert ctx["ontology"]["digest"] == "sha256:" + hashlib.sha256(ONTOLOGY.encode()).hexdigest()
     assert ctx["dataset"]["digest"] == "sha256:" + hashlib.sha256(DATA.encode()).hexdigest()
     assert ctx["ontology"]["identifier"].endswith("o.ttl")
@@ -34,15 +34,15 @@ def test_file_profile_records_digests_of_file_bytes(tmp_path: Path) -> None:
 
 def test_digest_changes_when_data_changes(tmp_path: Path) -> None:
     o, d = _write(tmp_path)
-    before = profile_files(o, d, observed_at=FIXED)["context"]["dataset"]["digest"]  # type: ignore[index]
+    before = profile_files(o, d, observed_at=FIXED)["context"]["dataset"]["digest"]
     d.write_text(DATA + "<https://example.test/b> a <https://example.test/Person> .\n")
-    after = profile_files(o, d, observed_at=FIXED)["context"]["dataset"]["digest"]  # type: ignore[index]
+    after = profile_files(o, d, observed_at=FIXED)["context"]["dataset"]["digest"]
     assert before != after
 
 
 def test_context_declares_scope_explicitly(tmp_path: Path) -> None:
     o, d = _write(tmp_path)
-    ctx = profile_files(o, d, observed_at=FIXED)["context"]  # type: ignore[index]
+    ctx = profile_files(o, d, observed_at=FIXED)["context"]
     assert ctx["schema_version"] == SCHEMA_VERSION
     assert ctx["profiler_version"]
     assert ctx["observed_at"] == "2026-01-02T03:04:05+00:00"
@@ -60,8 +60,8 @@ def test_imports_are_declared_but_never_silently_followed(tmp_path: Path) -> Non
     ontology = ONTOLOGY + imports
     o, d = _write(tmp_path, ontology=ontology)
     profile = profile_files(o, d, observed_at=FIXED)
-    assert profile["context"]["imports_followed"] is False  # type: ignore[index]
-    assert profile["context"]["unresolved_imports"] == ["https://unreachable.invalid/x"]  # type: ignore[index]
+    assert profile["context"]["imports_followed"] is False
+    assert profile["context"]["unresolved_imports"] == ["https://unreachable.invalid/x"]
 
 
 def test_same_inputs_and_clock_give_identical_output(tmp_path: Path) -> None:

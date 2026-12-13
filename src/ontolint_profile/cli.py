@@ -24,6 +24,12 @@ def _parser() -> argparse.ArgumentParser:
     population.add_argument(
         "--include-deprecated", action="store_true", help="count deprecated terms in the unused-term lists"
     )
+    population.add_argument(
+        "--reasoning",
+        choices=("none", "rdfs"),
+        default="none",
+        help="'rdfs' adds subclass closure for domain/range and hierarchy; inferred data is reported separately",
+    )
     return parser
 
 
@@ -31,7 +37,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command != "population":
         return 2
-    options = ProfileOptions(include_deprecated=args.include_deprecated, include_terms=not args.no_terms)
+    options = ProfileOptions(
+        include_deprecated=args.include_deprecated,
+        include_terms=not args.no_terms,
+        reasoning="asserted" if args.reasoning == "none" else "rdfs",
+    )
     try:
         result = profile_files(args.ontology, args.data, format=args.format, options=options)
     except (OSError, ValueError, SyntaxError, ParserError) as error:

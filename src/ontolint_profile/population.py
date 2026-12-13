@@ -11,11 +11,15 @@ domain/range evaluation. Statuses therefore never include ``observed_invalid``.
 from __future__ import annotations
 
 import hashlib
+import logging
+import typing
 from collections import Counter, defaultdict
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 from rdflib import RDF, RDFS, BNode, Graph, Literal, URIRef
 from rdflib.namespace import OWL
@@ -23,6 +27,10 @@ from rdflib.term import Node
 from rdflib.util import guess_format
 
 from ._version import SCHEMA_VERSION, __version__
+from .datatypes import profile_literals
+from .domain_range import evaluate_domain_range
+from .hierarchy import analyze_hierarchy
+from .reasoning import Mode, inferred_type_counts, type_index
 from .stats import percentile, summarize
 
 _PROPERTY_TYPES = frozenset(
@@ -67,6 +75,7 @@ class ProfileOptions:
 
     include_deprecated: bool = False
     include_terms: bool = True
+    reasoning: Mode = "asserted"
 
 
 @dataclass(frozen=True)
@@ -89,6 +98,7 @@ class PopulationProfile:
     context: dict[str, Any] = field(default_factory=dict)
     graph: dict[str, Any] = field(default_factory=dict)
     terms: tuple[dict[str, Any], ...] = ()
+    semantic: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         """Return stable JSON-compatible data."""
@@ -285,7 +295,11 @@ def _property_term(
 
 
 def _term_inventory(
-    scan: _Scan, declared: tuple[set[URIRef], set[URIRef]], deprecated: set[URIRef], include_deprecated: bool
+    scan: _Scan,
+    declared: tuple[set[URIRef], set[URIRef]],
+    deprecated: set[URIRef],
+    include_deprecated: bool,
+    inferred: dict[URIRef, int],
 ) -> tuple[dict[str, Any], ...]:
     declared_classes, declared_properties = declared
 
@@ -293,14 +307,17 @@ def _term_inventory(
         return term in deprecated and not include_deprecated
 
     records = [
-        _class_term(
-            term,
-            scan,
-            declared=term in declared_classes,
-            deprecated=term in deprecated,
-            excluded=excluded(term),
-        )
-        for term in declared_classes | set(scan.class_assertions)
+        {
+            **_class_term(
+                term,
+                scan,
+                declared=term in declared_classes,
+                deprecated=term in deprecated,
+                excluded=excluded(term),
+            ),
+            "inferred_count": inferred.get(term, 0),
+        }
+        for term in declared_classes | set(scan.class_assertions) | set(inferred)
     ]
     records += [
         _property_term(
@@ -315,7 +332,7 @@ def _term_inventory(
     return tuple(sorted(records, key=lambda r: (r["kind"], r["term"])))
 
 
-def _context_dict(ontology: Graph, context: ObservationContext) -> dict[str, Any]:
+def _context_dict(ontology: Graph, context: ObservationContext, mode: Mode) -> dict[str, Any]:
     observed_at = context.observed_at
     return {
         "schema_version": SCHEMA_VERSION,
@@ -323,8 +340,8 @@ def _context_dict(ontology: Graph, context: ObservationContext) -> dict[str, Any
         "observed_at": observed_at.isoformat() if observed_at else None,
         "ontology": asdict(context.ontology),
         "dataset": asdict(context.dataset),
-        "reasoning": "none",
-        "data_status": "asserted",
+        "reasoning": "none" if mode == "asserted" else mode,
+        "data_status": "asserted" if mode == "asserted" else "asserted_and_inferred",
         "imports_followed": False,
         "unresolved_imports": sorted(str(o) for o in _uris(ontology.objects(None, OWL.imports))),
         "named_graph_scope": "single_graph",
@@ -334,18 +351,45 @@ def _context_dict(ontology: Graph, context: ObservationContext) -> dict[str, Any
     }
 
 
-def profile_population(
+@contextmanager
+def _quiet_rdflib() -> Generator[None]:
+    """rdflib logs a traceback per ill-typed literal; those are counted in the profile instead."""
+    logger = logging.getLogger("rdflib")
+    previous = logger.level
+    logger.setLevel(logging.CRITICAL)
+    try:
+        yield
+    finally:
+        logger.setLevel(previous)
+
+
+def _semantic(ontology: Graph, data: Graph, mode: Mode) -> dict[str, Any]:
+    types = type_index(ontology, data, mode=mode)
+    with _quiet_rdflib():
+        literals = profile_literals(data)
+    return {
+        "mode": mode,
+        "domain_range": evaluate_domain_range(ontology, data, types),
+        "literals": literals,
+        "hierarchy": analyze_hierarchy(ontology, data, types),
+    }
+
+
+def profile_population(  # noqa: PLR0913
     ontology: Graph,
     data: Graph,
     *,
     context: ObservationContext | None = None,
     include_deprecated: bool = False,
     include_terms: bool = True,
+    reasoning: Mode = "asserted",
 ) -> PopulationProfile:
     """Build a descriptive population profile from two parsed RDF graphs.
 
     Deprecated terms are excluded from the ``unused_*`` lists unless ``include_deprecated``.
     """
+    if reasoning not in ("asserted", "rdfs"):
+        raise ValueError(f"unsupported reasoning mode: {reasoning!r}")
     declared_classes, declared_properties = _declared_terms(ontology)
     deprecated = _deprecated(ontology, declared_classes | declared_properties)
     scan = _scan(data)
@@ -367,20 +411,41 @@ def profile_population(
         unused_properties=_sorted_terms(declared_properties - observed_predicates - skipped),
         undeclared_classes=_sorted_terms(observed_classes - declared_classes),
         undeclared_predicates=_sorted_terms(observed_predicates - declared_properties),
-        context=_context_dict(ontology, context or ObservationContext()),
+        context=_context_dict(ontology, context or ObservationContext(), reasoning),
         graph=_graph_shape(scan),
-        terms=_term_inventory(scan, (declared_classes, declared_properties), deprecated, include_deprecated)
+        terms=_term_inventory(
+            scan,
+            (declared_classes, declared_properties),
+            deprecated,
+            include_deprecated,
+            inferred_type_counts(ontology, data) if reasoning == "rdfs" else {},
+        )
         if include_terms
         else (),
+        semantic=_semantic(ontology, data, reasoning),
     )
 
 
 def _load(path: Path) -> tuple[Graph, InputInfo]:
     raw = path.read_bytes()  # parse the exact bytes that are digested
     rdf_format = guess_format(str(path)) or "turtle"
-    graph = Graph().parse(data=raw, format=rdf_format)
+    with _quiet_rdflib():
+        graph = Graph().parse(data=raw, format=rdf_format)
     info = InputInfo(identifier=str(path), digest="sha256:" + hashlib.sha256(raw).hexdigest(), format=rdf_format)
     return graph, info
+
+
+def _semantic_lines(profile: PopulationProfile) -> list[str]:
+    lines: list[str] = []
+    for side in ("domain", "range"):
+        stats = profile.semantic["domain_range"][side]
+        lines += [
+            f"{side} compatible: {stats['compatible']}",
+            f"{side} incompatible: {stats['incompatible']}",
+            f"{side} unknown: {stats['unknown']}",
+        ]
+    lines.append(f"invalid lexical forms: {profile.semantic['literals']['invalid_lexical_form_count']}")
+    return lines
 
 
 def _text_report(profile: PopulationProfile) -> str:
@@ -400,15 +465,38 @@ def _text_report(profile: PopulationProfile) -> str:
             f"undeclared classes: {len(profile.undeclared_classes)}",
             f"undeclared predicates: {len(profile.undeclared_predicates)}",
             f"reasoning: {profile.context['reasoning']}; imports followed: {profile.context['imports_followed']}",
+            *_semantic_lines(profile),
         ]
     )
+
+
+@overload
+def profile_files(
+    ontology_path: Path,
+    data_path: Path,
+    *,
+    format: typing.Literal["json"] = "json",  # noqa: A002
+    observed_at: datetime | None = None,
+    options: ProfileOptions | None = None,
+) -> dict[str, Any]: ...
+
+
+@overload
+def profile_files(
+    ontology_path: Path,
+    data_path: Path,
+    *,
+    format: typing.Literal["text"],  # noqa: A002
+    observed_at: datetime | None = None,
+    options: ProfileOptions | None = None,
+) -> str: ...
 
 
 def profile_files(
     ontology_path: Path,
     data_path: Path,
     *,
-    format: str = "json",  # noqa: A002
+    format: typing.Literal["json", "text"] = "json",  # noqa: A002
     observed_at: datetime | None = None,
     options: ProfileOptions | None = None,
 ) -> dict[str, Any] | str:
@@ -425,5 +513,6 @@ def profile_files(
         context=context,
         include_deprecated=options.include_deprecated,
         include_terms=options.include_terms,
+        reasoning=options.reasoning,
     )
     return profile.as_dict() if format == "json" else _text_report(profile)

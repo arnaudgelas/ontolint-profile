@@ -1,0 +1,144 @@
+"""Domain and range conformance of data assertions (docs/population-metrics.md, section 5).
+
+Each data triple whose predicate (``rdf:type`` excluded) has ``rdfs:domain`` /
+``rdfs:range`` in the ontology is classified per side as one of:
+
+``compatible``, ``incompatible``, ``unknown`` (node absent from ``types``),
+``not_applicable`` (no constraint declared) or ``not_evaluable`` (a constraint is a
+blank node, restriction or union that cannot be evaluated here).
+
+Semantics:
+
+* Multiple domains/ranges form a conjunction (RDFS). Precedence over constraints:
+  any definite violation => ``incompatible``; else any unevaluable constraint =>
+  ``not_evaluable``; else untyped node => ``unknown``; else ``compatible``.
+* Type sets are used as given: callers choose asserted-only or RDFS-closed. This
+  module only tests membership and never reasons.
+* ``rdfs:Resource`` is satisfied by any resource; ``owl:Thing`` likewise.
+* Datatype ranges (XSD namespace, ``rdf:langString``, ``rdfs:Literal``) are matched
+  by exact datatype (plain literal = ``xsd:string``, language-tagged =
+  ``rdf:langString``; no XSD subtype derivation). ``rdfs:Literal`` accepts any
+  literal. Resources never satisfy a datatype range; literals never satisfy a
+  class range and, having no types, are never ``unknown``.
+* Rates use ``applicable`` (compatible + incompatible + unknown + not_evaluable) as
+  denominator and are ``None`` when it is zero. ``unknown`` is never merged into
+  ``incompatible``.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Mapping
+from typing import Any
+
+from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
+from rdflib.namespace import OWL
+from rdflib.term import Node
+
+MAX_VIOLATIONS = 100
+_STATES = ("compatible", "incompatible", "unknown", "not_applicable", "not_evaluable")
+_XSD = str(XSD)
+_ANY_RESOURCE = frozenset({RDFS.Resource, OWL.Thing})
+
+
+def _is_datatype(uri: URIRef) -> bool:
+    return str(uri).startswith(_XSD) or uri in (RDF.langString, RDFS.Literal)
+
+
+def _literal_datatype(lit: Literal) -> URIRef:
+    if lit.language:
+        return RDF.langString
+    return lit.datatype if lit.datatype is not None else XSD.string
+
+
+def _check_literal(constraint: URIRef, lit: Literal, is_range: bool) -> str:
+    if not is_range:
+        return "incompatible"
+    if constraint == RDFS.Literal:
+        return "compatible"
+    if _is_datatype(constraint) and _literal_datatype(lit) == constraint:
+        return "compatible"
+    return "incompatible"
+
+
+def _check_one(constraint: URIRef, node: Node, types: Mapping[Node, frozenset[URIRef]], is_range: bool) -> str:
+    if isinstance(node, Literal):
+        return _check_literal(constraint, node, is_range)
+    if is_range and _is_datatype(constraint):
+        return "incompatible"
+    if constraint in _ANY_RESOURCE:
+        return "compatible"
+    node_types = types.get(node)
+    if node_types is None:
+        return "unknown"
+    return "compatible" if constraint in node_types else "incompatible"
+
+
+def _render(node: Node) -> str:
+    """URIs as bare strings; literals and blank nodes in N3 form (unambiguous)."""
+    return str(node) if isinstance(node, URIRef) else node.n3()
+
+
+def _classify(constraints: list[Node], node: Node, types: Mapping[Node, frozenset[URIRef]], is_range: bool) -> str:
+    if not constraints:
+        return "not_applicable"
+    results = {_check_one(c, node, types, is_range) if isinstance(c, URIRef) else "not_evaluable" for c in constraints}
+    for state in ("incompatible", "not_evaluable", "unknown"):
+        if state in results:
+            return state
+    return "compatible"
+
+
+def _empty() -> dict[str, int]:
+    return dict.fromkeys(_STATES, 0)
+
+
+def _finalize(counts: Mapping[str, int]) -> dict[str, Any]:
+    out: dict[str, Any] = {s: counts[s] for s in _STATES}
+    applicable = sum(counts[s] for s in ("compatible", "incompatible", "unknown", "not_evaluable"))
+    out["applicable"] = applicable
+
+    def rate(n: int) -> float | None:
+        return n / applicable if applicable else None
+
+    out["compatible_rate"] = rate(counts["compatible"])
+    out["violation_rate"] = rate(counts["incompatible"])
+    out["unknown_rate"] = rate(counts["unknown"])
+    return dict(sorted(out.items()))
+
+
+def evaluate_domain_range(ontology: Graph, data: Graph, types: Mapping[Node, frozenset[URIRef]]) -> dict[str, Any]:
+    """Evaluate rdfs:domain / rdfs:range conformance of ``data`` against ``ontology``."""
+    domains: dict[Node, list[Node]] = defaultdict(list)
+    ranges: dict[Node, list[Node]] = defaultdict(list)
+    for p, o in ontology.subject_objects(RDFS.domain):
+        domains[p].append(o)
+    for p, o in ontology.subject_objects(RDFS.range):
+        ranges[p].append(o)
+
+    totals = {"domain": _empty(), "range": _empty()}
+    per_prop: dict[str, dict[str, dict[str, int]]] = {}
+    violations: list[tuple[str, str, str, str]] = []
+
+    for s, p, o in data:
+        if p == RDF.type:
+            continue
+        props = per_prop.setdefault(str(p), {"domain": _empty(), "range": _empty()})
+        for side, node, table in (("domain", s, domains), ("range", o, ranges)):
+            state = _classify(table.get(p, []), node, types, side == "range")
+            totals[side][state] += 1
+            props[side][state] += 1
+            if state == "incompatible":
+                violations.append((side, str(p), _render(s), _render(o)))
+
+    violations.sort()
+    shown = violations[:MAX_VIOLATIONS]
+    return {
+        "domain": _finalize(totals["domain"]),
+        "range": _finalize(totals["range"]),
+        "by_property": {
+            prop: {side: _finalize(c) for side, c in sides.items()} for prop, sides in sorted(per_prop.items())
+        },
+        "violations": [{"subject": s, "predicate": p, "object": o, "side": side} for side, p, s, o in shown],
+        "violations_truncated": len(violations) > MAX_VIOLATIONS,
+    }

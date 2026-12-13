@@ -4,11 +4,11 @@ import pytest
 from rdflib import RDF, RDFS, Literal
 from rdflib.namespace import OWL, XSD
 
-from ontolint_profile import profile_population
+from ontolint_profile import PopulationProfile, profile_population
 from tests.conftest import EX, graph
 
 
-def _terms(profile, kind: str) -> dict[str, dict]:
+def _terms(profile: PopulationProfile, kind: str) -> dict[str, dict]:
     return {t["term"]: t for t in profile.as_dict()["terms"] if t["kind"] == kind}
 
 
