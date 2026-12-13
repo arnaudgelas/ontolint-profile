@@ -1,8 +1,7 @@
-from rdflib import Graph, Namespace, RDF, RDFS
+from rdflib import RDF, RDFS, Graph, Namespace
 from rdflib.namespace import OWL
 
 from ontolint_profile import profile_population
-
 
 EX = Namespace("https://example.test/")
 
@@ -29,4 +28,3 @@ def test_profile_separates_declared_unused_and_undeclared_terms() -> None:
     assert profile.unused_properties == ()
     assert profile.undeclared_classes == (str(EX.ExternalClass),)
     assert profile.undeclared_predicates == (str(EX.unknown),)
-
