@@ -294,6 +294,7 @@ def test_cli_prints_the_next_steps_without_doing_them(repo: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert "0.1.0 -> 0.2.0" in result.stdout
     assert "git commit" in result.stdout
+    assert "uv sync --reinstall-package ontolint-profile" in result.stdout
     assert 'git tag -a v0.2.0 -m "' in result.stdout
     assert "docs/releasing.md" in result.stdout
     assert _git(repo, "tag").split() == ["v0.1.0"]
@@ -332,3 +333,4 @@ def test_the_release_procedure_documents_the_script() -> None:
     text = (ROOT / "docs" / "releasing.md").read_text()
     assert "scripts/bump_version.py" in text
     assert "--dry-run" in text
+    assert "--reinstall-package" in text

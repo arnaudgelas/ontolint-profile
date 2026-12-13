@@ -268,6 +268,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.dry_run and plan.section:
         print(f"\nChangelog section that would be added:\n\n{plan.section}")
     if not args.dry_run:
+        print("Refresh the installed metadata so the tests see it: uv sync --reinstall-package ontolint-profile")
         print(f"Review with git diff, then: git commit -am 'chore: release {new}'")
         print(f'Then tag: git tag -a v{new} -m "ontolint-profile {new}"')
         print("Pushing the tag starts the release (see docs/releasing.md); nothing was committed, tagged or pushed.")

@@ -43,12 +43,15 @@ These steps need the repository owner's accounts and cannot be done from the rep
    - `CHANGELOG.md`, with a new dated section built from the conventional-commit subjects since the previous
      `vX.Y.Z` tag, grouped into breaking changes, added, fixed, performance, documentation and maintenance, plus its
      link definition. A `[Unreleased]` block, if any, stays where it is.
-4. Review `git diff` and edit the changelog wording where a commit subject reads badly. The release page is generated
+4. Run `uv sync --reinstall-package ontolint-profile`. The version is dynamic, so an editable install keeps the
+   old one in its metadata until reinstalled, and `tests/test_release.py` would fail until then. A fresh install, as
+   in CI, is not affected.
+5. Review `git diff` and edit the changelog wording where a commit subject reads badly. The release page is generated
    from this section, and an empty or undated section blocks the release.
-5. Commit and merge to `main` through your normal review: `git commit -am "chore: release X.Y.Z"`.
-6. Check locally: `python scripts/release_check.py verify vX.Y.Z`.
-7. Tag and push: `git tag -a vX.Y.Z -m "ontolint-profile X.Y.Z" && git push origin vX.Y.Z`.
-8. Approve the `pypi` environment deployment when GitHub asks for it.
+6. Commit and merge to `main` through your normal review: `git commit -am "chore: release X.Y.Z"`.
+7. Check locally: `python scripts/release_check.py verify vX.Y.Z`.
+8. Tag and push: `git tag -a vX.Y.Z -m "ontolint-profile X.Y.Z" && git push origin vX.Y.Z`.
+9. Approve the `pypi` environment deployment when GitHub asks for it.
 
 The bump script only produces final versions. For a pre-release, edit `_version.py` and `CHANGELOG.md` by hand.
 
