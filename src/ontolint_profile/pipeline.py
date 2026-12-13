@@ -23,6 +23,7 @@ from rdflib.util import guess_format
 from .adapters.base import SnapshotAdapter
 from .identity import profile_identity
 from .population import (
+    PLACEHOLDER_BASE,
     InputInfo,
     ObservationContext,
     PopulationProfile,
@@ -50,29 +51,38 @@ def _parsing() -> Generator[None]:
         yield
 
 
-def _read(path: Path) -> tuple[bytes, str, InputInfo]:
+def _read(path: Path, base: str | None) -> tuple[bytes, str, InputInfo]:
     raw = path.read_bytes()  # parse the exact bytes that are digested
     rdf_format = guess_format(str(path)) or "turtle"
-    info = InputInfo(identifier=str(path), digest="sha256:" + hashlib.sha256(raw).hexdigest(), format=rdf_format)
+    info = InputInfo(
+        identifier=str(path),
+        digest="sha256:" + hashlib.sha256(raw).hexdigest(),
+        format=rdf_format,
+        base_iri=base or PLACEHOLDER_BASE,
+        base_iri_supplied=base is not None,
+    )
     return raw, rdf_format, info
 
 
-def _load(path: Path) -> tuple[Graph, InputInfo]:
-    raw, rdf_format, info = _read(path)
+def _load(path: Path, base: str | None = None) -> tuple[Graph, InputInfo]:
+    raw, rdf_format, info = _read(path, base)
     with _parsing():
-        graph = Graph().parse(data=raw, format=rdf_format)
+        graph = Graph().parse(data=raw, format=rdf_format, publicID=info.base_iri)
     return graph, info
 
 
-def _load_data(path: Path) -> tuple[Graph, Dataset | None, InputInfo]:
-    """Parse a data file. Quad formats keep their named graphs; the profile covers their union."""
-    raw, rdf_format, info = _read(path)
+def _load_data(path: Path, base: str | None = None) -> tuple[Graph, Dataset | None, InputInfo]:
+    """Parse a data file. Quad formats keep their named graphs; the profile covers their union.
+
+    Always parses against an explicit base, so a relative IRI never depends on the current directory.
+    """
+    raw, rdf_format, info = _read(path, base)
     if rdf_format not in _QUAD_FORMATS:
         with _parsing():
-            return Graph().parse(data=raw, format=rdf_format), None, info
+            return Graph().parse(data=raw, format=rdf_format, publicID=info.base_iri), None, info
     dataset = Dataset()
     with _parsing():
-        dataset.parse(data=raw, format=rdf_format)
+        dataset.parse(data=raw, format=rdf_format, publicID=info.base_iri)
     union = Graph()
     for named in dataset.graphs():
         for triple in named:
@@ -95,7 +105,9 @@ def _assemble(
     )
     shapes = None
     if options.shapes_path is not None:
-        shapes = profile_shapes(data_graph, _load(options.shapes_path)[0], ontology=ontology_graph)
+        shapes = profile_shapes(
+            data_graph, _load(options.shapes_path, options.data_base_iri)[0], ontology=ontology_graph
+        )
     manifest = None
     if options.manifest_path is not None:
         summary = summarize_manifest(load_manifest(options.manifest_path))
@@ -167,8 +179,8 @@ def profile_files_as_profile(
 ) -> PopulationProfile:
     """Load RDF files (Turtle, TriG, N-Quads, ...) and return the structured profile."""
     options = options or ProfileOptions()
-    ontology = _load(ontology_path)
-    data = _load_data(data_path)
+    ontology = _load(ontology_path, options.ontology_base_iri)
+    data = _load_data(data_path, options.data_base_iri)
     dataset = data[1]
     context = _context(
         ontology[1],
@@ -190,7 +202,7 @@ def profile_snapshot(
 ) -> PopulationProfile:
     """Profile a live source through an adapter. The adapter's declaration is part of the context."""
     options = options or ProfileOptions()
-    ontology = _load(ontology_path)
+    ontology = _load(ontology_path, options.ontology_base_iri)
     graph, declaration = adapter.fetch()
     info = InputInfo(identifier=declaration.endpoint, digest=None, format=declaration.adapter)
     context = _context(
@@ -227,6 +239,13 @@ def _semantic_lines(profile: PopulationProfile) -> list[str]:
     return lines
 
 
+def _relative_iri_lines(profile: PopulationProfile) -> list[str]:
+    count = profile.graph.get("relative_iri_count")
+    if not count:
+        return []
+    return [f"relative IRIs: {count} (resolved against {PLACEHOLDER_BASE}; pass --base-iri to resolve them for real)"]
+
+
 def text_report(profile: PopulationProfile) -> str:
     """Compact human-readable summary. The JSON profile is the authoritative output."""
     shape = profile.graph
@@ -246,6 +265,7 @@ def text_report(profile: PopulationProfile) -> str:
         f"reasoning: {profile.context['reasoning']}; imports followed: {profile.context['imports_followed']}",
         f"completeness: {profile.context['completeness']}; named graphs: {profile.context['named_graph_scope']}",
         f"unresolved imports: {len(profile.context['unresolved_imports'])}",
+        *_relative_iri_lines(profile),
         *_semantic_lines(profile),
     ]
     if profile.shapes is not None:

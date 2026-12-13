@@ -50,6 +50,12 @@ _PROPERTY_TYPES = frozenset(
 _XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
 
 
+# Relative IRIs must resolve the same way on every machine and from every directory. With no base, rdflib would
+# resolve them against the current directory as file:// URIs, which varies by run and leaks local paths. RFC 6761
+# reserves .invalid: it can never name a real host, so this placeholder is recognisable and never dereferenceable.
+PLACEHOLDER_BASE = "http://base.invalid/"
+
+
 @dataclass(frozen=True)
 class InputInfo:
     """Identity of one parsed input. ``digest`` is ``None`` when the bytes are unknown."""
@@ -58,6 +64,8 @@ class InputInfo:
     digest: str | None = None
     format: str | None = None
     version: str | None = None
+    base_iri: str | None = None
+    base_iri_supplied: bool = False
 
 
 @dataclass(frozen=True)
@@ -92,6 +100,8 @@ class ProfileOptions:
     top_k: int = 10
     terms_offset: int = 0
     terms_limit: int | None = None
+    data_base_iri: str | None = None
+    ontology_base_iri: str | None = None
     identity: IdentityConfig | None = None
     source_system: str | None = None
     tenant: str | None = None
@@ -518,9 +528,22 @@ def _resolve_options(
     return resolved
 
 
+def _relative_iri_count(data: Graph, context: ObservationContext) -> int | None:
+    """IRIs that were relative in the source and resolved against the placeholder base.
+
+    ``None`` when the caller supplied a base (they were resolved before they could be counted) or when the base is
+    unknown, which is "not knowable", not zero.
+    """
+    base = context.dataset.base_iri
+    if base is None or context.dataset.base_iri_supplied:
+        return None
+    return len({term for triple in data for term in triple if isinstance(term, URIRef) and str(term).startswith(base)})
+
+
 def _graph_extras(scan: _Scan, data: Graph, context: ObservationContext, inferred: dict[URIRef, int]) -> dict[str, Any]:
     return {
         "named_graph_count": context.named_graph_count,
+        "relative_iri_count": _relative_iri_count(data, context),
         "asserted_triples": scan.triples,
         "inferred_triples": sum(inferred.values()),
         "connected_components": extras.connected_components(data),

@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from rdflib.exceptions import ParserError
 
@@ -48,6 +49,7 @@ def _add_population_arguments(population: argparse.ArgumentParser) -> None:
     population.add_argument(
         "--source-map", action="append", default=[], metavar="GRAPH=SOURCE", help="attribute a named graph to a source"
     )
+    _add_base_arguments(population)
     _add_observation_arguments(population)
     _add_output_arguments(population)
     _add_identity_arguments(population)
@@ -69,6 +71,12 @@ def _add_observation_arguments(population: argparse.ArgumentParser) -> None:
     group.add_argument("--dataset-version", help="the dataset version")
     group.add_argument("--time-window-start", help="start of the period the data covers (ISO 8601 with UTC offset)")
     group.add_argument("--time-window-end", help="end of the period the data covers (ISO 8601 with UTC offset)")
+
+
+def _add_base_arguments(population: argparse.ArgumentParser) -> None:
+    group = population.add_argument_group("relative IRIs")
+    group.add_argument("--base-iri", help="resolve relative IRIs in --data against this absolute IRI")
+    group.add_argument("--ontology-base-iri", help="resolve relative IRIs in --ontology against this absolute IRI")
 
 
 def _add_output_arguments(population: argparse.ArgumentParser) -> None:
@@ -144,6 +152,15 @@ def _timestamp(text: str | None, flag: str) -> datetime | None:
         raise ValueError(f"{flag} is not an ISO 8601 timestamp: {text!r}") from error
 
 
+def _base_iri(text: str | None, flag: str) -> str | None:
+    if text is None:
+        return None
+    parts = urlsplit(text)
+    if not (parts.scheme and parts.netloc):
+        raise ValueError(f"{flag} must be an absolute IRI with an authority, such as https://example.org/dir/")
+    return text
+
+
 def _identity_config(args: argparse.Namespace) -> IdentityConfig | None:
     if not (args.identity or args.identifier_property or args.fingerprint_property or args.local_authority):
         return None
@@ -167,6 +184,8 @@ def _options(args: argparse.Namespace) -> ProfileOptions:
         manifest_path=args.manifest,
         source_map=_source_map(args.source_map) or None,
         abstract_terms=frozenset(args.abstract_term),
+        data_base_iri=_base_iri(args.base_iri, "--base-iri"),
+        ontology_base_iri=_base_iri(args.ontology_base_iri, "--ontology-base-iri"),
         top_k=args.top_k,
         terms_offset=args.terms_offset,
         terms_limit=args.terms_limit,
