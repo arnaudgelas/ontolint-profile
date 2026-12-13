@@ -1,0 +1,212 @@
+"""Orchestration: load inputs, profile them, and attach optional Phase 3-5 sections.
+
+``population`` stays a pure profiler over parsed graphs. This module owns file and
+network input, and decides which optional sections (shapes, provenance, manifest) a
+report carries. A section that was not requested is ``None``, never an empty dict.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import typing
+import warnings
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, overload
+
+from rdflib import Dataset, Graph
+from rdflib.util import guess_format
+
+from .adapters.base import SnapshotAdapter
+from .population import (
+    InputInfo,
+    ObservationContext,
+    PopulationProfile,
+    ProfileOptions,
+    profile_population,
+    quiet_rdflib,
+)
+from .provenance import load_manifest, profile_named_graphs, reconcile_manifest, summarize_manifest
+from .shapes import profile_shapes
+
+_QUAD_FORMATS = frozenset({"trig", "nquads", "trix"})
+
+
+def _read(path: Path) -> tuple[bytes, str, InputInfo]:
+    raw = path.read_bytes()  # parse the exact bytes that are digested
+    rdf_format = guess_format(str(path)) or "turtle"
+    info = InputInfo(identifier=str(path), digest="sha256:" + hashlib.sha256(raw).hexdigest(), format=rdf_format)
+    return raw, rdf_format, info
+
+
+def _load(path: Path) -> tuple[Graph, InputInfo]:
+    raw, rdf_format, info = _read(path)
+    with quiet_rdflib():
+        graph = Graph().parse(data=raw, format=rdf_format)
+    return graph, info
+
+
+def _load_data(path: Path) -> tuple[Graph, Dataset | None, InputInfo]:
+    """Parse a data file. Quad formats keep their named graphs; the profile covers their union."""
+    raw, rdf_format, info = _read(path)
+    if rdf_format not in _QUAD_FORMATS:
+        with quiet_rdflib():
+            return Graph().parse(data=raw, format=rdf_format), None, info
+    dataset = Dataset()
+    with quiet_rdflib(), warnings.catch_warnings():
+        # rdflib's own quad parsers still use its deprecated Dataset/ConjunctiveGraph internals; nothing of ours is.
+        warnings.filterwarnings(
+            "ignore", message=r"(Dataset\..*|ConjunctiveGraph) is deprecated", category=DeprecationWarning
+        )
+        dataset.parse(data=raw, format=rdf_format)
+    union = Graph()
+    for named in dataset.graphs():
+        for triple in named:
+            union.add(triple)
+    return union, dataset, info
+
+
+def _assemble(
+    ontology: tuple[Graph, InputInfo],
+    data: tuple[Graph, Dataset | None, InputInfo],
+    context: ObservationContext,
+    options: ProfileOptions,
+) -> PopulationProfile:
+    (ontology_graph, _), (data_graph, dataset, _) = ontology, data
+    profile = profile_population(
+        ontology_graph,
+        data_graph,
+        context=context,
+        include_deprecated=options.include_deprecated,
+        include_terms=options.include_terms,
+        reasoning=options.reasoning,
+    )
+    provenance = (
+        profile_named_graphs(ontology_graph, dataset, source_of=options.source_map, reasoning=options.reasoning)
+        if dataset is not None
+        else None
+    )
+    shapes = None
+    if options.shapes_path is not None:
+        shapes = profile_shapes(data_graph, _load(options.shapes_path)[0], ontology=ontology_graph)
+    manifest = None
+    if options.manifest_path is not None:
+        summary = summarize_manifest(load_manifest(options.manifest_path))
+        reconciliation = reconcile_manifest(summary, provenance) if provenance is not None else None
+        manifest = {"summary": summary, "reconciliation": reconciliation}
+    return dataclasses.replace(profile, provenance=provenance, shapes=shapes, manifest=manifest)
+
+
+def profile_files_as_profile(
+    ontology_path: Path,
+    data_path: Path,
+    *,
+    observed_at: datetime | None = None,
+    options: ProfileOptions | None = None,
+) -> PopulationProfile:
+    """Load RDF files (Turtle, TriG, N-Quads, ...) and return the structured profile."""
+    options = options or ProfileOptions()
+    ontology = _load(ontology_path)
+    data = _load_data(data_path)
+    scope = "named_graphs" if data[1] is not None else "single_graph"
+    context = ObservationContext(ontology[1], data[2], observed_at or datetime.now(UTC), named_graph_scope=scope)
+    return _assemble(ontology, data, context, options)
+
+
+def profile_snapshot(
+    ontology_path: Path,
+    adapter: SnapshotAdapter,
+    *,
+    observed_at: datetime | None = None,
+    options: ProfileOptions | None = None,
+) -> PopulationProfile:
+    """Profile a live source through an adapter. The adapter's declaration is part of the context."""
+    options = options or ProfileOptions()
+    ontology = _load(ontology_path)
+    graph, declaration = adapter.fetch()
+    info = InputInfo(identifier=declaration.endpoint, digest=None, format=declaration.adapter)
+    context = ObservationContext(
+        ontology[1],
+        info,
+        observed_at or datetime.now(UTC),
+        completeness=declaration.completeness,
+        sample=declaration.sampling,
+        snapshot=declaration.as_dict(),
+    )
+    return _assemble(ontology, (graph, None, info), context, options)
+
+
+def _semantic_lines(profile: PopulationProfile) -> list[str]:
+    lines: list[str] = []
+    for side in ("domain", "range"):
+        stats = profile.semantic["domain_range"][side]
+        lines += [
+            f"{side} compatible: {stats['compatible']}",
+            f"{side} incompatible: {stats['incompatible']}",
+            f"{side} unknown: {stats['unknown']}",
+        ]
+    lines.append(f"invalid lexical forms: {profile.semantic['literals']['invalid_lexical_form_count']}")
+    return lines
+
+
+def text_report(profile: PopulationProfile) -> str:
+    """Compact human-readable summary. The JSON profile is the authoritative output."""
+    shape = profile.graph
+    rate = shape["typed_entity_rate"]
+    lines = [
+        f"ontology triples: {profile.ontology_triples}",
+        f"data triples: {profile.data_triples}",
+        f"data subjects: {profile.data_subjects}",
+        f"data predicates: {profile.data_predicates}",
+        f"data objects: {profile.data_objects}",
+        f"typed entity rate: {'n/a' if rate is None else f'{rate:.3f}'} "
+        f"({shape['typed_subjects']}/{shape['subjects']})",
+        f"unused classes: {len(profile.unused_classes)}",
+        f"unused properties: {len(profile.unused_properties)}",
+        f"undeclared classes: {len(profile.undeclared_classes)}",
+        f"undeclared predicates: {len(profile.undeclared_predicates)}",
+        f"reasoning: {profile.context['reasoning']}; imports followed: {profile.context['imports_followed']}",
+        f"completeness: {profile.context['completeness']}; named graphs: {profile.context['named_graph_scope']}",
+        *_semantic_lines(profile),
+    ]
+    if profile.shapes is not None:
+        lines.append(f"shape violations: {profile.shapes['graph']['violation_count']}")
+    return "\n".join(lines)
+
+
+@overload
+def profile_files(
+    ontology_path: Path,
+    data_path: Path,
+    *,
+    format: typing.Literal["json"] = "json",  # noqa: A002
+    observed_at: datetime | None = None,
+    options: ProfileOptions | None = None,
+) -> dict[str, Any]: ...
+
+
+@overload
+def profile_files(
+    ontology_path: Path,
+    data_path: Path,
+    *,
+    format: typing.Literal["text"],  # noqa: A002
+    observed_at: datetime | None = None,
+    options: ProfileOptions | None = None,
+) -> str: ...
+
+
+def profile_files(
+    ontology_path: Path,
+    data_path: Path,
+    *,
+    format: typing.Literal["json", "text"] = "json",  # noqa: A002
+    observed_at: datetime | None = None,
+    options: ProfileOptions | None = None,
+) -> dict[str, Any] | str:
+    """Load RDF files and return JSON-compatible data or a compact text report."""
+    if format not in {"json", "text"}:
+        raise ValueError(f"unsupported format: {format}")
+    profile = profile_files_as_profile(ontology_path, data_path, observed_at=observed_at, options=options)
+    return profile.as_dict() if format == "json" else text_report(profile)

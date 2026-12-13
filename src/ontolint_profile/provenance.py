@@ -1,0 +1,387 @@
+"""Source attribution, named-graph profiling and pipeline manifests.
+
+See docs/population-metrics.md (Phase 3 and section 9).
+
+Two independent evidence streams live here and are never mixed:
+
+* Graph observations: :func:`profile_named_graphs` profiles each named graph with the
+  per-graph profiler and aggregates the graphs of one source as a union. A graph is
+  attributed only through the caller's ``source_of`` mapping; otherwise its source is
+  ``unattributed``. Attribution is never guessed. Absence of a term in a source is an
+  observation, never an invalidity.
+* Pipeline telemetry: :func:`load_manifest` and :func:`summarize_manifest` read a manifest
+  written by the pipeline. Records read/accepted/rejected, rejection reasons, retries and
+  similar metrics come ONLY from that telemetry and are NEVER inferred from the graph.
+  A missing manifest field stays ``None``; it is never replaced by 0. Rates are ``None``
+  when the denominator is 0 or an input is missing.
+
+:func:`reconcile_manifest` only relates the two streams. A triple-count delta is an
+observation (``relation``), not an error; statuses stay within the document's model and
+never include ``observed_invalid``. No quality score is produced anywhere.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections import Counter
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from rdflib import RDF, Dataset, Graph, URIRef
+
+from .population import profile_population
+from .reasoning import Mode
+
+UNATTRIBUTED = "unattributed"
+DEFAULT_GRAPH_ID = "default"
+
+_COUNT_FIELDS = (
+    "records_read",
+    "records_accepted",
+    "records_rejected",
+    "records_partially_mapped",
+    "records_zero_triples",
+    "triples_generated",
+    "validation_failures_before_insert",
+    "validation_failures_after_insert",
+    "duplicates_suppressed",
+    "inserts",
+    "upserts",
+    "updates",
+    "deletes",
+    "retries",
+    "failed_batches",
+    "late_arriving_records",
+)
+_NUMBER_FIELDS = ("latency_ms_p95", "throughput_per_s")
+_VERSION_FIELDS = ("pipeline_version", "mapping_version", "schema_version")
+_SOURCE_KEYS = {"name", "rejection_reasons", "extra", *_COUNT_FIELDS, *_NUMBER_FIELDS}
+_TOP_KEYS = {"sources", "extra", *_VERSION_FIELDS}
+_TOP_REASONS = 5
+
+
+class ManifestError(ValueError):
+    """A pipeline manifest is malformed or internally inconsistent."""
+
+
+# ---------------------------------------------------------------- named graphs
+
+
+def _ratio(numerator: float, denominator: float) -> float | None:
+    return numerator / denominator if denominator else None
+
+
+def _copy(graph: Graph) -> Graph:
+    plain = Graph()
+    for triple in graph:
+        plain.add(triple)
+    return plain
+
+
+def _graph_entries(data: Dataset) -> dict[str, Graph]:
+    entries: dict[str, Graph] = {}
+    default_id = data.default_graph.identifier
+    for graph in data.graphs():
+        if graph.identifier == default_id:
+            if len(graph):  # an empty default graph is not an observation
+                entries[DEFAULT_GRAPH_ID] = graph
+        else:
+            entries[str(graph.identifier)] = graph
+    return dict(sorted(entries.items()))
+
+
+def _public_profile(ontology: Graph, data: Graph, reasoning: Mode) -> dict[str, Any]:
+    profile = profile_population(ontology, data, include_terms=False, reasoning=reasoning).as_dict()
+    profile.pop("terms", None)
+    return profile
+
+
+def _source_summary(profile: dict[str, Any], graph_ids: list[str]) -> dict[str, Any]:
+    shape = profile["graph"]
+    return {
+        "graph_ids": graph_ids,
+        "triples": profile["data_triples"],
+        "subjects": profile["data_subjects"],
+        "typed_subjects": shape["typed_subjects"],
+        "typed_entity_rate": shape["typed_entity_rate"],
+        "observed_class_count": len(profile["observed_classes"]),
+        "observed_predicate_count": len(profile["observed_predicates"]),
+        "undeclared_class_count": len(profile["undeclared_classes"]),
+        "undeclared_predicate_count": len(profile["undeclared_predicates"]),
+        "unused_class_count": len(profile["unused_classes"]),
+        "unused_property_count": len(profile["unused_properties"]),
+    }
+
+
+def _assertion_counts(graph: Graph) -> tuple[Counter[str], Counter[str]]:
+    classes: Counter[str] = Counter()
+    predicates: Counter[str] = Counter()
+    for _, predicate, obj in graph:
+        if predicate == RDF.type:
+            if isinstance(obj, URIRef):
+                classes[str(obj)] += 1
+        else:
+            predicates[str(predicate)] += 1
+    return classes, predicates
+
+
+def _term_comparison(per_source: dict[str, Counter[str]], sources: list[str]) -> dict[str, Any]:
+    terms = sorted({term for counts in per_source.values() for term in counts})
+    result: dict[str, Any] = {}
+    for term in terms:
+        present = [s for s in sources if per_source[s][term] > 0]
+        result[term] = {
+            "assertions": {s: per_source[s][term] for s in present},
+            "only_in": present if len(present) == 1 else [],
+            "missing_from": [s for s in sources if s not in present],
+        }
+    return result
+
+
+def profile_named_graphs(
+    ontology: Graph,
+    data: Dataset,
+    *,
+    source_of: Mapping[str, str] | None = None,
+    reasoning: Mode = "asserted",
+) -> dict[str, Any]:
+    """Profile every graph of ``data`` and compare the sources that produced them.
+
+    ``source_of`` maps a graph id (the graph URI as a string, or ``default``) to a source
+    name. Unmapped graphs belong to ``unattributed``. Per-source numbers are computed from
+    the union of that source's graphs alone, never from the pooled dataset.
+    """
+    mapping = dict(source_of or {})
+    entries = _graph_entries(data)
+    by_source: dict[str, list[str]] = {}
+    graphs: dict[str, Any] = {}
+    for graph_id, graph in entries.items():
+        source = mapping.get(graph_id, UNATTRIBUTED)
+        by_source.setdefault(source, []).append(graph_id)
+        graphs[graph_id] = {
+            "source": source,
+            "triples": len(graph),
+            "profile": _public_profile(ontology, _copy(graph), reasoning),
+        }
+
+    sources: dict[str, Any] = {}
+    class_counts: dict[str, Counter[str]] = {}
+    predicate_counts: dict[str, Counter[str]] = {}
+    pooled = Graph()
+    for source in sorted(by_source):
+        ids = by_source[source]
+        union = Graph()
+        for graph_id in ids:
+            for triple in entries[graph_id]:
+                union.add(triple)
+                pooled.add(triple)
+        sources[source] = _source_summary(_public_profile(ontology, union, reasoning), ids)
+        class_counts[source], predicate_counts[source] = _assertion_counts(union)
+
+    names = sorted(sources)
+    pooled_rate = _public_profile(ontology, pooled, reasoning)["graph"]["typed_entity_rate"] if entries else None
+    rates = {
+        name: {
+            "rate": sources[name]["typed_entity_rate"],
+            "delta": None
+            if sources[name]["typed_entity_rate"] is None or pooled_rate is None
+            else sources[name]["typed_entity_rate"] - pooled_rate,
+        }
+        for name in names
+    }
+    return {
+        "graph_count": len(entries),
+        "graphs": graphs,
+        "sources": sources,
+        "comparison": {
+            "classes": _term_comparison(class_counts, names),
+            "predicates": _term_comparison(predicate_counts, names),
+            "typed_entity_rate": {"pooled": pooled_rate, "per_source": rates},
+        },
+    }
+
+
+# ------------------------------------------------------------------- manifest
+
+
+def _count(value: object, label: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ManifestError(f"{label} must be an integer, got {type(value).__name__}")
+    if value < 0:
+        raise ManifestError(f"{label} must not be negative, got {value}")
+    return value
+
+
+def _number(value: object, label: str) -> float | int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ManifestError(f"{label} must be a number, got {type(value).__name__}")
+    if not math.isfinite(value) or value < 0:
+        raise ManifestError(f"{label} must be a finite non-negative number, got {value}")
+    return value
+
+
+def _reasons(value: object, label: str) -> dict[str, int] | None:
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise ManifestError(f"{label} must be an object, got {type(value).__name__}")
+    result: dict[str, int] = {}
+    for reason, count in value.items():  # pyright: ignore[reportUnknownVariableType]
+        if not isinstance(reason, str):
+            raise ManifestError(f"{label} keys must be strings")
+        checked = _count(count, f"{label}[{reason!r}]")
+        if checked is None:
+            raise ManifestError(f"{label}[{reason!r}] must be an integer, got NoneType")
+        result[reason] = checked
+    return dict(sorted(result.items()))
+
+
+def _extra(raw: Mapping[str, Any], known: set[str], label: str) -> dict[str, Any]:
+    extra: dict[str, Any] = {}
+    nested = raw.get("extra")
+    if nested is not None:
+        if not isinstance(nested, Mapping):
+            raise ManifestError(f"{label}.extra must be an object")
+        extra.update(nested)  # pyright: ignore[reportUnknownArgumentType]
+    extra.update({key: value for key, value in raw.items() if key not in known})
+    return dict(sorted(extra.items()))
+
+
+def _source(raw: object, index: int) -> dict[str, Any]:
+    label = f"sources[{index}]"
+    if not isinstance(raw, Mapping):
+        raise ManifestError(f"{label} must be an object, got {type(raw).__name__}")
+    entry: Mapping[str, Any] = raw  # pyright: ignore[reportUnknownVariableType]
+    name = entry.get("name")
+    if not isinstance(name, str) or not name:
+        raise ManifestError(f"{label}.name must be a non-empty string")
+    label = f"sources[{name}]"
+    result: dict[str, Any] = {"name": name}
+    for key in _COUNT_FIELDS:
+        result[key] = _count(entry.get(key), f"{label}.{key}")
+    for key in _NUMBER_FIELDS:
+        result[key] = _number(entry.get(key), f"{label}.{key}")
+    result["rejection_reasons"] = _reasons(entry.get("rejection_reasons"), f"{label}.rejection_reasons")
+    read, accepted, rejected = (result[k] for k in ("records_read", "records_accepted", "records_rejected"))
+    if None not in (read, accepted, rejected) and accepted + rejected > read:
+        raise ManifestError(
+            f"{label}.records_accepted + records_rejected ({accepted} + {rejected}) exceeds records_read ({read})"
+        )
+    result["extra"] = _extra(entry, _SOURCE_KEYS, label)
+    return result
+
+
+def _validate(manifest: Mapping[str, Any]) -> dict[str, Any]:
+    raw_sources = manifest.get("sources")
+    if not isinstance(raw_sources, list):
+        raise ManifestError("sources must be a list")
+    result: dict[str, Any] = {}
+    for key in _VERSION_FIELDS:
+        value = manifest.get(key)
+        if value is not None and not isinstance(value, str):
+            raise ManifestError(f"{key} must be a string, got {type(value).__name__}")
+        result[key] = value
+    sources = [_source(raw, i) for i, raw in enumerate(raw_sources)]  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+    names = [s["name"] for s in sources]
+    duplicates = sorted({n for n in names if names.count(n) > 1})
+    if duplicates:
+        raise ManifestError(f"duplicate source name(s): {', '.join(duplicates)}")
+    result["sources"] = sources
+    result["extra"] = _extra(manifest, _TOP_KEYS, "manifest")
+    return result
+
+
+def load_manifest(path: Path) -> dict[str, Any]:
+    """Read and strictly validate a pipeline manifest; unknown keys move under ``extra``."""
+    try:
+        raw: object = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise ManifestError(f"manifest is not valid JSON: {error}") from error
+    if not isinstance(raw, dict):
+        raise ManifestError("manifest must be a JSON object")
+    return _validate(raw)  # pyright: ignore[reportUnknownArgumentType]
+
+
+def _top_reasons(reasons: Mapping[str, int] | None) -> list[dict[str, Any]]:
+    ranked = sorted((reasons or {}).items(), key=lambda item: (-item[1], item[0]))
+    return [{"reason": reason, "count": count} for reason, count in ranked[:_TOP_REASONS]]
+
+
+def _rates(entry: dict[str, Any]) -> dict[str, Any]:
+    def rate(numerator: str, denominator: str) -> float | None:
+        top, bottom = entry[numerator], entry[denominator]
+        return None if top is None or bottom is None else _ratio(top, bottom)
+
+    return {
+        "acceptance_rate": rate("records_accepted", "records_read"),
+        "rejection_rate": rate("records_rejected", "records_read"),
+        "partial_mapping_rate": rate("records_partially_mapped", "records_read"),
+        "zero_triple_rate": rate("records_zero_triples", "records_read"),
+        "triples_per_accepted_record": rate("triples_generated", "records_accepted"),
+    }
+
+
+def _pooled(sources: list[dict[str, Any]]) -> dict[str, Any]:
+    pooled: dict[str, Any] = {}
+    for key in _COUNT_FIELDS:
+        values = [s[key] for s in sources]
+        pooled[key] = sum(values) if values and None not in values else None
+    reasons: Counter[str] = Counter()
+    for entry in sources:
+        reasons.update(entry["rejection_reasons"] or {})
+    return {**pooled, **_rates(pooled), "top_rejection_reasons": _top_reasons(reasons)}
+
+
+def summarize_manifest(manifest: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate ``manifest`` and derive per-source and pooled rates from telemetry only."""
+    checked = _validate(manifest)
+    sources: dict[str, Any] = {}
+    for entry in checked["sources"]:
+        summary = {k: v for k, v in entry.items() if k not in ("name", "rejection_reasons")}
+        summary.update(_rates(entry))
+        summary["top_rejection_reasons"] = _top_reasons(entry["rejection_reasons"])
+        sources[entry["name"]] = dict(sorted(summary.items()))
+    return {
+        **{key: checked[key] for key in _VERSION_FIELDS},
+        "sources": dict(sorted(sources.items())),
+        "pooled": _pooled(checked["sources"]),
+        "extra": checked["extra"],
+    }
+
+
+# ------------------------------------------------------------------ reconcile
+
+
+def reconcile_manifest(summary: Mapping[str, Any], named_graph_profile: Mapping[str, Any]) -> dict[str, Any]:
+    """Relate manifest ``triples_generated`` to observed triples per source.
+
+    ``delta`` is observed minus manifest. ``relation`` is ``matches``, ``delta_nonzero`` or
+    ``unknown`` (either side missing). ``status`` is ``observed_valid`` on a match and
+    ``observed_unknown`` otherwise: the graph alone cannot say why counts differ
+    (deduplication, graph merging, late data), so a delta is never reported as invalid.
+    """
+    manifest_sources: Mapping[str, Any] = summary.get("sources", {})
+    observed_sources: Mapping[str, Any] = named_graph_profile.get("sources", {})
+    result: dict[str, Any] = {}
+    for name in sorted(set(manifest_sources) | set(observed_sources)):
+        expected = manifest_sources.get(name, {}).get("triples_generated")
+        observed = observed_sources.get(name, {}).get("triples")
+        if expected is None or observed is None:
+            delta, relation = None, "unknown"
+        else:
+            delta = observed - expected
+            relation = "matches" if delta == 0 else "delta_nonzero"
+        result[name] = {
+            "manifest_triples": expected,
+            "observed_triples": observed,
+            "delta": delta,
+            "relation": relation,
+            "status": "observed_valid" if relation == "matches" else "observed_unknown",
+        }
+    return result

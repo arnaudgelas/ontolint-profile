@@ -10,21 +10,18 @@ domain/range evaluation. Statuses therefore never include ``observed_invalid``.
 
 from __future__ import annotations
 
-import hashlib
 import logging
-import typing
 from collections import Counter, defaultdict
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
-from typing import Any, overload
+from typing import Any
 
 from rdflib import RDF, RDFS, BNode, Graph, Literal, URIRef
 from rdflib.namespace import OWL
 from rdflib.term import Node
-from rdflib.util import guess_format
 
 from ._version import SCHEMA_VERSION, __version__
 from .datatypes import profile_literals
@@ -67,6 +64,10 @@ class ObservationContext:
     ontology: InputInfo = field(default_factory=InputInfo)
     dataset: InputInfo = field(default_factory=InputInfo)
     observed_at: datetime | None = None
+    named_graph_scope: str = "single_graph"
+    completeness: str = "complete_input"
+    sample: dict[str, Any] | None = None
+    snapshot: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,9 @@ class ProfileOptions:
     include_deprecated: bool = False
     include_terms: bool = True
     reasoning: Mode = "asserted"
+    shapes_path: Path | None = None
+    manifest_path: Path | None = None
+    source_map: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +103,9 @@ class PopulationProfile:
     graph: dict[str, Any] = field(default_factory=dict)
     terms: tuple[dict[str, Any], ...] = ()
     semantic: dict[str, Any] = field(default_factory=dict)
+    shapes: dict[str, Any] | None = None
+    provenance: dict[str, Any] | None = None
+    manifest: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """Return stable JSON-compatible data."""
@@ -344,15 +351,16 @@ def _context_dict(ontology: Graph, context: ObservationContext, mode: Mode) -> d
         "data_status": "asserted" if mode == "asserted" else "asserted_and_inferred",
         "imports_followed": False,
         "unresolved_imports": sorted(str(o) for o in _uris(ontology.objects(None, OWL.imports))),
-        "named_graph_scope": "single_graph",
-        "sample": None,
-        "completeness": "complete_input",
+        "named_graph_scope": context.named_graph_scope,
+        "sample": context.sample,
+        "completeness": context.completeness,
+        "snapshot": context.snapshot,
         "excluded_predicates": [str(RDF.type)],
     }
 
 
 @contextmanager
-def _quiet_rdflib() -> Generator[None]:
+def quiet_rdflib() -> Generator[None]:
     """rdflib logs a traceback per ill-typed literal; those are counted in the profile instead."""
     logger = logging.getLogger("rdflib")
     previous = logger.level
@@ -365,7 +373,7 @@ def _quiet_rdflib() -> Generator[None]:
 
 def _semantic(ontology: Graph, data: Graph, mode: Mode) -> dict[str, Any]:
     types = type_index(ontology, data, mode=mode)
-    with _quiet_rdflib():
+    with quiet_rdflib():
         literals = profile_literals(data)
     return {
         "mode": mode,
@@ -424,95 +432,3 @@ def profile_population(  # noqa: PLR0913
         else (),
         semantic=_semantic(ontology, data, reasoning),
     )
-
-
-def _load(path: Path) -> tuple[Graph, InputInfo]:
-    raw = path.read_bytes()  # parse the exact bytes that are digested
-    rdf_format = guess_format(str(path)) or "turtle"
-    with _quiet_rdflib():
-        graph = Graph().parse(data=raw, format=rdf_format)
-    info = InputInfo(identifier=str(path), digest="sha256:" + hashlib.sha256(raw).hexdigest(), format=rdf_format)
-    return graph, info
-
-
-def _semantic_lines(profile: PopulationProfile) -> list[str]:
-    lines: list[str] = []
-    for side in ("domain", "range"):
-        stats = profile.semantic["domain_range"][side]
-        lines += [
-            f"{side} compatible: {stats['compatible']}",
-            f"{side} incompatible: {stats['incompatible']}",
-            f"{side} unknown: {stats['unknown']}",
-        ]
-    lines.append(f"invalid lexical forms: {profile.semantic['literals']['invalid_lexical_form_count']}")
-    return lines
-
-
-def _text_report(profile: PopulationProfile) -> str:
-    shape = profile.graph
-    rate = shape["typed_entity_rate"]
-    return "\n".join(
-        [
-            f"ontology triples: {profile.ontology_triples}",
-            f"data triples: {profile.data_triples}",
-            f"data subjects: {profile.data_subjects}",
-            f"data predicates: {profile.data_predicates}",
-            f"data objects: {profile.data_objects}",
-            f"typed entity rate: {'n/a' if rate is None else f'{rate:.3f}'} "
-            f"({shape['typed_subjects']}/{shape['subjects']})",
-            f"unused classes: {len(profile.unused_classes)}",
-            f"unused properties: {len(profile.unused_properties)}",
-            f"undeclared classes: {len(profile.undeclared_classes)}",
-            f"undeclared predicates: {len(profile.undeclared_predicates)}",
-            f"reasoning: {profile.context['reasoning']}; imports followed: {profile.context['imports_followed']}",
-            *_semantic_lines(profile),
-        ]
-    )
-
-
-@overload
-def profile_files(
-    ontology_path: Path,
-    data_path: Path,
-    *,
-    format: typing.Literal["json"] = "json",  # noqa: A002
-    observed_at: datetime | None = None,
-    options: ProfileOptions | None = None,
-) -> dict[str, Any]: ...
-
-
-@overload
-def profile_files(
-    ontology_path: Path,
-    data_path: Path,
-    *,
-    format: typing.Literal["text"],  # noqa: A002
-    observed_at: datetime | None = None,
-    options: ProfileOptions | None = None,
-) -> str: ...
-
-
-def profile_files(
-    ontology_path: Path,
-    data_path: Path,
-    *,
-    format: typing.Literal["json", "text"] = "json",  # noqa: A002
-    observed_at: datetime | None = None,
-    options: ProfileOptions | None = None,
-) -> dict[str, Any] | str:
-    """Load RDF files and return JSON-compatible data or a compact text report."""
-    if format not in {"json", "text"}:
-        raise ValueError(f"unsupported format: {format}")
-    options = options or ProfileOptions()
-    ontology, ontology_info = _load(ontology_path)
-    data, data_info = _load(data_path)
-    context = ObservationContext(ontology_info, data_info, observed_at or datetime.now(UTC))
-    profile = profile_population(
-        ontology,
-        data,
-        context=context,
-        include_deprecated=options.include_deprecated,
-        include_terms=options.include_terms,
-        reasoning=options.reasoning,
-    )
-    return profile.as_dict() if format == "json" else _text_report(profile)

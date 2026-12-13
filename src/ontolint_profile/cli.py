@@ -1,24 +1,34 @@
-"""Command-line interface for ontolint-profile."""
+"""Command-line interface for ontolint-profile.
+
+Exit codes: 0 success, 2 usage or input error, 3 profiles are not comparable (``diff``).
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from rdflib.exceptions import ParserError
 
-from .population import ProfileOptions, profile_files
+from .adapters import AdapterError, SparqlAdapter
+from .diff import diff_profiles, regression_report
+from .pipeline import profile_files_as_profile, profile_snapshot, text_report
+from .population import ProfileOptions
+
+EXIT_USAGE = 2
+EXIT_NOT_COMPARABLE = 3
+_AUTH_ENV = "ONTOLINT_SPARQL_AUTHORIZATION"
 
 
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ontolint-profile")
-    subparsers = parser.add_subparsers(dest="command", required=True)
-    population = subparsers.add_parser("population", help="profile how RDF data populates an ontology")
+def _add_population_arguments(population: argparse.ArgumentParser) -> None:
     population.add_argument("--ontology", required=True, type=Path)
-    population.add_argument("--data", required=True, type=Path)
+    population.add_argument("--data", type=Path, help="RDF file; TriG and N-Quads keep their named graphs")
+    population.add_argument("--sparql", metavar="ENDPOINT", help="profile a live SPARQL 1.1 endpoint instead of --data")
     population.add_argument("--format", choices=("json", "text"), default="json")
     population.add_argument("--no-terms", action="store_true", help="omit the per-term inventory, keep aggregates")
     population.add_argument(
@@ -30,25 +40,112 @@ def _parser() -> argparse.ArgumentParser:
         default="none",
         help="'rdfs' adds subclass closure for domain/range and hierarchy; inferred data is reported separately",
     )
+    population.add_argument("--shapes", type=Path, help="SHACL shapes file to profile against the data")
+    population.add_argument("--manifest", type=Path, help="pipeline manifest (JSON); never inferred from the graph")
+    population.add_argument(
+        "--source-map", action="append", default=[], metavar="GRAPH=SOURCE", help="attribute a named graph to a source"
+    )
+    sparql = population.add_argument_group("live SPARQL options (with --sparql)")
+    sparql.add_argument("--sparql-page-size", type=int, default=10_000)
+    sparql.add_argument("--sparql-max-pages", type=int)
+    sparql.add_argument("--sparql-limit", type=int, help="sample at most this many triples")
+    sparql.add_argument("--sparql-graph", help="restrict to one named graph IRI")
+    sparql.add_argument("--sparql-timeout", type=float, default=30.0)
+    sparql.add_argument("--sparql-inference", choices=("unknown", "none", "store_inference_enabled"), default="unknown")
+    sparql.add_argument("--sparql-allow-partial", action="store_true")
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="ontolint-profile")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    population = subparsers.add_parser("population", help="profile how RDF data populates an ontology")
+    _add_population_arguments(population)
+    diff = subparsers.add_parser("diff", help="compare two saved profiles (JSON)")
+    diff.add_argument("before", type=Path)
+    diff.add_argument("after", type=Path)
+    diff.add_argument("--force", action="store_true", help="compare even when the profiles are not comparable")
+    regression = subparsers.add_parser("regression", help="report on an ordered series of saved profiles")
+    regression.add_argument("profiles", nargs="+", type=Path)
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
-    if args.command != "population":
-        return 2
+def _source_map(pairs: Sequence[str]) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for pair in pairs:
+        graph, separator, source = pair.rpartition("=")
+        if not separator or not graph or not source:
+            raise ValueError(f"--source-map expects GRAPH=SOURCE, got {pair!r}")
+        mapping[graph] = source
+    return mapping
+
+
+def _sparql_adapter(args: argparse.Namespace) -> SparqlAdapter:
+    authorization = os.environ.get(_AUTH_ENV)
+    return SparqlAdapter(
+        endpoint=args.sparql,
+        page_size=args.sparql_page_size,
+        max_pages=args.sparql_max_pages,
+        timeout_s=args.sparql_timeout,
+        named_graph=args.sparql_graph,
+        limit=args.sparql_limit,
+        inference=args.sparql_inference,
+        headers={"Authorization": authorization} if authorization else None,
+        allow_partial=args.sparql_allow_partial,
+    )
+
+
+def _run_population(args: argparse.Namespace) -> str:
+    if (args.data is None) == (args.sparql is None):
+        raise ValueError("exactly one of --data or --sparql is required")
     options = ProfileOptions(
         include_deprecated=args.include_deprecated,
         include_terms=not args.no_terms,
         reasoning="asserted" if args.reasoning == "none" else "rdfs",
+        shapes_path=args.shapes,
+        manifest_path=args.manifest,
+        source_map=_source_map(args.source_map) or None,
     )
+    if args.data is not None:
+        profile = profile_files_as_profile(args.ontology, args.data, options=options)
+    else:
+        profile = profile_snapshot(args.ontology, _sparql_adapter(args), options=options)
+    return json.dumps(profile.as_dict(), indent=2, sort_keys=True) if args.format == "json" else text_report(profile)
+
+
+def _load_profile(path: Path) -> dict[str, Any]:
+    loaded = json.loads(path.read_text())
+    if not isinstance(loaded, dict):
+        raise ValueError(f"{path}: expected a JSON object (a profile)")
+    return loaded
+
+
+def _run_diff(args: argparse.Namespace) -> tuple[str, int]:
+    result = diff_profiles(_load_profile(args.before), _load_profile(args.after), force=args.force)
+    code = 0 if result["comparable"] else EXIT_NOT_COMPARABLE
+    return json.dumps(result, indent=2, sort_keys=True), code
+
+
+def _run_regression(args: argparse.Namespace) -> tuple[str, int]:
+    report = regression_report([_load_profile(path) for path in args.profiles])
+    return json.dumps(report, indent=2, sort_keys=True), 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
     try:
-        result = profile_files(args.ontology, args.data, format=args.format, options=options)
-    except (OSError, ValueError, SyntaxError, ParserError) as error:
+        if args.command == "population":
+            output, code = _run_population(args), 0
+        elif args.command == "diff":
+            output, code = _run_diff(args)
+        elif args.command == "regression":
+            output, code = _run_regression(args)
+        else:
+            return EXIT_USAGE
+    except (OSError, ValueError, SyntaxError, ParserError, AdapterError) as error:
         print(f"error: {error}", file=sys.stderr)
-        return 2
-    print(json.dumps(result, indent=2, sort_keys=True) if isinstance(result, dict) else result)
-    return 0
+        return EXIT_USAGE
+    print(output)
+    return code
 
 
 if __name__ == "__main__":

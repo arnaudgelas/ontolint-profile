@@ -1,0 +1,364 @@
+"""Compare profile dictionaries: comparability gate, growth, term movement, drift, change points.
+
+Operates on plain profile dicts (``PopulationProfile.as_dict()`` or CLI JSON). A numeric change is
+never attributed to a cause beyond what the observation context (digests/versions) supports, and
+nothing here produces a score.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from statistics import median
+from typing import Any
+
+_REQUIRED_EQUAL = ("reasoning", "data_status", "completeness", "named_graph_scope", "imports_followed")
+_INTERPRETATION = (
+    "Attribution reflects only differences in the recorded observation context (digests and versions); "
+    "a numeric change is not attributed to a cause beyond what those fields support, and 'unknown' means "
+    "a digest or version is missing on a side."
+)
+_MIN_HISTORY = 3
+_NO_ENTITY_SETS = "profiles carry aggregate counts, not entity sets or per-entity timestamps"
+
+
+def _ctx(profile: Mapping[str, Any]) -> Mapping[str, Any]:
+    value = profile.get("context")
+    return value if isinstance(value, Mapping) else {}
+
+
+def _digest(profile: Mapping[str, Any], key: str) -> Any:
+    info = _ctx(profile).get(key)
+    return info.get("digest") if isinstance(info, Mapping) else None
+
+
+def check_comparable(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
+    """Decide whether two profiles may be compared; blocking ``reasons`` and non-blocking ``warnings``."""
+    reasons: set[str] = set()
+    warnings: list[str] = []
+    cb, ca = _ctx(before), _ctx(after)
+    for name, ctx in (("before", cb), ("after", ca)):
+        if not ctx or ctx.get("schema_version") is None:
+            reasons.add(f"{name} profile lacks context/schema_version")
+    if reasons:
+        return {"comparable": False, "reasons": sorted(reasons), "warnings": warnings}
+    if cb["schema_version"] != ca["schema_version"]:
+        reasons.add(f"schema_version differs: {cb['schema_version']!r} vs {ca['schema_version']!r}")
+    for key in _REQUIRED_EQUAL:
+        if key not in cb or key not in ca:
+            reasons.add(f"context field {key} missing")
+        elif cb[key] != ca[key]:
+            reasons.add(f"{key} differs: {cb[key]!r} vs {ca[key]!r}")
+    if cb.get("sample") != ca.get("sample"):
+        reasons.add("sample differs")  # identical samples (even if not None) remain comparable
+    warnings.extend(_warnings(before, after))
+    return {"comparable": not reasons, "reasons": sorted(reasons), "warnings": warnings}
+
+
+def _warnings(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    warnings: list[str] = []
+    cb, ca = _ctx(before), _ctx(after)
+    for key in ("ontology", "dataset"):
+        db, da = _digest(before, key), _digest(after, key)
+        if db is None:
+            warnings.append(f"{key} digest missing in before: change cannot be attributed")
+        if da is None:
+            warnings.append(f"{key} digest missing in after: change cannot be attributed")
+        if db is not None and da is not None and db != da:
+            warnings.append(f"{key} digest changed")
+    if cb.get("profiler_version") != ca.get("profiler_version"):
+        warnings.append(f"profiler_version changed: {cb.get('profiler_version')!r} vs {ca.get('profiler_version')!r}")
+    return warnings
+
+
+def _change(before: Any, after: Any) -> dict[str, Any]:
+    """Before/after/absolute/relative change; each derived value is ``None`` when undefined."""
+    numeric = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (before, after))
+    delta = after - before if numeric else None
+    relative = delta / before if numeric and before else None
+    return {"before": before, "after": after, "delta": delta, "relative": relative}
+
+
+def _rate(before: Any, after: Any) -> dict[str, Any]:
+    result = _change(before, after)
+    del result["relative"]
+    return result
+
+
+def _get(mapping: Any, *path: str) -> Any:
+    for key in path:
+        if not isinstance(mapping, Mapping):
+            return None
+        mapping = mapping.get(key)
+    return mapping
+
+
+def _records(profile: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+    return {str(r["term"]): r for r in profile.get("terms", ()) if isinstance(r, Mapping) and "term" in r}
+
+
+def _count(record: Mapping[str, Any] | None) -> int:
+    return int(record.get("assertion_count", 0)) if record else 0
+
+
+def _observed(records: Mapping[str, Mapping[str, Any]]) -> set[str]:
+    return {t for t, r in records.items() if _count(r) > 0}
+
+
+def _growth(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
+    graph = {
+        key: _change(_get(before, "graph", key), _get(after, "graph", key))
+        for key in ("triples", "subjects", "predicates", "objects", "typed_subjects")
+    }
+    rb, ra = _records(before), _records(after)
+    metrics = {
+        "class": ("assertion_count", "distinct_entity_count"),
+        "property": ("assertion_count", "distinct_subject_count", "distinct_object_count"),
+    }
+    out: dict[str, list[dict[str, Any]]] = {"classes": [], "properties": []}
+    for kind, bucket in (("class", "classes"), ("property", "properties")):
+        entries: list[tuple[int, str, dict[str, Any]]] = []
+        for term in sorted({t for t, r in (rb | ra).items() if r.get("kind") == kind}):
+            changes = {
+                m: _change(int((rb.get(term) or {}).get(m, 0)), int((ra.get(term) or {}).get(m, 0)))
+                for m in metrics[kind]
+            }
+            changed = {m: c for m, c in changes.items() if c["delta"]}
+            if changed:
+                magnitude = sum(abs(c["delta"]) for c in changes.values())
+                entries.append((magnitude, term, {"term": term, "metrics": changes}))
+        out[bucket] = [e for _, _, e in sorted(entries, key=lambda e: (-e[0], e[1]))]
+    return {"graph": graph, **out}
+
+
+def _terms(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
+    rb, ra = _records(before), _records(after)
+    ob, oa = _observed(rb), _observed(ra)
+    ub = set(before.get("undeclared_classes", ())) | set(before.get("undeclared_predicates", ()))
+    ua = set(after.get("undeclared_classes", ())) | set(after.get("undeclared_predicates", ()))
+
+    def declared_observed(records: Mapping[str, Mapping[str, Any]]) -> int:
+        return sum(1 for r in records.values() if r.get("declared") and _count(r) > 0)
+
+    declared_after = sum(1 for r in ra.values() if r.get("declared"))
+    obs_b, obs_a = declared_observed(rb), declared_observed(ra)
+    return {
+        "new_terms": sorted(oa - set(rb)),
+        "became_unused": sorted(ob - oa),
+        "became_used": sorted(t for t in oa & set(rb) if t not in ob),
+        "new_undeclared_classes": sorted(
+            set(after.get("undeclared_classes", ())) - set(before.get("undeclared_classes", ()))
+        ),
+        "new_undeclared_predicates": sorted(
+            set(after.get("undeclared_predicates", ())) - set(before.get("undeclared_predicates", ()))
+        ),
+        "resolved_undeclared": sorted(ub - ua),
+        "adoption_velocity": {
+            "observed_declared_before": obs_b,
+            "observed_declared_after": obs_a,
+            "declared_terms_after": declared_after,
+            "value": (obs_a - obs_b) / declared_after if declared_after else None,
+        },
+    }
+
+
+def _distribution_drift(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
+    changed: dict[str, Any] = {}
+    for prop in sorted(set(before) | set(after)):
+        b = before.get(prop) or {}
+        a = after.get(prop) or {}
+        counts = {k: _change(int(b.get(k, 0)), int(a.get(k, 0))) for k in sorted(set(b) | set(a))}
+        counts = {k: {"before": c["before"], "after": c["after"], "delta": c["delta"]} for k, c in counts.items()}
+        if any(c["delta"] for c in counts.values()):
+            changed[prop] = {
+                "added": sorted(set(a) - set(b)),
+                "removed": sorted(set(b) - set(a)),
+                "counts": counts,
+            }
+    return {"changed": changed}
+
+
+def _literal_distributions(profile: Mapping[str, Any]) -> dict[str, Mapping[str, Any]] | None:
+    by_property = _get(profile, "semantic", "literals", "by_property")
+    if not isinstance(by_property, Mapping):
+        return None
+    return {p: v.get("datatype_distribution", {}) for p, v in by_property.items() if isinstance(v, Mapping)}
+
+
+_NOT_EVALUABLE: dict[str, Any] = {"status": "not_evaluable"}
+
+
+def _rates(before: Any, after: Any, names: Sequence[str]) -> dict[str, Any]:
+    return {n: _rate(_get(before, n), _get(after, n)) for n in names}
+
+
+def _drift(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
+    db, da = _literal_distributions(before), _literal_distributions(after)
+    datatypes = _distribution_drift(db, da) if db is not None and da is not None else dict(_NOT_EVALUABLE)
+    langs_b = {t: r.get("languages", {}) for t, r in _records(before).items() if r.get("kind") == "property"}
+    langs_a = {t: r.get("languages", {}) for t, r in _records(after).items() if r.get("kind") == "property"}
+    languages = _distribution_drift(langs_b, langs_a)
+    sb, sa = before.get("semantic"), after.get("semantic")
+    both = isinstance(sb, Mapping) and isinstance(sa, Mapping)
+    domain_range: dict[str, Any] = dict(_NOT_EVALUABLE)
+    literals: dict[str, Any] = dict(_NOT_EVALUABLE)
+    if both and _get(sb, "domain_range") and _get(sa, "domain_range"):
+        domain_range = {
+            side: _rates(
+                _get(sb, "domain_range", side), _get(sa, "domain_range", side), ("violation_rate", "unknown_rate")
+            )
+            for side in ("domain", "range")
+        }
+    if both and _get(sb, "literals") is not None and _get(sa, "literals") is not None:
+        literals = _rates(_get(sb, "literals"), _get(sa, "literals"), ("invalid_lexical_form_rate",))
+    return {
+        "datatypes": datatypes,
+        "languages": languages,
+        "domain_range": domain_range,
+        "literals": literals,
+        "typed_entity_rate": _rate(
+            _get(before, "graph", "typed_entity_rate"), _get(after, "graph", "typed_entity_rate")
+        ),
+    }
+
+
+def _churn(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
+    ob, oa = _observed(_records(before)), _observed(_records(after))
+    union = ob | oa
+    added, removed = len(oa - ob), len(ob - oa)
+    unavailable = {"status": "not_evaluable", "reason": _NO_ENTITY_SETS}
+    return {
+        "terms": {
+            "added": added,
+            "removed": removed,
+            "union": len(union),
+            "churn_rate": (added + removed) / len(union) if union else None,
+            "jaccard": len(ob & oa) / len(union) if union else None,
+        },
+        "entity_churn": dict(unavailable),
+        "update_rate": dict(unavailable),
+        "deletion_rate": dict(unavailable),
+        "freshness": dict(unavailable),
+    }
+
+
+def _semantic(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
+    sb, sa = before.get("semantic"), after.get("semantic")
+    if not isinstance(sb, Mapping) or not isinstance(sa, Mapping):
+        return dict(_NOT_EVALUABLE)
+    graph_rates = ("multi_typing_rate", "generic_type_rate", "hierarchy_coverage_rate", "leaf_typed_entity_rate")
+    return {
+        "mode": {"before": sb.get("mode"), "after": sa.get("mode")},
+        "hierarchy": _rates(_get(sb, "hierarchy", "graph"), _get(sa, "hierarchy", "graph"), graph_rates),
+        "disjointness": _rates(
+            _get(sb, "hierarchy", "disjointness"), _get(sa, "hierarchy", "disjointness"), ("violation_rate",)
+        ),
+    }
+
+
+def _status(before: Any, after: Any) -> str:
+    if before is None or after is None:
+        return "unknown"
+    return "unchanged" if before == after else "changed"
+
+
+def _attribution(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
+    cb, ca = _ctx(before), _ctx(after)
+    inference = [tuple(c.get(k) for k in ("reasoning", "data_status", "imports_followed")) for c in (cb, ca)]
+    return {
+        "ontology": _status(_digest(before, "ontology"), _digest(after, "ontology")),
+        "dataset": _status(_digest(before, "dataset"), _digest(after, "dataset")),
+        "mapper": _status(cb.get("pipeline_version"), ca.get("pipeline_version")),
+        "inference_config": "unchanged" if inference[0] == inference[1] else "changed",
+        "sample": "unchanged" if cb.get("sample") == ca.get("sample") else "changed",
+        "interpretation": _INTERPRETATION,
+    }
+
+
+def diff_profiles(before: Mapping[str, Any], after: Mapping[str, Any], *, force: bool = False) -> dict[str, Any]:
+    """Diff two profiles. Refuses (``changes: None``) when not comparable unless ``force``."""
+    check = check_comparable(before, after)
+    if not check["comparable"] and not force:
+        return {"comparable": False, "reasons": check["reasons"], "changes": None}
+    return {
+        "comparable": True,
+        "forced": not check["comparable"],
+        "reasons": check["reasons"],
+        "warnings": check["warnings"],
+        "attribution": _attribution(before, after),
+        "growth": _growth(before, after),
+        "terms": _terms(before, after),
+        "drift": _drift(before, after),
+        "churn": _churn(before, after),
+        "semantic": _semantic(before, after),
+    }
+
+
+def detect_change_points(
+    series: Sequence[float | int | None], *, threshold: float = 3.0, window: int = 5
+) -> list[dict[str, Any]]:
+    """Flag points far from the median of the preceding ``window`` non-None points.
+
+    ``z = 0.6745 * (value - median) / MAD`` (robust z-score). ``None`` entries are skipped and never
+    count toward history; at least 3 prior points are required. When MAD is zero (constant or
+    majority-constant window; this makes small jitter after a flat run noisy, and a level shift can be
+    flagged on consecutive points until the window absorbs it) the mean absolute deviation, scaled by
+    1.2533, is the fallback; if that is also zero the window is constant: any differing value is
+    flagged with ``z = None`` (undefined, not infinite) and an equal value is never flagged.
+    """
+    found: list[dict[str, Any]] = []
+    history: list[float | int] = []
+    for index, value in enumerate(series):
+        if value is None:
+            continue
+        prior = history[-window:]
+        history.append(value)
+        if len(prior) < _MIN_HISTORY:
+            continue
+        base = median(prior)
+        mad = median(abs(x - base) for x in prior)
+        if mad > 0:
+            z: float | None = 0.6745 * (value - base) / mad
+        else:
+            mean_dev = sum(abs(x - base) for x in prior) / len(prior)
+            z = (value - base) / (1.2533 * mean_dev) if mean_dev > 0 else None
+        flagged = value != base if z is None else math.fabs(z) >= threshold
+        if flagged:
+            found.append({"index": index, "value": value, "baseline_median": base, "z": z})
+    return found
+
+
+def regression_report(profiles: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Pairwise diffs of an ordered series, key-metric series and change points per comparable segment."""
+    pairs = [diff_profiles(profiles[i], profiles[i + 1]) for i in range(len(profiles) - 1)]
+    gaps = [
+        {"before_index": i, "after_index": i + 1, "reasons": p["reasons"]}
+        for i, p in enumerate(pairs)
+        if not p["comparable"]
+    ]
+    series: dict[str, list[Any]] = {
+        "triples": [_get(p, "graph", "triples") for p in profiles],
+        "typed_entity_rate": [_get(p, "graph", "typed_entity_rate") for p in profiles],
+        "undeclared_classes": [len(p.get("undeclared_classes", ())) for p in profiles],
+        "undeclared_predicates": [len(p.get("undeclared_predicates", ())) for p in profiles],
+    }
+    segments: list[list[int]] = []
+    start = 0
+    for gap in gaps:
+        segments.append([start, gap["before_index"]])
+        start = gap["after_index"]
+    if profiles:
+        segments.append([start, len(profiles) - 1])
+    change_points: dict[str, list[dict[str, Any]]] = {}
+    for name, values in series.items():
+        points: list[dict[str, Any]] = []
+        for lo, hi in segments:
+            points += [{**p, "index": p["index"] + lo} for p in detect_change_points(values[lo : hi + 1])]
+        change_points[name] = points
+    return {
+        "pairs": pairs,
+        "non_comparable_pairs": gaps,
+        "segments": segments,
+        "series": series,
+        "change_points": change_points,
+    }

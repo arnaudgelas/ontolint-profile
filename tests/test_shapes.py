@@ -1,0 +1,257 @@
+import copy
+import json
+import subprocess
+import sys
+import textwrap
+from typing import Any
+
+from rdflib import Graph
+
+from ontolint_profile.shapes import profile_shapes
+
+_PREFIXES = """
+@prefix ex: <https://example.test/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+"""
+_EX = "https://example.test/"
+
+
+def ttl(body: str) -> Graph:
+    g = Graph()
+    g.parse(data=_PREFIXES + textwrap.dedent(body), format="turtle")
+    return g
+
+
+_PERSON_SHAPE = """
+ex:PersonShape a sh:NodeShape ;
+    sh:targetClass ex:Person ;
+    sh:property [ sh:path ex:name ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] .
+"""
+
+
+def test_conforming() -> None:
+    data = ttl('ex:a a ex:Person ; ex:name "A" . ex:b a ex:Person ; ex:name "B" .')
+    r = profile_shapes(data, ttl(_PERSON_SHAPE))
+    s = r["shapes"][_EX + "PersonShape"]
+    assert s["target_node_count"] == 2
+    assert s["conforming_node_count"] == 2
+    assert s["violation_count"] == 0
+    assert s["violation_rate"] == 0.0
+    assert s["status"] == "observed_valid"
+    g = r["graph"]
+    assert g["shape_count"] >= 1
+    assert g["violation_rate"] == 0.0
+    assert r["violations"] == []
+    assert r["violations_truncated"] is False
+    assert "score" not in r["graph"]
+    assert "quality" not in r["graph"]
+
+
+def test_violations_min_datatype_max() -> None:
+    data = ttl(
+        """
+        ex:a a ex:Person .
+        ex:b a ex:Person ; ex:name 42 .
+        ex:c a ex:Person ; ex:name "x", "y" .
+        ex:d a ex:Person ; ex:name "ok" .
+        """
+    )
+    r = profile_shapes(data, ttl(_PERSON_SHAPE))
+    g = r["graph"]
+    assert g["target_node_count"] == 4
+    assert g["violation_count"] == 3
+    assert g["conforming_node_count"] == 1
+    assert g["violation_rate"] == 0.75
+    assert g["missing_property_count"] == 1
+    assert g["invalid_value_count"] == 1
+    assert g["excess_value_count"] == 1
+    assert g["severity_distribution"] == {"Info": 0, "Violation": 3, "Warning": 0}
+    comps = g["constraint_component_distribution"]
+    assert comps["MinCountConstraintComponent"] == 1
+    assert comps["DatatypeConstraintComponent"] == 1
+    assert comps["MaxCountConstraintComponent"] == 1
+    s = r["shapes"][_EX + "PersonShape"]
+    assert s["status"] == "observed_invalid"
+    assert s["violating_node_count"] == 3
+    assert s["conforming_node_count"] == 1
+    assert [v["focus_node"] for v in r["violations"]] == [_EX + "a", _EX + "b", _EX + "c"]
+    assert {v["component"] for v in r["violations"]} == {
+        "MinCountConstraintComponent",
+        "DatatypeConstraintComponent",
+        "MaxCountConstraintComponent",
+    }
+    assert all(v["path"] == _EX + "name" for v in r["violations"])
+
+
+def test_zero_target_shape_is_not_observed() -> None:
+    shapes = ttl(
+        _PERSON_SHAPE
+        + """
+        ex:CarShape a sh:NodeShape ; sh:targetClass ex:Car ;
+            sh:property [ sh:path ex:wheels ; sh:minCount 1 ] .
+        """
+    )
+    data = ttl('ex:a a ex:Person ; ex:name "A" .')
+    r = profile_shapes(data, shapes)
+    car = r["shapes"][_EX + "CarShape"]
+    assert car["status"] == "not_observed"
+    assert car["target_node_count"] == 0
+    assert car["violation_rate"] is None
+    g = r["graph"]
+    assert _EX + "CarShape" in g["shapes_without_targets"]
+    assert g["shapes_with_targets"] < g["shape_count"]
+    assert g["shape_coverage_rate"] is not None
+    assert g["shape_coverage_rate"] < 1.0
+    assert g["shapes_without_targets"] == sorted(g["shapes_without_targets"])
+
+
+def test_target_class_includes_subclass_instances() -> None:
+    data = ttl("ex:a a ex:Student . ex:b a ex:Person ; ex:name 'B' .")
+    ontology = ttl("ex:Student rdfs:subClassOf ex:Person .")
+    r = profile_shapes(data, ttl(_PERSON_SHAPE), ontology=ontology)
+    s = r["shapes"][_EX + "PersonShape"]
+    assert s["target_node_count"] == 2
+    assert s["violating_node_count"] == 1
+    # subclass declared in data itself
+    data2 = ttl("ex:a a ex:Student . ex:Student rdfs:subClassOf ex:Person .")
+    r2 = profile_shapes(data2, ttl(_PERSON_SHAPE))
+    assert r2["shapes"][_EX + "PersonShape"]["target_node_count"] == 1
+
+
+def test_implicit_class_target_and_other_targets() -> None:
+    shapes = ttl(
+        """
+        ex:Person a sh:NodeShape, rdfs:Class ; sh:property [ sh:path ex:name ; sh:minCount 1 ] .
+        ex:NodeS a sh:NodeShape ; sh:targetNode ex:z ; sh:property [ sh:path ex:name ; sh:minCount 1 ] .
+        ex:SubjS a sh:NodeShape ; sh:targetSubjectsOf ex:knows ; sh:closed false .
+        ex:ObjS a sh:NodeShape ; sh:targetObjectsOf ex:knows ; sh:closed false .
+        """
+    )
+    data = ttl("ex:a a ex:Person . ex:z ex:q 1 . ex:a ex:knows ex:b, ex:z .")
+    r = profile_shapes(data, shapes)
+    sh = r["shapes"]
+    assert sh[_EX + "Person"]["target_node_count"] == 1
+    assert sh[_EX + "NodeS"]["target_node_count"] == 1
+    assert sh[_EX + "SubjS"]["target_node_count"] == 1
+    assert sh[_EX + "ObjS"]["target_node_count"] == 2
+    assert sh[_EX + "NodeS"]["status"] == "observed_invalid"
+
+
+def test_warning_severity() -> None:
+    shapes = ttl(
+        """
+        ex:S a sh:NodeShape ; sh:targetClass ex:Person ;
+            sh:property [ sh:path ex:name ; sh:minCount 1 ; sh:severity sh:Warning ] .
+        """
+    )
+    r = profile_shapes(ttl("ex:a a ex:Person ."), shapes)
+    s = r["shapes"][_EX + "S"]
+    assert s["severity_distribution"] == {"Info": 0, "Violation": 0, "Warning": 1}
+    assert s["status"] == "observed_invalid"
+    assert r["violations"][0]["severity"] == "Warning"
+    assert r["graph"]["severity_distribution"]["Warning"] == 1
+
+
+def test_empty_shapes() -> None:
+    r = profile_shapes(ttl("ex:a a ex:Person ."), Graph())
+    g = r["graph"]
+    assert g["shape_count"] == 0
+    assert g["shape_coverage_rate"] is None
+    assert g["violation_rate"] is None
+    assert g["target_node_count"] == 0
+    assert g["violation_count"] == 0
+    assert r["shapes"] == {}
+    assert r["violations"] == []
+
+
+def test_empty_data() -> None:
+    r = profile_shapes(Graph(), ttl(_PERSON_SHAPE))
+    assert r["shapes"][_EX + "PersonShape"]["status"] == "not_observed"
+    assert r["graph"]["violation_rate"] is None
+    assert r["graph"]["shapes_with_targets"] == 0
+    assert r["graph"]["shape_coverage_rate"] == 0.0
+
+
+def test_blank_node_property_shapes() -> None:
+    data = ttl("ex:a a ex:Person .")
+    r = profile_shapes(data, ttl(_PERSON_SHAPE))
+    bn = [k for k in r["shapes"] if k.startswith("_:")]
+    assert len(bn) == 1
+    p = r["shapes"][bn[0]]
+    assert p["target_node_count"] == 1
+    assert p["violation_count"] == 1
+    assert p["status"] == "observed_invalid"
+    assert r["violations"][0]["shape"] == bn[0]
+    # same label on re-parse (fresh blank node ids)
+    r2 = profile_shapes(data, ttl(_PERSON_SHAPE))
+    assert [k for k in r2["shapes"] if k.startswith("_:")] == bn
+
+
+def test_sparql_shape_not_evaluable() -> None:
+    shapes = ttl(
+        """
+        ex:S a sh:NodeShape ; sh:targetClass ex:Person ;
+            sh:sparql [ sh:select "SELECT $this WHERE { $this a ?t }" ] .
+        """
+    )
+    r = profile_shapes(ttl("ex:a a ex:Person ."), shapes)
+    assert r["shapes"][_EX + "S"]["status"] == "not_evaluable"
+    assert _EX + "S" in r["graph"]["unevaluable_shapes"]
+    assert r["graph"]["skipped_constraints"]
+
+
+def test_malformed_shapes_no_exception() -> None:
+    shapes = ttl(
+        """
+        ex:S a sh:NodeShape ; sh:targetClass ex:Person ;
+            sh:property [ sh:minCount "many" ] .
+        """
+    )
+    r = profile_shapes(ttl("ex:a a ex:Person ."), shapes)
+    json.dumps(r)
+    assert r["error"].startswith("shacl_validation_failed")
+    assert {v["status"] for v in r["shapes"].values()} == {"not_evaluable"}
+    assert r["graph"]["violation_rate"] is None
+    assert "n" + "0" * 16 not in r["error"]
+
+
+def test_determinism_json_and_no_mutation() -> None:
+    data = ttl('ex:a a ex:Person . ex:b a ex:Person ; ex:name "x", "y" .')
+    shapes = ttl(_PERSON_SHAPE)
+    ontology = ttl("ex:Student rdfs:subClassOf ex:Person .")
+    before = [set(g) for g in (data, shapes, ontology)]
+    r1 = profile_shapes(data, shapes, ontology=ontology)
+    r2 = profile_shapes(copy.deepcopy(data), copy.deepcopy(shapes), ontology=ontology)
+    assert [set(g) for g in (data, shapes, ontology)] == before
+    assert json.dumps(r1, sort_keys=True) == json.dumps(r2, sort_keys=True)
+    assert json.dumps(r1) == json.dumps(r2)
+
+
+def test_violation_sample_truncated() -> None:
+    lines = "\n".join(f"ex:n{i:03d} a ex:Person ." for i in range(120))
+    r: dict[str, Any] = profile_shapes(ttl(lines), ttl(_PERSON_SHAPE))
+    assert r["graph"]["violation_count"] == 120
+    assert len(r["violations"]) == 100
+    assert r["violations_truncated"] is True
+
+
+def test_stderr_clean() -> None:
+    code = textwrap.dedent(
+        f"""
+        from rdflib import Graph
+        from ontolint_profile.shapes import profile_shapes
+        pre = {_PREFIXES!r}
+        bad_ttl = 'ex:S a sh:NodeShape ; sh:targetClass ex:P ; sh:property [ sh:minCount "many" ] .'
+        bad = Graph().parse(data=pre + bad_ttl, format="turtle")
+        ok = Graph().parse(data=pre + 'ex:a a ex:P .', format="turtle")
+        profile_shapes(ok, bad)
+        profile_shapes(ok, ok)
+        """
+    )
+    p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)  # noqa: S603
+    assert p.returncode == 0, p.stderr
+    assert p.stderr == ""

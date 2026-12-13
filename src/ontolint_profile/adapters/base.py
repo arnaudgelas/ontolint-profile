@@ -1,0 +1,61 @@
+"""Live adapter contract.
+
+A live adapter turns a remote store into a LOCAL ``rdflib.Graph`` snapshot that the
+snapshot profiler consumes, and declares how that snapshot was obtained: a live
+query is not automatically equivalent to a snapshot (docs/population-metrics.md,
+Phase 5). The declaration describes the acquisition only. It never carries a score
+and never claims that the data represents operational query behavior.
+
+Neo4j and other non-SPARQL stores are intentionally NOT bundled. They plug in by
+implementing :class:`SnapshotAdapter`.
+"""
+
+from __future__ import annotations
+
+import copy
+from dataclasses import asdict, dataclass, field
+from typing import Any, Literal, Protocol
+
+from rdflib import Graph
+
+Completeness = Literal["complete", "partial", "sampled", "truncated"]
+Consistency = Literal["none_guaranteed", "snapshot_isolated"]
+Inference = Literal["unknown", "none", "store_inference_enabled"]
+
+
+class AdapterError(RuntimeError):
+    """A live fetch failed. Never raised for a merely partial result that is declared."""
+
+
+@dataclass(frozen=True)
+class SnapshotDeclaration:
+    """How a snapshot graph was obtained from a live store.
+
+    ``endpoint`` never contains userinfo, query string or fragment. ``consistency`` is
+    ``none_guaranteed`` for paged reads over a mutable store unless the caller asserts
+    ``snapshot_isolated``. ``inference`` is whatever the caller declared.
+    """
+
+    adapter: str
+    endpoint: str
+    pagination: dict[str, Any]
+    consistency: Consistency
+    inference: Inference
+    timeout_s: float
+    sampling: dict[str, Any] | None
+    completeness: Completeness
+    named_graph: str | None
+    started_at: str
+    finished_at: str
+    triples_fetched: int
+    warnings: list[str] = field(default_factory=list[str])
+
+    def as_dict(self) -> dict[str, Any]:
+        """JSON-serializable copy; mutating it does not affect the declaration."""
+        return copy.deepcopy(asdict(self))
+
+
+class SnapshotAdapter(Protocol):
+    """Anything that can produce a local snapshot plus its declaration."""
+
+    def fetch(self) -> tuple[Graph, SnapshotDeclaration]: ...
