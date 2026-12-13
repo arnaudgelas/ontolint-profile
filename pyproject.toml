@@ -1,20 +1,49 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "ontolint-profile"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Profile how RDF data populates an ontology"
 readme = "README.md"
+requires-python = ">=3.13"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [
     { name = "Arnaud Gelas", email = "arnaudgelas+ontolint@gmail.com" }
+]
+keywords = ["rdf", "ontology", "owl", "shacl", "sparql", "profiling", "data-quality"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Typing :: Typed",
 ]
 dependencies = [
     "pyshacl>=0.40.2,<0.41",
     "rdflib>=7.6.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/arnaudgelas/ontolint-profile"
+Issues = "https://github.com/arnaudgelas/ontolint-profile/issues"
+Changelog = "https://github.com/arnaudgelas/ontolint-profile/blob/main/CHANGELOG.md"
+
 [project.scripts]
 ontolint-profile = "ontolint_profile.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "ontolint_profile._version.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ontolint_profile = ["py.typed"]
 
 [tool.mypy]
 files = ["src"]
