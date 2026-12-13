@@ -267,10 +267,24 @@ def _empty_graph_summary() -> dict[str, Any]:
         "missing_property_count": 0,
         "invalid_value_count": 0,
         "excess_value_count": 0,
+        **_bucket_stats([], set(), evaluated=False),
         "shapes_without_targets": [],
         "unevaluable_shapes": [],
         "skipped_constraints": [],
     }
+
+
+_BUCKETS = (("missing_property", _MISSING), ("invalid_value", _INVALID), ("excess_value", _EXCESS))
+
+
+def _bucket_stats(results: list[dict[str, Any]], targets: set[Node], *, evaluated: bool) -> dict[str, Any]:
+    """Distinct target focus nodes with >= 1 violation per bucket, and their share of the targets."""
+    out: dict[str, Any] = {}
+    for name, components in _BUCKETS:
+        nodes = {r["_focus"] for r in results if r["component"] in components and r["_focus"] in targets}
+        out[f"{name}_node_count"] = len(nodes)
+        out[f"{name}_rate"] = len(nodes) / len(targets) if targets and evaluated else None
+    return out
 
 
 def _sort_key(v: dict[str, Any]) -> tuple[str, ...]:
@@ -297,6 +311,7 @@ def _shape_entry(targets: set[Node], results: list[dict[str, Any]], unevaluable:
         "violation_rate": len(violating) / len(targets) if targets and evaluated else None,
         "severity_distribution": {s: sev.get(s, 0) for s in _SEVERITIES},
         "status": status,
+        **_bucket_stats(results, targets, evaluated=evaluated),
     }
 
 
@@ -351,6 +366,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
         "excess_value_count": sum(n for c, n in comp.items() if c in _EXCESS),
         "shapes_without_targets": sorted(k for k, e in ordered.items() if e["target_node_count"] == 0),
         "unevaluable_shapes": sorted(k for k, e in ordered.items() if e["status"] == "not_evaluable"),
+        **_bucket_stats(results, all_targets, evaluated=error is None),
         "skipped_constraints": sorted(skipped, key=lambda d: (d["shape"], d["construct"])),
     }
 

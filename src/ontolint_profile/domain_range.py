@@ -36,7 +36,19 @@ from rdflib.namespace import OWL
 from rdflib.term import Node
 
 MAX_VIOLATIONS = 100
-_STATES = ("compatible", "incompatible", "unknown", "not_applicable", "not_evaluable")
+_STATES = (
+    "compatible",
+    "incompatible",
+    "unknown",
+    "not_applicable",
+    "not_evaluable",
+    "not_evaluable_unresolved_imports",
+)
+_UNRESOLVED = "not_evaluable_unresolved_imports"
+_CAVEAT_EFFECT = (
+    "owl:imports were not followed: results cover only the constraints declared in the provided ontology; "
+    "assertions whose predicate has no declared domain/range there are not evaluable."
+)
 _XSD = str(XSD)
 _ANY_RESOURCE = frozenset({RDFS.Resource, OWL.Thing})
 
@@ -79,9 +91,15 @@ def _render(node: Node) -> str:
     return str(node) if isinstance(node, URIRef) else node.n3()
 
 
-def _classify(constraints: list[Node], node: Node, types: Mapping[Node, frozenset[URIRef]], is_range: bool) -> str:
+def _classify(
+    constraints: list[Node],
+    node: Node,
+    types: Mapping[Node, frozenset[URIRef]],
+    is_range: bool,
+    imports_unresolved: bool = False,
+) -> str:
     if not constraints:
-        return "not_applicable"
+        return _UNRESOLVED if imports_unresolved else "not_applicable"
     results = {_check_one(c, node, types, is_range) if isinstance(c, URIRef) else "not_evaluable" for c in constraints}
     for state in ("incompatible", "not_evaluable", "unknown"):
         if state in results:
@@ -107,8 +125,19 @@ def _finalize(counts: Mapping[str, int]) -> dict[str, Any]:
     return dict(sorted(out.items()))
 
 
-def evaluate_domain_range(ontology: Graph, data: Graph, types: Mapping[Node, frozenset[URIRef]]) -> dict[str, Any]:
-    """Evaluate rdfs:domain / rdfs:range conformance of ``data`` against ``ontology``."""
+def evaluate_domain_range(
+    ontology: Graph,
+    data: Graph,
+    types: Mapping[Node, frozenset[URIRef]],
+    *,
+    imports_unresolved: bool = False,
+) -> dict[str, Any]:
+    """Evaluate rdfs:domain / rdfs:range conformance of ``data`` against ``ontology``.
+
+    With ``imports_unresolved`` an assertion whose predicate has no declared constraint is
+    counted as ``not_evaluable_unresolved_imports`` (excluded from ``applicable``) instead of
+    ``not_applicable``, and ``import_caveat`` explains the limited coverage.
+    """
     domains: dict[Node, list[Node]] = defaultdict(list)
     ranges: dict[Node, list[Node]] = defaultdict(list)
     for p, o in ontology.subject_objects(RDFS.domain):
@@ -125,7 +154,7 @@ def evaluate_domain_range(ontology: Graph, data: Graph, types: Mapping[Node, fro
             continue
         props = per_prop.setdefault(str(p), {"domain": _empty(), "range": _empty()})
         for side, node, table in (("domain", s, domains), ("range", o, ranges)):
-            state = _classify(table.get(p, []), node, types, side == "range")
+            state = _classify(table.get(p, []), node, types, side == "range", imports_unresolved)
             totals[side][state] += 1
             props[side][state] += 1
             if state == "incompatible":
@@ -141,4 +170,5 @@ def evaluate_domain_range(ontology: Graph, data: Graph, types: Mapping[Node, fro
         },
         "violations": [{"subject": s, "predicate": p, "object": o, "side": side} for side, p, s, o in shown],
         "violations_truncated": len(violations) > MAX_VIOLATIONS,
+        "import_caveat": {"unresolved_imports": True, "effect": _CAVEAT_EFFECT} if imports_unresolved else None,
     }
