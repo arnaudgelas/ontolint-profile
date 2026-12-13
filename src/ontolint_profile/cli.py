@@ -10,6 +10,7 @@ import json
 import os
 import sys
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from rdflib.exceptions import ParserError
 from ._version import __version__
 from .adapters import AdapterError, SparqlAdapter
 from .diff import diff_profiles, regression_report
+from .identity import IdentityConfig
 from .pipeline import profile_files_as_profile, profile_snapshot, text_report
 from .population import ProfileOptions
 
@@ -46,6 +48,9 @@ def _add_population_arguments(population: argparse.ArgumentParser) -> None:
     population.add_argument(
         "--source-map", action="append", default=[], metavar="GRAPH=SOURCE", help="attribute a named graph to a source"
     )
+    _add_observation_arguments(population)
+    _add_output_arguments(population)
+    _add_identity_arguments(population)
     sparql = population.add_argument_group("live SPARQL options (with --sparql)")
     sparql.add_argument("--sparql-page-size", type=int, default=10_000)
     sparql.add_argument("--sparql-max-pages", type=int)
@@ -54,6 +59,40 @@ def _add_population_arguments(population: argparse.ArgumentParser) -> None:
     sparql.add_argument("--sparql-timeout", type=float, default=30.0)
     sparql.add_argument("--sparql-inference", choices=("unknown", "none", "store_inference_enabled"), default="unknown")
     sparql.add_argument("--sparql-allow-partial", action="store_true")
+
+
+def _add_observation_arguments(population: argparse.ArgumentParser) -> None:
+    group = population.add_argument_group("observation context (recorded as given, never invented)")
+    group.add_argument("--source-system", help="the system the data came from")
+    group.add_argument("--tenant", help="the tenant the data belongs to")
+    group.add_argument("--pipeline-version", help="the pipeline or mapping version that produced the data")
+    group.add_argument("--dataset-version", help="the dataset version")
+    group.add_argument("--time-window-start", help="start of the period the data covers (ISO 8601 with UTC offset)")
+    group.add_argument("--time-window-end", help="end of the period the data covers (ISO 8601 with UTC offset)")
+
+
+def _add_output_arguments(population: argparse.ArgumentParser) -> None:
+    group = population.add_argument_group("report size")
+    group.add_argument("--top-k", type=int, default=10, help="size of the top_terms summaries")
+    group.add_argument(
+        "--terms-offset", type=int, default=0, help="skip this many terms of the stable-ordered inventory"
+    )
+    group.add_argument("--terms-limit", type=int, help="return at most this many terms; aggregates are unaffected")
+    group.add_argument(
+        "--abstract-term",
+        action="append",
+        default=[],
+        metavar="IRI",
+        help="treat a term as abstract (not counted unused)",
+    )
+
+
+def _add_identity_arguments(population: argparse.ArgumentParser) -> None:
+    group = population.add_argument_group("identity and linkage (never dereferences any URL)")
+    group.add_argument("--identity", action="store_true", help="add the identity section")
+    group.add_argument("--identifier-property", action="append", default=[], metavar="IRI")
+    group.add_argument("--fingerprint-property", action="append", default=[], metavar="IRI")
+    group.add_argument("--local-authority", action="append", default=[], metavar="AUTHORITY")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -96,17 +135,54 @@ def _sparql_adapter(args: argparse.Namespace) -> SparqlAdapter:
     )
 
 
-def _run_population(args: argparse.Namespace) -> str:
-    if (args.data is None) == (args.sparql is None):
-        raise ValueError("exactly one of --data or --sparql is required")
-    options = ProfileOptions(
+def _timestamp(text: str | None, flag: str) -> datetime | None:
+    if text is None:
+        return None
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError as error:
+        raise ValueError(f"{flag} is not an ISO 8601 timestamp: {text!r}") from error
+
+
+def _identity_config(args: argparse.Namespace) -> IdentityConfig | None:
+    if not (args.identity or args.identifier_property or args.fingerprint_property or args.local_authority):
+        return None
+    return IdentityConfig(
+        identifier_properties=frozenset(args.identifier_property),
+        fingerprint_properties=frozenset(args.fingerprint_property),
+        local_authorities=frozenset(args.local_authority),
+    )
+
+
+def _options(args: argparse.Namespace) -> ProfileOptions:
+    window = (
+        _timestamp(args.time_window_start, "--time-window-start"),
+        _timestamp(args.time_window_end, "--time-window-end"),
+    )
+    return ProfileOptions(
         include_deprecated=args.include_deprecated,
         include_terms=not args.no_terms,
         reasoning="asserted" if args.reasoning == "none" else "rdfs",
         shapes_path=args.shapes,
         manifest_path=args.manifest,
         source_map=_source_map(args.source_map) or None,
+        abstract_terms=frozenset(args.abstract_term),
+        top_k=args.top_k,
+        terms_offset=args.terms_offset,
+        terms_limit=args.terms_limit,
+        identity=_identity_config(args),
+        source_system=args.source_system,
+        tenant=args.tenant,
+        pipeline_version=args.pipeline_version,
+        dataset_version=args.dataset_version,
+        time_window=window if any(window) else None,
     )
+
+
+def _run_population(args: argparse.Namespace) -> str:
+    if (args.data is None) == (args.sparql is None):
+        raise ValueError("exactly one of --data or --sparql is required")
+    options = _options(args)
     if args.data is not None:
         profile = profile_files_as_profile(args.ontology, args.data, options=options)
     else:
