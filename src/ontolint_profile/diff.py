@@ -98,6 +98,29 @@ def _get(mapping: Any, *path: str) -> Any:
     return mapping
 
 
+def _inventory_complete(profile: Mapping[str, Any]) -> bool:
+    """False when the term inventory was paged or omitted, so absence from it proves nothing.
+
+    A profile without a page descriptor (an older or hand-built one) is assumed complete.
+    """
+    page = profile.get("terms_page")
+    if not isinstance(page, Mapping):
+        return True
+    return page.get("returned") == page.get("total")
+
+
+def _inventory_gap(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any] | None:
+    """A ``not_evaluable`` marker naming the incomplete side(s), or ``None`` when both inventories are complete."""
+    sides = [name for name, profile in (("before", before), ("after", after)) if not _inventory_complete(profile)]
+    if not sides:
+        return None
+    return {
+        "status": "not_evaluable",
+        "reason": f"the terms inventory of the {' and '.join(sides)} profile is incomplete (paged or omitted), "
+        "so a term missing from it cannot be told from a term that disappeared",
+    }
+
+
 def _records(profile: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     return {str(r["term"]): r for r in profile.get("terms", ()) if isinstance(r, Mapping) and "term" in r}
 
@@ -120,7 +143,7 @@ def _growth(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, An
         "class": ("assertion_count", "distinct_entity_count"),
         "property": ("assertion_count", "distinct_subject_count", "distinct_object_count"),
     }
-    out: dict[str, list[dict[str, Any]]] = {"classes": [], "properties": []}
+    out: dict[str, Any] = {"classes": [], "properties": []}
     for kind, bucket in (("class", "classes"), ("property", "properties")):
         entries: list[tuple[int, str, dict[str, Any]]] = []
         for term in sorted({t for t, r in (rb | ra).items() if r.get("kind") == kind}):
@@ -133,6 +156,9 @@ def _growth(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, An
                 magnitude = sum(abs(c["delta"]) for c in changes.values())
                 entries.append((magnitude, term, {"term": term, "metrics": changes}))
         out[bucket] = [e for _, _, e in sorted(entries, key=lambda e: (-e[0], e[1]))]
+    gap = _inventory_gap(before, after)
+    if gap is not None:
+        out = {"classes": dict(gap), "properties": dict(gap)}
     return {"graph": graph, **out}
 
 
@@ -147,10 +173,22 @@ def _terms(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any
 
     declared_after = sum(1 for r in ra.values() if r.get("declared"))
     obs_b, obs_a = declared_observed(rb), declared_observed(ra)
-    return {
+    gap = _inventory_gap(before, after)
+    inventory_based: dict[str, Any] = {
         "new_terms": sorted(oa - set(rb)),
         "became_unused": sorted(ob - oa),
         "became_used": sorted(t for t in oa & set(rb) if t not in ob),
+        "adoption_velocity": {
+            "observed_declared_before": obs_b,
+            "observed_declared_after": obs_a,
+            "declared_terms_after": declared_after,
+            "value": (obs_a - obs_b) / declared_after if declared_after else None,
+        },
+    }
+    if gap is not None:
+        inventory_based = {key: dict(gap) for key in inventory_based}
+    return {
+        **inventory_based,
         "new_undeclared_classes": sorted(
             set(after.get("undeclared_classes", ())) - set(before.get("undeclared_classes", ()))
         ),
@@ -158,12 +196,6 @@ def _terms(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any
             set(after.get("undeclared_predicates", ())) - set(before.get("undeclared_predicates", ()))
         ),
         "resolved_undeclared": sorted(ub - ua),
-        "adoption_velocity": {
-            "observed_declared_before": obs_b,
-            "observed_declared_after": obs_a,
-            "declared_terms_after": declared_after,
-            "value": (obs_a - obs_b) / declared_after if declared_after else None,
-        },
     }
 
 
@@ -243,7 +275,8 @@ def _drift(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any
     datatypes = _distribution_drift(db, da) if db is not None and da is not None else dict(_NOT_EVALUABLE)
     langs_b = {t: r.get("languages", {}) for t, r in _records(before).items() if r.get("kind") == "property"}
     langs_a = {t: r.get("languages", {}) for t, r in _records(after).items() if r.get("kind") == "property"}
-    languages = _distribution_drift(langs_b, langs_a)
+    gap = _inventory_gap(before, after)
+    languages = dict(gap) if gap is not None else _distribution_drift(langs_b, langs_a)
     sb, sa = before.get("semantic"), after.get("semantic")
     both = isinstance(sb, Mapping) and isinstance(sa, Mapping)
     domain_range: dict[str, Any] = dict(_NOT_EVALUABLE)
@@ -274,8 +307,11 @@ def _churn(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any
     union = ob | oa
     added, removed = len(oa - ob), len(ob - oa)
     unavailable = {"status": "not_evaluable", "reason": _NO_ENTITY_SETS}
+    gap = _inventory_gap(before, after)
     return {
-        "terms": {
+        "terms": dict(gap)
+        if gap is not None
+        else {
             "added": added,
             "removed": removed,
             "union": len(union),
@@ -325,6 +361,11 @@ def _attribution(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[st
     }
 
 
+def _gap_warnings(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    gap = _inventory_gap(before, after)
+    return [] if gap is None else [f"terms inventory is incomplete: {gap['reason']}"]
+
+
 def diff_profiles(before: Mapping[str, Any], after: Mapping[str, Any], *, force: bool = False) -> dict[str, Any]:
     """Diff two profiles. Refuses (``changes: None``) when not comparable unless ``force``."""
     check = check_comparable(before, after)
@@ -334,7 +375,7 @@ def diff_profiles(before: Mapping[str, Any], after: Mapping[str, Any], *, force:
         "comparable": True,
         "forced": not check["comparable"],
         "reasons": check["reasons"],
-        "warnings": check["warnings"],
+        "warnings": [*check["warnings"], *_gap_warnings(before, after)],
         "attribution": _attribution(before, after),
         "growth": _growth(before, after),
         "terms": _terms(before, after),
@@ -379,8 +420,13 @@ def detect_change_points(
 
 
 def _term_history(profiles: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    if any("terms" not in p or not isinstance(p.get("terms"), Sequence) for p in profiles):
-        unavailable = {"status": "not_evaluable", "reason": "every profile needs a terms listing"}
+    if any(
+        "terms" not in p or not isinstance(p.get("terms"), Sequence) or not _inventory_complete(p) for p in profiles
+    ):
+        unavailable = {
+            "status": "not_evaluable",
+            "reason": "every profile needs a complete terms listing (not paged or omitted)",
+        }
         return {
             "term_history": dict(unavailable),
             "terms_became_unused": dict(unavailable),
