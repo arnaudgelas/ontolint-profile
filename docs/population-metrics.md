@@ -368,6 +368,60 @@ Only after snapshot semantics are stable:
 
 Live adapters must declare pagination, consistency, inference, timeout, and sampling behavior. A live query is not automatically equivalent to a snapshot.
 
+## Implementation status
+
+Phases 1 and 2 are implemented for local snapshots. Phases 3 to 5 are not started.
+
+```
+ontolint-profile population --ontology onto.ttl --data data.ttl \
+    [--reasoning none|rdfs] [--format json|text] [--no-terms] [--include-deprecated]
+```
+
+Output schema version: `1`. Adding keys is compatible; removing or renaming a key, or changing its meaning, bumps the version.
+
+### Phase 1 (done)
+
+- `context`: ontology and dataset identifier, sha256 of the file bytes, format, profiler and schema version, observation time (injected, never read inside the profiler), reasoning mode, data status, unresolved `owl:imports` (listed, never fetched), sample (`null`), completeness.
+- `graph`: triples, subjects, predicates, objects, typed and untyped entity counts and rates, object-kind split, literal-to-resource and blank-node ratios, self-loops, in and out degree distributions with a p99 hub threshold.
+- `terms`: per class and per property inventory with counts, status, deprecation, cardinality tails, datatype and language distributions.
+
+### Phase 2 (done)
+
+- `semantic.mode`: `asserted` (default) or `rdfs`. `rdfs` adds `rdfs:subClassOf` closure only. `rdfs:subPropertyOf` closure is implemented in `reasoning.py` but is not applied to property counts or domain/range.
+- `semantic.domain_range`: compatible, incompatible, unknown, not applicable and not evaluable counts for `domain` and `range`, with rates over the applicable assertions, per-property breakdowns, and up to 100 sample violations.
+- `semantic.literals`: invalid lexical forms, unevaluable datatypes, language-tag shape and coverage, empty and whitespace-only strings, length distribution, per-property datatype drift.
+- `semantic.hierarchy`: class depth, leaf classes, classes per entity, multi-typing, generic-type usage, hierarchy coverage, disjointness co-occurrence.
+- Term records carry `inferred_count`. A class observed only through inference keeps `assertion_count: 0` and status `not_observed`: inferred is not adopted.
+
+### Semantic choices
+
+- Unknown never merges into incompatible. A node with no `rdf:type` is absent from the type index, which means unknown, not empty.
+- With several constraints on one property, any definite violation gives `incompatible`; otherwise any unevaluable constraint (for example a blank-node restriction) gives `not_evaluable`; otherwise an untyped node gives `unknown`; otherwise `compatible`.
+- `rdfs:Resource` and `owl:Thing` accept any resource, including untyped ones.
+- A literal against a class range is incompatible. A resource against a datatype range is incompatible.
+- Datatype ranges match the exact datatype. There is no XSD subtype derivation, so an `xsd:integer` literal does not satisfy `xsd:decimal`. Some conforming data will be reported as incompatible until derivation is added.
+- A plain literal is `xsd:string`. A language-tagged literal is `rdf:langString`.
+- A literal with an unknown datatype is `unevaluable`, never invalid.
+- `rdf:type` triples are excluded from property and literal statistics.
+- Deprecated terms (`owl:deprecated true`) are excluded from the `unused_*` lists unless `--include-deprecated` is given. They are still listed in `terms` with `deprecated: true`.
+- Rates whose denominator is zero are `null`, never `0`.
+
+### Known limitations
+
+- Disjointness co-occurrence is a lower bound under `asserted`, because inferred types are not visible.
+- The language-tag check is a shape check, not registry validation. rdflib rejects malformed tags at parse time, so `language_tag_invalid_count` is rarely non-zero on parsed files.
+- Zero-value rates for properties are not reported. They need a defined applicable population, which depends on domain evaluation per class.
+- The whole graph is held in memory. Large inputs need a streaming or sampling mode, which belongs with Phase 5.
+- Property `inferred_count` is always `0`.
+
+### Acceptance criteria still open
+
+The synthetic-test criterion is met for every Phase 1 and 2 metric. These are not yet met, so the schema should be treated as provisional:
+
+- a real-data example for each metric (criterion 7);
+- a stability assessment across repeated runs on different serializations of the same graph (criterion 8). Output is deterministic for a fixed input and clock, but digests change when bytes change even if the graphs are isomorphic;
+- a written interpretation and non-interpretation for each metric (criterion 9).
+
 ## Explicit non-goals
 
 The project must not initially:
