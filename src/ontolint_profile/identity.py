@@ -61,11 +61,16 @@ def _split(iri: str) -> tuple[str, str | None, str, str, str] | None:
 
 
 def _authority(iri: str) -> str:
-    parts = _split(iri)
+    """``scheme://host[:port]``, normalized, and without any credentials the IRI carries.
+
+    Normalizing first means ``HTTPS://E.TEST:443/x`` and ``https://e.test/x`` are the same authority, and dropping
+    userinfo keeps ``https://user:password@host/`` from putting the password into a report.
+    """
+    parts = _split(normalize_iri(iri))
     if parts is None:
         return ""
     scheme, auth, *_ = parts
-    return f"{scheme}://{auth}" if auth is not None else f"{scheme}:"
+    return f"{scheme}://{auth.rpartition('@')[2]}" if auth is not None else f"{scheme}:"
 
 
 def _pct(text: str) -> str:
@@ -164,7 +169,7 @@ def _same_as(triples: Triples, data: Graph) -> dict[str, Any]:
 
 def _local_authorities(cfg: IdentityConfig, subjects: set[Any]) -> set[str]:
     if cfg.local_authorities:
-        return set(cfg.local_authorities)
+        return {_authority(a) for a in cfg.local_authorities}
     return {_authority(str(s)) for s in subjects if isinstance(s, URIRef)}
 
 
@@ -177,6 +182,7 @@ def _links(res_obj: Triples, local: set[str]) -> dict[str, Any]:
     ext_total = sum(ext_counts.values())
     ranked = sorted(ext_counts.items(), key=lambda kv: (-kv[1], kv[0]))
     return {
+        "local_authorities": sorted(local),
         "resource_object_triples": len(res_obj),
         "external_link_count": ext_total,
         "external_link_rate": _rate(ext_total, len(res_obj)),
