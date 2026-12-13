@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="logo.png" alt="ontolint-profile logo" width="200">
+</p>
+
 # ontolint-profile
 
 Profile how real RDF data populates an ontology.
