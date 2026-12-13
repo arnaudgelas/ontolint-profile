@@ -263,8 +263,7 @@ wheels = [
 
 [[package]]
 name = "ontolint-profile"
-version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "pyshacl" },
     { name = "rdflib" },
