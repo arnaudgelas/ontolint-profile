@@ -33,14 +33,24 @@ These steps need the repository owner's accounts and cannot be done from the rep
 
 ## Cutting a release
 
-1. Make sure `main` is green.
-2. Set the new version in `src/ontolint_profile/_version.py`. It is the only place the version is written.
-3. In `CHANGELOG.md`, add a section `## [X.Y.Z] - YYYY-MM-DD` listing what changed, and add its link definition at
-   the bottom. The release page is generated from this section, and an empty or undated section blocks the release.
-4. Run `uv lock` if dependencies changed, commit, and merge to `main` through your normal review.
-5. Check locally: `python scripts/release_check.py verify vX.Y.Z`.
-6. Tag and push: `git tag -a vX.Y.Z -m "ontolint-profile X.Y.Z" && git push origin vX.Y.Z`.
-7. Approve the `pypi` environment deployment when GitHub asks for it.
+1. Make sure `main` is green and your working tree has no uncommitted changes to tracked files.
+2. Preview the bump: `uv run python scripts/bump_version.py minor --dry-run` (or `major`, `patch`, or an explicit
+   `X.Y.Z`). It prints the files it would change and the changelog section it would add, and writes nothing.
+3. Run it for real: `uv run python scripts/bump_version.py minor`. It edits exactly two files and never commits,
+   tags or pushes:
+   - `src/ontolint_profile/_version.py`, the only place the version is written (`pyproject.toml` reads it and
+     `uv.lock` does not record it);
+   - `CHANGELOG.md`, with a new dated section built from the conventional-commit subjects since the previous
+     `vX.Y.Z` tag, grouped into breaking changes, added, fixed, performance, documentation and maintenance, plus its
+     link definition. A `[Unreleased]` block, if any, stays where it is.
+4. Review `git diff` and edit the changelog wording where a commit subject reads badly. The release page is generated
+   from this section, and an empty or undated section blocks the release.
+5. Commit and merge to `main` through your normal review: `git commit -am "chore: release X.Y.Z"`.
+6. Check locally: `python scripts/release_check.py verify vX.Y.Z`.
+7. Tag and push: `git tag -a vX.Y.Z -m "ontolint-profile X.Y.Z" && git push origin vX.Y.Z`.
+8. Approve the `pypi` environment deployment when GitHub asks for it.
+
+The bump script only produces final versions. For a pre-release, edit `_version.py` and `CHANGELOG.md` by hand.
 
 Pre-releases use PEP 440 suffixes in both the version and the tag (`1.0.0rc1`, tag `v1.0.0rc1`) and are marked as
 pre-releases on GitHub.
