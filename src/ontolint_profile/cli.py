@@ -15,6 +15,7 @@ from typing import Any
 
 from rdflib.exceptions import ParserError
 
+from ._version import __version__
 from .adapters import AdapterError, SparqlAdapter
 from .diff import diff_profiles, regression_report
 from .pipeline import profile_files_as_profile, profile_snapshot, text_report
@@ -57,6 +58,7 @@ def _add_population_arguments(population: argparse.ArgumentParser) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ontolint-profile")
+    parser.add_argument("--version", action="version", version=f"ontolint-profile {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
     population = subparsers.add_parser("population", help="profile how RDF data populates an ontology")
     _add_population_arguments(population)

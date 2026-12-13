@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from ontolint_profile import __version__
 from ontolint_profile.cli import main
 
 ONTOLOGY = "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<https://example.test/C> a owl:Class .\n"
@@ -50,3 +51,10 @@ def test_unreadable_input_is_a_clean_error_not_a_traceback(
     code = main(["population", "--ontology", str(tmp_path / "missing.ttl"), "--data", files[1]])
     assert code == 2
     assert "missing.ttl" in capsys.readouterr().err
+
+
+def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--version"])
+    assert exit_info.value.code == 0
+    assert capsys.readouterr().out.strip() == f"ontolint-profile {__version__}"
