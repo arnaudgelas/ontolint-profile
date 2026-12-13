@@ -66,6 +66,11 @@ def _warnings(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
             warnings.append(f"{key} digest missing in after: change cannot be attributed")
         if db is not None and da is not None and db != da:
             warnings.append(f"{key} digest changed")
+    for key in ("source_system", "tenant"):
+        if cb.get(key) != ca.get(key):
+            warnings.append(f"{key} changed: {cb.get(key)!r} vs {ca.get(key)!r}")
+    if cb.get("time_window") != ca.get("time_window"):
+        warnings.append("time window differs")
     if cb.get("profiler_version") != ca.get("profiler_version"):
         warnings.append(f"profiler_version changed: {cb.get('profiler_version')!r} vs {ca.get('profiler_version')!r}")
     return warnings
@@ -192,6 +197,47 @@ def _rates(before: Any, after: Any, names: Sequence[str]) -> dict[str, Any]:
     return {n: _rate(_get(before, n), _get(after, n)) for n in names}
 
 
+def _provenance_sources(profile: Mapping[str, Any]) -> Mapping[str, Mapping[str, Any]] | None:
+    sources = _get(profile, "provenance", "sources")
+    if not isinstance(sources, Mapping):
+        return None
+    return {str(k): v for k, v in sources.items() if isinstance(v, Mapping)}  # pyright: ignore[reportUnknownVariableType]
+
+
+def _triple_shares(sources: Mapping[str, Mapping[str, Any]]) -> dict[str, float | None]:
+    total = sum(int(v.get("triples") or 0) for v in sources.values())
+    return {k: (int(v.get("triples") or 0) / total if total else None) for k, v in sources.items()}
+
+
+def _source_drift(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
+    sb, sa = _provenance_sources(before), _provenance_sources(after)
+    if sb is None or sa is None:
+        return {"status": "not_evaluable", "reason": "both profiles need provenance to compare sources"}
+    shb, sha = _triple_shares(sb), _triple_shares(sa)
+    common = sorted(set(sb) & set(sa))
+    share: dict[str, Any] = {}
+    for name in sorted(set(sb) | set(sa)):
+        change = _rate(shb.get(name), sha.get(name))
+        share[name] = change
+    return {
+        "status": "evaluated",
+        "added": sorted(set(sa) - set(sb)),
+        "removed": sorted(set(sb) - set(sa)),
+        "triple_share": share,
+        "undeclared_class_delta": {
+            n: int(sa[n].get("undeclared_class_count") or 0) - int(sb[n].get("undeclared_class_count") or 0)
+            for n in common
+        },
+        "domain_violation_rate_delta": {
+            n: _rate(
+                _get(sb[n], "domain_range", "domain", "violation_rate"),
+                _get(sa[n], "domain_range", "domain", "violation_rate"),
+            )
+            for n in common
+        },
+    }
+
+
 def _drift(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
     db, da = _literal_distributions(before), _literal_distributions(after)
     datatypes = _distribution_drift(db, da) if db is not None and da is not None else dict(_NOT_EVALUABLE)
@@ -216,6 +262,7 @@ def _drift(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any
         "languages": languages,
         "domain_range": domain_range,
         "literals": literals,
+        "sources": _source_drift(before, after),
         "typed_entity_rate": _rate(
             _get(before, "graph", "typed_entity_rate"), _get(after, "graph", "typed_entity_rate")
         ),
@@ -239,6 +286,7 @@ def _churn(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any
         "update_rate": dict(unavailable),
         "deletion_rate": dict(unavailable),
         "freshness": dict(unavailable),
+        "stale_data_rate": dict(unavailable),
     }
 
 
@@ -268,6 +316,8 @@ def _attribution(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[st
     return {
         "ontology": _status(_digest(before, "ontology"), _digest(after, "ontology")),
         "dataset": _status(_digest(before, "dataset"), _digest(after, "dataset")),
+        "source_system": _status(cb.get("source_system"), ca.get("source_system")),
+        "tenant": _status(cb.get("tenant"), ca.get("tenant")),
         "mapper": _status(cb.get("pipeline_version"), ca.get("pipeline_version")),
         "inference_config": "unchanged" if inference[0] == inference[1] else "changed",
         "sample": "unchanged" if cb.get("sample") == ca.get("sample") else "changed",
@@ -328,6 +378,39 @@ def detect_change_points(
     return found
 
 
+def _term_history(profiles: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    if any("terms" not in p or not isinstance(p.get("terms"), Sequence) for p in profiles):
+        unavailable = {"status": "not_evaluable", "reason": "every profile needs a terms listing"}
+        return {
+            "term_history": dict(unavailable),
+            "terms_became_unused": dict(unavailable),
+            "terms_reappeared": dict(unavailable),
+        }
+    records = [_records(p) for p in profiles]
+    kinds: dict[str, Any] = {}
+    seen: dict[str, list[int]] = {}
+    for index, recs in enumerate(records):
+        for name, record in recs.items():
+            if _count(record) > 0:
+                seen.setdefault(name, []).append(index)
+                kinds.setdefault(name, record.get("kind"))
+    history: dict[str, Any] = {}
+    for name in sorted(seen):
+        indices = seen[name]
+        history[name] = {
+            "kind": kinds[name],
+            "first_seen_index": indices[0],
+            "last_seen_index": indices[-1],
+            "observed_in": len(indices),
+            "gaps": [i for i in range(indices[0], indices[-1]) if i not in indices],
+        }
+    return {
+        "term_history": history,
+        "terms_became_unused": [t for t, h in history.items() if h["last_seen_index"] < len(profiles) - 1],
+        "terms_reappeared": [t for t, h in history.items() if h["gaps"]],
+    }
+
+
 def regression_report(profiles: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Pairwise diffs of an ordered series, key-metric series and change points per comparable segment."""
     pairs = [diff_profiles(profiles[i], profiles[i + 1]) for i in range(len(profiles) - 1)]
@@ -356,6 +439,7 @@ def regression_report(profiles: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             points += [{**p, "index": p["index"] + lo} for p in detect_change_points(values[lo : hi + 1])]
         change_points[name] = points
     return {
+        **_term_history(profiles),
         "pairs": pairs,
         "non_comparable_pairs": gaps,
         "segments": segments,

@@ -31,8 +31,10 @@ from typing import Any
 
 from rdflib import RDF, Dataset, Graph, URIRef
 
+from .datatypes import profile_literals
+from .domain_range import evaluate_domain_range
 from .population import profile_population
-from .reasoning import Mode
+from .reasoning import Mode, type_index, unresolved_imports
 
 UNATTRIBUTED = "unattributed"
 DEFAULT_GRAPH_ID = "default"
@@ -115,6 +117,46 @@ def _source_summary(profile: dict[str, Any], graph_ids: list[str]) -> dict[str, 
     }
 
 
+_RATE_KEYS = (
+    "applicable",
+    "compatible",
+    "incompatible",
+    "unknown",
+    "violation_rate",
+    "unknown_rate",
+    "compatible_rate",
+    "not_applicable",
+    "not_evaluable",
+    "not_evaluable_unresolved_imports",
+)
+
+
+def _source_domain_range(ontology: Graph, union: Graph, reasoning: Mode) -> dict[str, Any]:
+    result = evaluate_domain_range(
+        ontology,
+        union,
+        type_index(ontology, union, mode=reasoning),
+        imports_unresolved=bool(unresolved_imports(ontology)),
+    )
+    return {side: {key: result[side][key] for key in _RATE_KEYS} for side in ("domain", "range")}
+
+
+def _source_literals(literals: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: literals[key] for key in ("literal_count", "invalid_lexical_form_count", "invalid_lexical_form_rate")}
+
+
+def _dominant(counts: Mapping[str, int]) -> str:
+    return min(counts, key=lambda datatype: (-counts[datatype], datatype))
+
+
+def _datatype_drift(by_source: Mapping[str, Mapping[str, Mapping[str, int]]]) -> list[dict[str, Any]]:
+    drift: list[dict[str, Any]] = []
+    for prop, per_source in by_source.items():
+        if len({_dominant(counts) for counts in per_source.values()}) > 1:
+            drift.append({"property": prop, "sources": {s: sorted(per_source[s]) for s in sorted(per_source)}})
+    return drift
+
+
 def _assertion_counts(graph: Graph) -> tuple[Counter[str], Counter[str]]:
     classes: Counter[str] = Counter()
     predicates: Counter[str] = Counter()
@@ -170,6 +212,7 @@ def profile_named_graphs(
     class_counts: dict[str, Counter[str]] = {}
     predicate_counts: dict[str, Counter[str]] = {}
     pooled = Graph()
+    datatypes: dict[str, dict[str, dict[str, int]]] = {}
     for source in sorted(by_source):
         ids = by_source[source]
         union = Graph()
@@ -178,6 +221,11 @@ def profile_named_graphs(
                 union.add(triple)
                 pooled.add(triple)
         sources[source] = _source_summary(_public_profile(ontology, union, reasoning), ids)
+        sources[source]["domain_range"] = _source_domain_range(ontology, union, reasoning)
+        literals = profile_literals(union)
+        sources[source]["literals"] = _source_literals(literals)
+        for prop, metrics in literals["by_property"].items():
+            datatypes.setdefault(prop, {})[source] = dict(metrics["datatype_distribution"])
         class_counts[source], predicate_counts[source] = _assertion_counts(union)
 
     names = sorted(sources)
@@ -195,6 +243,8 @@ def profile_named_graphs(
         "graph_count": len(entries),
         "graphs": graphs,
         "sources": sources,
+        "datatype_by_source": dict(sorted(datatypes.items())),
+        "datatype_drift_by_source": _datatype_drift(dict(sorted(datatypes.items()))),
         "comparison": {
             "classes": _term_comparison(class_counts, names),
             "predicates": _term_comparison(predicate_counts, names),
@@ -327,6 +377,12 @@ def _rates(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _coverage(entry: Mapping[str, Any]) -> float | None:
+    """Share of records read that were accepted and produced at least one triple."""
+    read, accepted, zero = (entry[k] for k in ("records_read", "records_accepted", "records_zero_triples"))
+    return None if None in (read, accepted, zero) else _ratio(accepted - zero, read)
+
+
 def _pooled(sources: list[dict[str, Any]]) -> dict[str, Any]:
     pooled: dict[str, Any] = {}
     for key in _COUNT_FIELDS:
@@ -335,7 +391,12 @@ def _pooled(sources: list[dict[str, Any]]) -> dict[str, Any]:
     reasons: Counter[str] = Counter()
     for entry in sources:
         reasons.update(entry["rejection_reasons"] or {})
-    return {**pooled, **_rates(pooled), "top_rejection_reasons": _top_reasons(reasons)}
+    return {
+        **pooled,
+        **_rates(pooled),
+        "mapping_coverage_rate": _coverage(pooled),
+        "top_rejection_reasons": _top_reasons(reasons),
+    }
 
 
 def summarize_manifest(manifest: Mapping[str, Any]) -> dict[str, Any]:
@@ -345,6 +406,7 @@ def summarize_manifest(manifest: Mapping[str, Any]) -> dict[str, Any]:
     for entry in checked["sources"]:
         summary = {k: v for k, v in entry.items() if k not in ("name", "rejection_reasons")}
         summary.update(_rates(entry))
+        summary["mapping_coverage_rate"] = _coverage(entry)
         summary["top_rejection_reasons"] = _top_reasons(entry["rejection_reasons"])
         sources[entry["name"]] = dict(sorted(summary.items()))
     return {
