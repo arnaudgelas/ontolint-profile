@@ -191,7 +191,15 @@ def test_missing_fields_stay_none_not_zero() -> None:
 
 
 def test_zero_denominators_give_none() -> None:
-    summary = summarize_manifest(manifest(source(records_read=0, records_accepted=0, records_rejected=0)))
+    empty = {
+        "records_read": 0,
+        "records_accepted": 0,
+        "records_rejected": 0,
+        "records_partially_mapped": 0,
+        "records_zero_triples": 0,
+        "triples_generated": 0,
+    }  # a source that read nothing produced nothing: the fixture's other counts would be impossible
+    summary = summarize_manifest(manifest(source(**empty)))
     alpha = summary["sources"]["alpha"]
     assert alpha["acceptance_rate"] is None
     assert alpha["triples_per_accepted_record"] is None

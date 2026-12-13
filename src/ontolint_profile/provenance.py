@@ -323,6 +323,12 @@ def _source(raw: object, index: int) -> dict[str, Any]:
         raise ManifestError(
             f"{label}.records_accepted + records_rejected ({accepted} + {rejected}) exceeds records_read ({read})"
         )
+    zero = result["records_zero_triples"]
+    if None not in (accepted, zero) and zero > accepted:
+        raise ManifestError(
+            f"{label}.records_zero_triples ({zero}) exceeds records_accepted ({accepted}); "
+            "records that produced no triples must be a subset of the accepted ones"
+        )
     result["extra"] = _extra(entry, _SOURCE_KEYS, label)
     return result
 
