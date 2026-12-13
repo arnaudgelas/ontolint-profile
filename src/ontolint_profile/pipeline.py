@@ -214,6 +214,15 @@ def _semantic_lines(profile: PopulationProfile) -> list[str]:
             f"{side} incompatible: {stats['incompatible']}",
             f"{side} unknown: {stats['unknown']}",
         ]
+    sensitivity = profile.semantic.get("reasoning_sensitivity", {})
+    if sensitivity.get("status") == "evaluated":
+        for side in ("domain", "range"):
+            resolved = sensitivity[side]["resolved_by_subclass_reasoning"]
+            if resolved:
+                lines.append(
+                    f"{side} incompatible resolved by subclass reasoning: {resolved} "
+                    f"(of {sensitivity[side]['incompatible_asserted']} in asserted mode)"
+                )
     lines.append(f"invalid lexical forms: {profile.semantic['literals']['invalid_lexical_form_count']}")
     return lines
 

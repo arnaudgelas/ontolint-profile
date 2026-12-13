@@ -439,6 +439,54 @@ def quiet_rdflib() -> Generator[None]:
         logger.setLevel(previous)
 
 
+def _has_hierarchy(ontology: Graph) -> bool:
+    return any(
+        isinstance(s, URIRef) and isinstance(o, URIRef) for s, _, o in ontology.triples((None, RDFS.subClassOf, None))
+    )
+
+
+def _sensitivity_side(asserted: dict[str, Any], inferred: dict[str, Any]) -> dict[str, Any]:
+    before, after = asserted["incompatible"], inferred["incompatible"]
+    resolved = (
+        before - after
+    )  # reasoning only adds types, so an incompatible result can only be resolved, never created
+    return {
+        "incompatible_asserted": before,
+        "incompatible_rdfs": after,
+        "unknown_asserted": asserted["unknown"],
+        "unknown_rdfs": inferred["unknown"],
+        "resolved_by_subclass_reasoning": resolved,
+        "resolved_share": resolved / before if before else None,
+    }
+
+
+def _reasoning_sensitivity(ontology: Graph, data: Graph) -> dict[str, Any]:
+    """How many 'incompatible' results depend on not having applied ``rdfs:subClassOf``.
+
+    Found on real data: a node typed ``foaf:Person`` using a property whose domain is ``foaf:Agent`` is not a
+    violation, but asserted mode cannot see the hierarchy. Reported whichever mode was run, so a reader never has
+    to guess how much of a violation rate is an artifact of the reasoning regime.
+    """
+    if not _has_hierarchy(ontology):
+        return {
+            "status": "not_applicable",
+            "reason": "the ontology declares no rdfs:subClassOf axiom between named classes, "
+            "so subclass reasoning cannot change any result",
+        }
+    unresolved = bool(unresolved_imports(ontology))
+    asserted, inferred = (
+        evaluate_domain_range(ontology, data, type_index(ontology, data, mode=mode), imports_unresolved=unresolved)
+        for mode in ("asserted", "rdfs")
+    )
+    return {
+        "status": "evaluated",
+        "basis": "domain and range evaluated twice on the same data: with asserted types only, and with the "
+        "rdfs:subClassOf closure applied",
+        "domain": _sensitivity_side(asserted["domain"], inferred["domain"]),
+        "range": _sensitivity_side(asserted["range"], inferred["range"]),
+    }
+
+
 def _semantic(ontology: Graph, data: Graph, mode: Mode) -> dict[str, Any]:
     types = type_index(ontology, data, mode=mode)
     with quiet_rdflib():
@@ -450,6 +498,7 @@ def _semantic(ontology: Graph, data: Graph, mode: Mode) -> dict[str, Any]:
         ),
         "literals": literals,
         "hierarchy": analyze_hierarchy(ontology, data, types),
+        "reasoning_sensitivity": _reasoning_sensitivity(ontology, data),
     }
 
 

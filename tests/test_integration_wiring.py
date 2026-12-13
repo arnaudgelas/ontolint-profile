@@ -220,3 +220,17 @@ def test_cli_pipeline_version_feeds_the_diff_attribution(
 def test_text_report_states_the_import_caveat(files: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
     main(["population", "--ontology", str(files["imports"]), "--data", str(files["ttl"]), "--format", "text"])
     assert "unresolved imports: 1" in capsys.readouterr().out
+
+
+def test_text_report_says_when_subclass_reasoning_would_resolve_violations(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "o.ttl").write_text(
+        PREFIXES + "e:Animal a owl:Class . e:Dog a owl:Class ; rdfs:subClassOf e:Animal .\n"
+        "e:eats a owl:ObjectProperty ; rdfs:domain e:Animal .\n"
+    )
+    (tmp_path / "d.ttl").write_text(PREFIXES + "e:rex a e:Dog ; e:eats e:bone .\n")
+    main(["population", "--ontology", str(tmp_path / "o.ttl"), "--data", str(tmp_path / "d.ttl"), "--format", "text"])
+    out = capsys.readouterr().out
+    assert "domain incompatible: 1" in out
+    assert "resolved by subclass reasoning" in out
