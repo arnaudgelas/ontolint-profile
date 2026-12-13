@@ -5,6 +5,41 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/). While the version is below 1.0.0, a minor release may change the
 output schema; the schema version is recorded in every profile as `context.schema_version`.
 
+## [0.2.0] - 2026-12-13
+
+A large step in what the profiler measures, and the first release with a changed output schema. Running the tool on real data found two problems in 0.1.1's behaviour, both fixed here.
+
+### Changed
+
+- **Output schema version is now `2`.** One existing key changed meaning. When the ontology has unresolved `owl:imports`, an assertion whose predicate has no declared domain or range used to be `not_applicable`; it is now `not_evaluable_unresolved_imports`, because the constraint may live in an import that was not followed. Profiles of different schema versions are not comparable, and `diff` refuses them.
+
+### Added
+
+- **Identity and linkage** (`--identity`): `owl:sameAs` count and reciprocity, external-link rate against an explicit list of local authorities, orphan nodes, dangling local references, URI normalization collisions, namespace-migration candidates, blank-node reuse, functional-property conflicts, and duplicate identifiers and fingerprints (`--identifier-property`, `--fingerprint-property`). Broken external links are permanently `not_evaluable`: finding them would mean fetching URLs taken from untrusted data, and the profiler never does.
+- **How much a violation rate depends on reasoning** (`semantic.reasoning_sensitivity`). Domain and range are evaluated with and without the `rdfs:subClassOf` closure whichever mode was requested, and the profile says how many incompatible results reasoning resolves. On FOAF plus a real FOAF card, asserted mode reported 43% of domain assertions as violations; all of them disappear once the hierarchy is applied.
+- **Richer observation context:** versions, source system, tenant, pipeline version and time window (`--source-system`, `--tenant`, `--pipeline-version`, `--dataset-version`, `--time-window-start`, `--time-window-end`), each only as supplied. `diff` uses them for attribution and warnings.
+- **Richer terms and graph:** usage rate, eligibility, abstract and annotation-only flags, the sources that observed each term, zero-value rates, object uniqueness, namespaces, self-loops, type distributions and inverse or reciprocal usage for properties; connected components, inferred triples and named-graph count. New `adoption` summaries (by term and by volume), `top_terms` and `terms_page` (`--top-k`, `--terms-offset`, `--terms-limit`, `--abstract-term`).
+- **Literal and shape checks:** numeric range, timezone consistency, normalization collisions, conformance and omission against declared datatype ranges; missing-property, invalid-value and excess-value rates for shapes.
+- **Per-source semantics:** domain/range and literal quality for each source from its own graphs, datatype use by source, and mapping coverage in manifests. `diff` reports source drift, `regression` a per-term history across a series.
+- `--base-iri` and `--ontology-base-iri` for relative IRIs.
+
+### Fixed
+
+- **A profile depended on the directory the tool was run from, and leaked local paths.** rdflib resolves a relative Turtle IRI against the current directory as a `file://` URI when no base is given. Every input is now parsed against an explicit base (a fixed placeholder on the reserved `.invalid` host if none is supplied), and `graph.relative_iri_count` says how many IRIs were affected.
+- **`diff` read a paged or omitted term inventory as removed terms.** Comparing against a profile made with `--terms-limit` or `--no-terms` reported terms as unused and a high churn rate while saying `comparable: true`. Term-level sections are now `not_evaluable` when either inventory is incomplete.
+- Authorities in the identity metrics are normalized before they are compared, and credentials inside an IRI never reach a report.
+- A manifest with more zero-triple records than accepted ones is rejected instead of giving a negative coverage rate.
+- N3 input no longer leaks an rdflib `DeprecationWarning`.
+
+### Documentation
+
+- `docs/metric-catalog.md` documents every emitted key with its definition, interpretation, what it does not mean and the decision it informs, and a test fails when a key has no row. It also lists the keys for which no decision could honestly be named.
+- `docs/examples/foaf-card.md` is a worked run on real data, and `docs/population-metrics.md` is brought up to date.
+
+### Known issues
+
+Open items found while documenting the metrics are tracked in the repository's issues: naming and denominator inconsistencies, identity and shape definitions that read as something else, and the metrics with no direct decision. Only one real dataset has been profiled, so the schema should still be treated as provisional.
+
 ## [0.1.1] - 2026-12-13
 
 The first version published to PyPI. Version 0.1.0 was tagged on GitHub but never published, so install 0.1.1 or
@@ -61,5 +96,6 @@ First release.
 - Disjointness co-occurrence is a lower bound without reasoning.
 - Entity churn, update and deletion rates and freshness are reported as `not_evaluable`.
 
+[0.2.0]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.2.0
 [0.1.1]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.1.1
 [0.1.0]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.1.0
