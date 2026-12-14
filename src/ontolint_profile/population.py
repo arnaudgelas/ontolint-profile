@@ -102,6 +102,7 @@ class ProfileOptions:
     source_map: Mapping[str, str] | None = None
     abstract_terms: frozenset[str] = frozenset()
     top_k: int = 10
+    distribution_limit: int = 10
     terms_offset: int = 0
     terms_limit: int | None = None
     data_base_iri: str | None = None
@@ -426,7 +427,13 @@ def _term_inventory(env: _TermEnv) -> tuple[dict[str, Any], ...]:
 
 
 def _context_dict(
-    ontology: Graph, data: Graph, context: ObservationContext, mode: Mode, *, exact: bool
+    ontology: Graph,
+    data: Graph,
+    context: ObservationContext,
+    mode: Mode,
+    *,
+    exact: bool,
+    distribution_limit: int,
 ) -> dict[str, Any]:
     observed_at = context.observed_at
     return {
@@ -442,6 +449,7 @@ def _context_dict(
         "input_inference": context.input_inference,
         "data_status": data_status(context.input_inference, mode),
         "lexical_validation": "exact" if exact else "lenient",
+        "distribution_limit": distribution_limit,
         "materialization_evidence": materialization_evidence(ontology, data),
         "unresolved_imports": unresolved_imports(ontology),
         "named_graph_scope": context.named_graph_scope,
@@ -580,6 +588,8 @@ def _resolve_options(
         raise ValueError("top_k must not be negative")
     if resolved.input_inference is not None:
         _check_input_inference(resolved.input_inference)
+    if resolved.distribution_limit < 0:
+        raise ValueError("distribution_limit must not be negative")
     return resolved
 
 
@@ -688,7 +698,9 @@ def profile_population(  # noqa: PLR0913
         include_deprecated=opts.include_deprecated,
         inferred=inferred,
         inherited=_inherited_entity_counts(ontology, data),
-        analyzer=extras.PropertyAnalyzer(ontology, data, type_index(ontology, data, mode=mode)),
+        analyzer=extras.PropertyAnalyzer(
+            ontology, data, type_index(ontology, data, mode=mode), opts.distribution_limit
+        ),
         exclusions=ctx.exclusions,
     )
     inventory = _term_inventory(env)
@@ -705,7 +717,14 @@ def profile_population(  # noqa: PLR0913
         unused_properties=_sorted_terms(declared_properties - observed_predicates - skipped_properties),
         undeclared_classes=_sorted_terms(observed_classes - declared_classes),
         undeclared_predicates=_sorted_terms(observed_predicates - declared_properties),
-        context=_context_dict(ontology, full_data, ctx, mode, exact=opts.exact_lexical_forms),
+        context=_context_dict(
+            ontology,
+            full_data,
+            ctx,
+            mode,
+            exact=opts.exact_lexical_forms,
+            distribution_limit=opts.distribution_limit,
+        ),
         graph={**_graph_shape(scan), **_graph_extras(data, ctx, inferred, excluded_triples)},
         terms=page if opts.include_terms else (),
         semantic=_semantic(ontology, data, mode, exact=opts.exact_lexical_forms),
