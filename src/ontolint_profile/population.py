@@ -288,6 +288,43 @@ def _graph_shape(scan: _Scan) -> dict[str, Any]:
     }
 
 
+def _degree_by_class(scan: _Scan, types: Mapping[Node, frozenset[URIRef]], top_k: int) -> dict[str, Any]:
+    """Summarize subject degrees for the largest type populations.
+
+    A multi-typed subject contributes to every class row. Subjects without a usable URI type are
+    collected under ``untyped``; subjects are the population, matching the graph-wide degree metric.
+    """
+    members: defaultdict[str, list[Node]] = defaultdict(list)
+    untyped: list[Node] = []
+    for subject in scan.out_degree:
+        classes = types.get(subject, frozenset())
+        if not classes:
+            untyped.append(subject)
+        else:
+            for cls in classes:
+                members[str(cls)].append(subject)
+
+    ranked = sorted(members.items(), key=lambda item: (-len(item[1]), item[0]))
+
+    def row(name: str, subjects: list[Node]) -> dict[str, Any]:
+        return {
+            "class": name,
+            "entity_count": len(subjects),
+            "out_degree": summarize(scan.out_degree[s] for s in subjects),
+            "in_degree": summarize(scan.in_degree.get(s, 0) for s in subjects),
+        }
+
+    classes = [row(cls, subjects) for cls, subjects in ranked[:top_k]]
+    omitted = [subject for _, subjects in ranked[top_k:] for subject in subjects]
+    return {
+        "classes": classes,
+        "untyped": row("untyped", untyped),
+        "other": row("other", omitted),
+        "limit": top_k,
+        "truncated": len(ranked) > top_k,
+    }
+
+
 def _status(*, declared: bool, observed: bool, excluded: bool) -> str:
     if observed:
         return "observed_valid" if declared else "observed_unknown"
@@ -594,6 +631,7 @@ def profile_population(  # noqa: PLR0913
     observed_predicates = set(scan.properties)
     skipped = (set() if opts.include_deprecated else deprecated) | abstract
     inferred = inferred_type_counts(ontology, data) if mode == "rdfs" else {}
+    types = type_index(ontology, data, mode=mode)
     env = _TermEnv(
         scan=scan,
         ontology=ontology,
@@ -603,7 +641,7 @@ def profile_population(  # noqa: PLR0913
         abstract=abstract,
         include_deprecated=opts.include_deprecated,
         inferred=inferred,
-        analyzer=extras.PropertyAnalyzer(ontology, data, type_index(ontology, data, mode=mode)),
+        analyzer=extras.PropertyAnalyzer(ontology, data, types),
     )
     inventory = _term_inventory(env)
     limit = opts.terms_limit
@@ -624,7 +662,11 @@ def profile_population(  # noqa: PLR0913
         undeclared_classes=_sorted_terms(observed_classes - declared_classes),
         undeclared_predicates=_sorted_terms(observed_predicates - declared_properties),
         context=_context_dict(ontology, ctx, mode),
-        graph={**_graph_shape(scan), **_graph_extras(scan, data, ctx, inferred)},
+        graph={
+            **_graph_shape(scan),
+            "degree_by_class": _degree_by_class(scan, types, opts.top_k),
+            **_graph_extras(scan, data, ctx, inferred),
+        },
         terms=page if opts.include_terms else (),
         semantic=_semantic(ontology, data, mode),
         adoption={
