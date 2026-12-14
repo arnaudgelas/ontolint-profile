@@ -61,6 +61,34 @@ def test_inferred_counts_never_inflate_asserted_counts() -> None:
     assert asserted_terms[str(EX.Animal)]["inferred_count"] == 0
 
 
+def test_class_records_report_direct_and_inherited_entities_in_both_modes() -> None:
+    ontology = graph(
+        (EX.Animal, RDF.type, OWL.Class),
+        (EX.Mammal, RDF.type, OWL.Class),
+        (EX.Dog, RDF.type, OWL.Class),
+        (EX.Dog, RDFS.subClassOf, EX.Mammal),
+        (EX.Mammal, RDFS.subClassOf, EX.Animal),
+    )
+    data = graph(
+        (EX.a, RDF.type, EX.Dog),
+        (EX.a, RDF.type, EX.Mammal),
+        (EX.b, RDF.type, EX.Mammal),
+    )
+
+    asserted = {r["term"]: r for r in profile_population(ontology, data).as_dict()["terms"]}
+    rdfs = {
+        r["term"]: r
+        for r in profile_population(ontology, data, reasoning="rdfs").as_dict()["terms"]
+    }
+    for records in (asserted, rdfs):
+        assert records[str(EX.Dog)]["direct_entity_count"] == 1
+        assert records[str(EX.Dog)]["inherited_entity_count"] == 1
+        assert records[str(EX.Mammal)]["direct_entity_count"] == 2
+        assert records[str(EX.Mammal)]["inherited_entity_count"] == 2
+        assert records[str(EX.Animal)]["direct_entity_count"] == 0
+        assert records[str(EX.Animal)]["inherited_entity_count"] == 2
+
+
 def test_semantic_sections_present() -> None:
     sem = profile_population(_ontology(), _data()).as_dict()["semantic"]
     assert {"mode", "domain_range", "literals", "hierarchy"} <= set(sem)

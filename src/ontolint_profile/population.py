@@ -304,6 +304,8 @@ class _TermEnv:
     abstract: set[URIRef]
     include_deprecated: bool
     inferred: dict[URIRef, int]
+    types: Mapping[Node, frozenset[URIRef]]
+    inherited_types: Mapping[Node, frozenset[URIRef]]
     analyzer: extras.PropertyAnalyzer
 
     def excluded(self, term: URIRef) -> bool:
@@ -369,10 +371,19 @@ def _class_record(term: URIRef, env: _TermEnv) -> dict[str, Any]:
         term, env.scan, declared=declared, deprecated=term in env.deprecated, excluded=env.excluded(term)
     )
     record["inferred_count"] = env.inferred.get(term, 0)
+    direct_entities = env.scan.class_subjects.get(term, set())
+    inherited_entities = {subject for subject, classes in env.inherited_types.items() if term in classes}
+    record.update(
+        direct_count=record["assertion_count"],
+        direct_entity_count=len(direct_entities),
+        inherited_count=len(inherited_entities),
+        inherited_entity_count=len(inherited_entities),
+    )
     return {
         **record,
-        "usage_rate": extras.ratio(record["distinct_entity_count"], len(env.scan.typed_subjects)),
+        "usage_rate": extras.ratio(record["inherited_entity_count"], len(env.scan.typed_subjects)),
         "usage_denominator": "typed_subjects",
+        "usage_basis": "inherited_entity_count",
         **_term_meta(term, env, declared=declared, count=record["assertion_count"], is_property=False),
     }
 
@@ -499,6 +510,7 @@ def _reasoning_sensitivity(ontology: Graph, data: Graph) -> dict[str, Any]:
 
 def _semantic(ontology: Graph, data: Graph, mode: Mode) -> dict[str, Any]:
     types = type_index(ontology, data, mode=mode)
+    inherited_types = type_index(ontology, data, mode="rdfs")
     with quiet_rdflib():
         literals = profile_literals(data, ontology=ontology)
     return {
@@ -594,6 +606,8 @@ def profile_population(  # noqa: PLR0913
     observed_predicates = set(scan.properties)
     skipped = (set() if opts.include_deprecated else deprecated) | abstract
     inferred = inferred_type_counts(ontology, data) if mode == "rdfs" else {}
+    types = type_index(ontology, data, mode=mode)
+    inherited_types = type_index(ontology, data, mode="rdfs")
     env = _TermEnv(
         scan=scan,
         ontology=ontology,
@@ -603,7 +617,9 @@ def profile_population(  # noqa: PLR0913
         abstract=abstract,
         include_deprecated=opts.include_deprecated,
         inferred=inferred,
-        analyzer=extras.PropertyAnalyzer(ontology, data, type_index(ontology, data, mode=mode)),
+        types=types,
+        inherited_types=inherited_types,
+        analyzer=extras.PropertyAnalyzer(ontology, data, types),
     )
     inventory = _term_inventory(env)
     limit = opts.terms_limit
