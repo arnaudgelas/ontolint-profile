@@ -244,3 +244,45 @@ def top_terms(records: Iterable[dict[str, Any]], top_k: int) -> dict[str, list[d
         observed.sort(key=lambda r: (-r["assertion_count"], r["term"]))
         out[key] = [{"term": r["term"], "assertion_count": r["assertion_count"]} for r in observed[:top_k]]
     return out
+
+
+def degree_by_class(
+    data: Graph,
+    out_degree: Mapping[Node, int],
+    in_degree: Mapping[Node, int],
+    types: Mapping[Node, frozenset[URIRef]],
+    limit: int,
+) -> dict[str, Any]:
+    """Out- and in-degree summaries of the nodes of each class, of the untyped nodes and of the other classes.
+
+    The nodes are every subject and every IRI or blank node an edge other than ``rdf:type`` points to, so a node that
+    is only pointed at is counted, with out-degree 0. A class IRI that only ``rdf:type`` points to is not a node.
+    Degrees count every triple, as ``graph.out_degree`` and ``graph.in_degree`` do. A node with several classes is in
+    each of their rows; ``other`` holds, once, each typed node that no listed row holds.
+    """
+    nodes = set(out_degree)
+    nodes.update(o for _, p, o in data if p != RDF.type and not isinstance(o, Literal))
+    members: defaultdict[str, set[Node]] = defaultdict(set)
+    untyped: set[Node] = set()
+    for node in nodes:
+        classes = types.get(node)
+        if not classes:
+            untyped.add(node)
+            continue
+        for cls in classes:
+            members[str(cls)].add(node)
+    ranked = sorted(members.items(), key=lambda item: (-len(item[1]), item[0]))
+    listed: set[Node] = set().union(*(group for _, group in ranked[:limit]))
+
+    def summaries(group: set[Node]) -> dict[str, Any]:
+        return {
+            "out_degree": summarize(out_degree.get(node, 0) for node in group),
+            "in_degree": summarize(in_degree.get(node, 0) for node in group),
+        }
+
+    return {
+        "classes": [{"class": cls, **summaries(group)} for cls, group in ranked[:limit]],
+        "untyped": summaries(untyped),
+        "other": summaries(nodes - untyped - listed),
+        "truncated": len(ranked) > limit,
+    }

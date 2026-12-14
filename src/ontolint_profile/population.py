@@ -690,6 +690,7 @@ def profile_population(  # noqa: PLR0913
     # Excluding a predicate is a scope decision about the property only; the class of a punned IRI stays listed.
     skipped_properties = skipped_classes | {term for term in declared_properties if ctx.exclusions.excludes(term)}
     inferred = inferred_type_counts(ontology, data) if mode == "rdfs" else {}
+    types = type_index(ontology, data, mode=mode)
     env = _TermEnv(
         scan=scan,
         ontology=ontology,
@@ -700,9 +701,7 @@ def profile_population(  # noqa: PLR0913
         include_deprecated=opts.include_deprecated,
         inferred=inferred,
         inherited=_inherited_entity_counts(ontology, data),
-        analyzer=extras.PropertyAnalyzer(
-            ontology, data, type_index(ontology, data, mode=mode), opts.distribution_limit
-        ),
+        analyzer=extras.PropertyAnalyzer(ontology, data, types, opts.distribution_limit),
         exclusions=ctx.exclusions,
     )
     inventory = _term_inventory(env)
@@ -727,7 +726,13 @@ def profile_population(  # noqa: PLR0913
             exact=opts.exact_lexical_forms,
             distribution_limit=opts.distribution_limit,
         ),
-        graph={**_graph_shape(scan), **_graph_extras(data, ctx, inferred, excluded_triples)},
+        graph={
+            **_graph_shape(scan),
+            "degree_by_class": extras.degree_by_class(
+                data, scan.out_degree, scan.in_degree, types, opts.distribution_limit
+            ),
+            **_graph_extras(data, ctx, inferred, excluded_triples),
+        },
         terms=page if opts.include_terms else (),
         semantic=_semantic(ontology, data, mode, exact=opts.exact_lexical_forms),
         adoption={

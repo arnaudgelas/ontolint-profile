@@ -52,8 +52,8 @@ ontolint-profile regression p1.json p2.json p3.json
 ```
 
 Other useful options: `--format text` for a short summary, `--no-terms` to omit the per-term inventory while
-keeping aggregates, `--distribution-limit N` to keep more or fewer entries in the per-property, authority and
-rejection-reason distributions, `--include-deprecated` to count deprecated terms among the unused ones.
+keeping aggregates, `--distribution-limit N` to keep more or fewer entries in the per-property, per-class degree,
+authority and rejection-reason distributions, `--include-deprecated` to count deprecated terms among the unused ones.
 
 Exit codes: `0` success, `2` usage or input error (printed as `error: ...` on stderr), `3` `diff` found the two
 profiles not comparable.
@@ -64,7 +64,8 @@ profiles not comparable.
   version, observation time, reasoning mode, whether the input already holds inferred triples (as declared),
   the `owl:imports` left unresolved (they are never followed), named-graph scope,
   sampling and completeness, and, for live sources, how the snapshot was fetched.
-- **`graph`** - triples, entities, object kinds, typed and untyped rates, degree distributions with tails.
+- **`graph`** - triples, entities, object kinds, typed and untyped rates, degree distributions with tails, overall and per
+  class.
 - **`terms`** - one record per class and property: counts, status, deprecation, cardinality tails, datatypes.
 - **`semantic`** - domain and range conformance, literal and datatype quality, class hierarchy and disjointness.
 - **`shapes`**, **`provenance`**, **`manifest`**, **`identity`** - `null` unless there is something to report them

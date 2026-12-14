@@ -70,6 +70,10 @@ COVERED_FIELDS: dict[str, str] = {
     "terms.[].source_assertion_counts.**": "crm registry",
     "terms.[].values_per_subject.**": "count max mean median min p95 p99",
     "terms.[].object_namespaces.**": "count namespace",
+    "graph.degree_by_class.**": "class classes count in_degree max mean median min other out_degree p95 p99 "
+    "truncated untyped",
+    "graph.degree_by_class.other.**": "count in_degree max mean median min out_degree p95 p99",
+    "graph.degree_by_class.untyped.**": "count in_degree max mean median min out_degree p95 p99",
     "terms.[].subject_types.**": "class classes count other truncated untyped",
     "terms.[].object_types.**": "class classes count literal other truncated untyped",
     "terms.[].inverse.**": "inverse_assertion_count inverse_of reciprocal_count reciprocal_rate",

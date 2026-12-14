@@ -9,6 +9,7 @@ output schema; the schema version is recorded in every profile as `context.schem
 
 ### Added
 
+- **Degree per class** (`graph.degree_by_class`, #23): out- and in-degree summaries for the nodes of each class, of the untyped nodes and of the other classes, so a hub type no longer hides in the graph-wide percentiles. The classes listed follow `--distribution-limit`.
 - **`--distribution-limit N`** (`ProfileOptions.distribution_limit`, default 10, #25) sets how many entries `terms.[].subject_types`, `object_types`, `object_namespaces`, `identity.links.external_authorities` and `manifest.summary.**.top_rejection_reasons` keep. **The rejection reasons were cut at 5 before, so by default up to 10 are now listed**, with new `top_rejection_reasons_other` and `top_rejection_reasons_truncated` keys. Each says whether it was cut (`truncated`, `object_namespaces_truncated`, `external_authorities_truncated`, `top_rejection_reasons_truncated`), and `context.distribution_limit` records the value. `diff` warns when two profiles used different limits; a 0.3.0 profile counts as 10. Keys are only added, so the schema stays `3`.
 
 ## [0.3.0] - 2026-12-26
