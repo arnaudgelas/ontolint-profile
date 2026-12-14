@@ -98,6 +98,7 @@ class ProfileOptions:
     source_map: Mapping[str, str] | None = None
     abstract_terms: frozenset[str] = frozenset()
     top_k: int = 10
+    distribution_limit: int = 10
     terms_offset: int = 0
     terms_limit: int | None = None
     data_base_iri: str | None = None
@@ -400,7 +401,9 @@ def _term_inventory(env: _TermEnv) -> tuple[dict[str, Any], ...]:
     return tuple(sorted(records, key=lambda r: (r["kind"], r["term"])))
 
 
-def _context_dict(ontology: Graph, context: ObservationContext, mode: Mode) -> dict[str, Any]:
+def _context_dict(
+    ontology: Graph, context: ObservationContext, mode: Mode, distribution_limit: int = extras.TOP_N
+) -> dict[str, Any]:
     observed_at = context.observed_at
     return {
         "schema_version": SCHEMA_VERSION,
@@ -413,6 +416,7 @@ def _context_dict(ontology: Graph, context: ObservationContext, mode: Mode) -> d
         "dataset": asdict(context.dataset),
         "reasoning": "none" if mode == "asserted" else mode,
         "data_status": "asserted" if mode == "asserted" else "asserted_and_inferred",
+        "distribution_limit": distribution_limit,
         "imports_followed": False,
         "unresolved_imports": unresolved_imports(ontology),
         "named_graph_scope": context.named_graph_scope,
@@ -525,6 +529,8 @@ def _resolve_options(
         raise ValueError("terms_offset and terms_limit must not be negative")
     if resolved.top_k < 0:
         raise ValueError("top_k must not be negative")
+    if resolved.distribution_limit < 0:
+        raise ValueError("distribution_limit must not be negative")
     return resolved
 
 
@@ -603,7 +609,9 @@ def profile_population(  # noqa: PLR0913
         abstract=abstract,
         include_deprecated=opts.include_deprecated,
         inferred=inferred,
-        analyzer=extras.PropertyAnalyzer(ontology, data, type_index(ontology, data, mode=mode)),
+        analyzer=extras.PropertyAnalyzer(
+            ontology, data, type_index(ontology, data, mode=mode), opts.distribution_limit
+        ),
     )
     inventory = _term_inventory(env)
     limit = opts.terms_limit
@@ -623,7 +631,7 @@ def profile_population(  # noqa: PLR0913
         unused_properties=_sorted_terms(declared_properties - observed_predicates - skipped),
         undeclared_classes=_sorted_terms(observed_classes - declared_classes),
         undeclared_predicates=_sorted_terms(observed_predicates - declared_properties),
-        context=_context_dict(ontology, ctx, mode),
+        context=_context_dict(ontology, ctx, mode, opts.distribution_limit),
         graph={**_graph_shape(scan), **_graph_extras(scan, data, ctx, inferred)},
         terms=page if opts.include_terms else (),
         semantic=_semantic(ontology, data, mode),

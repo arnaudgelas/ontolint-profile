@@ -73,6 +73,10 @@ def _warnings(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
         warnings.append("time window differs")
     if cb.get("profiler_version") != ca.get("profiler_version"):
         warnings.append(f"profiler_version changed: {cb.get('profiler_version')!r} vs {ca.get('profiler_version')!r}")
+    if cb.get("distribution_limit") != ca.get("distribution_limit"):
+        warnings.append(
+            f"distribution limit differs: {cb.get('distribution_limit')!r} vs {ca.get('distribution_limit')!r}"
+        )
     return warnings
 
 

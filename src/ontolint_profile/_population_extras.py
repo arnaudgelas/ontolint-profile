@@ -74,13 +74,13 @@ def namespace_of(iri: str) -> str:
     return iri[: cut + 1] if cut >= 0 else iri
 
 
-def _top(counter: Counter[str], key: str) -> tuple[list[dict[str, Any]], int]:
+def _top(counter: Counter[str], key: str, limit: int) -> tuple[list[dict[str, Any]], int]:
     ranked = sorted(counter.items(), key=lambda item: (-item[1], item[0]))
-    return [{key: k, "count": c} for k, c in ranked[:TOP_N]], sum(c for _, c in ranked[TOP_N:])
+    return [{key: k, "count": c} for k, c in ranked[:limit]], sum(c for _, c in ranked[limit:])
 
 
 def type_distribution(
-    nodes: Iterable[Node], types: Mapping[Node, frozenset[URIRef]], *, count_literals: bool
+    nodes: Iterable[Node], types: Mapping[Node, frozenset[URIRef]], *, count_literals: bool, limit: int = TOP_N
 ) -> dict[str, Any]:
     """Per-assertion type distribution; a multi-typed node adds one count to each of its classes."""
     classes: Counter[str] = Counter()
@@ -92,8 +92,14 @@ def type_distribution(
             untyped += 1
         else:
             classes.update(str(c) for c in types[node])
-    top, other = _top(classes, "class")
-    result: dict[str, Any] = {"classes": top, "untyped": untyped, "other": other}
+    top, other = _top(classes, "class", limit)
+    result: dict[str, Any] = {
+        "classes": top,
+        "untyped": untyped,
+        "other": other,
+        "limit": limit,
+        "truncated": len(classes) > limit,
+    }
     if count_literals:
         result["literal"] = literal
     return result
@@ -102,10 +108,13 @@ def type_distribution(
 class PropertyAnalyzer:
     """Per-property metrics that need the type index, the ontology axioms or reciprocal lookups."""
 
-    def __init__(self, ontology: Graph, data: Graph, types: Mapping[Node, frozenset[URIRef]]) -> None:
+    def __init__(
+        self, ontology: Graph, data: Graph, types: Mapping[Node, frozenset[URIRef]], distribution_limit: int = TOP_N
+    ) -> None:
         self._ontology = ontology
         self._data = data
         self._types = types
+        self._distribution_limit = distribution_limit
         self._pairs: defaultdict[URIRef, list[tuple[Node, Node]]] = defaultdict(list)
         for subject, predicate, obj in data:
             if predicate != RDF.type and isinstance(predicate, URIRef):
@@ -122,8 +131,12 @@ class PropertyAnalyzer:
             "object_uniqueness_rate": ratio(len({o for _, o in pairs}), len(pairs)),
             **self._namespaces(pairs),
             **self._self_loops(pairs),
-            "subject_types": type_distribution((s for s, _ in pairs), self._types, count_literals=False),
-            "object_types": type_distribution((o for _, o in pairs), self._types, count_literals=True),
+            "subject_types": type_distribution(
+                (s for s, _ in pairs), self._types, count_literals=False, limit=self._distribution_limit
+            ),
+            "object_types": type_distribution(
+                (o for _, o in pairs), self._types, count_literals=True, limit=self._distribution_limit
+            ),
             "inverse": self._inverse(term, pairs),
         }
 
@@ -150,11 +163,15 @@ class PropertyAnalyzer:
         )
         return result
 
-    @staticmethod
-    def _namespaces(pairs: list[tuple[Node, Node]]) -> dict[str, Any]:
+    def _namespaces(self, pairs: list[tuple[Node, Node]]) -> dict[str, Any]:
         counts = Counter(namespace_of(str(o)) for _, o in pairs if isinstance(o, URIRef))
-        top, other = _top(counts, "namespace")
-        return {"object_namespaces": top, "object_namespaces_other": other}
+        top, other = _top(counts, "namespace", self._distribution_limit)
+        return {
+            "object_namespaces": top,
+            "object_namespaces_other": other,
+            "object_namespaces_limit": self._distribution_limit,
+            "object_namespaces_truncated": len(counts) > self._distribution_limit,
+        }
 
     @staticmethod
     def _self_loops(pairs: list[tuple[Node, Node]]) -> dict[str, Any]:

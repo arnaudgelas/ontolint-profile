@@ -174,12 +174,20 @@ def test_subject_and_object_types_split_typed_untyped_and_literal() -> None:
         (EX.a3, EX.p, Literal("v")),  # a3 is untyped
     )
     prop = _prop(_declared(), data)
-    assert prop["subject_types"] == {"classes": [{"class": str(EX.A), "count": 2}], "untyped": 1, "other": 0}
+    assert prop["subject_types"] == {
+        "classes": [{"class": str(EX.A), "count": 2}],
+        "untyped": 1,
+        "other": 0,
+        "limit": 10,
+        "truncated": False,
+    }
     assert prop["object_types"] == {
         "classes": [{"class": str(EX.B), "count": 1}],
         "untyped": 1,
         "other": 0,
         "literal": 1,
+        "limit": 10,
+        "truncated": False,
     }
 
 

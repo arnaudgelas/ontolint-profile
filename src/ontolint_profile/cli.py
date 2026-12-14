@@ -83,6 +83,9 @@ def _add_output_arguments(population: argparse.ArgumentParser) -> None:
     group = population.add_argument_group("report size")
     group.add_argument("--top-k", type=int, default=10, help="size of the top_terms summaries")
     group.add_argument(
+        "--distribution-limit", type=int, default=10, help="maximum entries in each capped distribution"
+    )
+    group.add_argument(
         "--terms-offset", type=int, default=0, help="skip this many terms of the stable-ordered inventory"
     )
     group.add_argument("--terms-limit", type=int, help="return at most this many terms; aggregates are unaffected")
@@ -187,6 +190,7 @@ def _options(args: argparse.Namespace) -> ProfileOptions:
         data_base_iri=_base_iri(args.base_iri, "--base-iri"),
         ontology_base_iri=_base_iri(args.ontology_base_iri, "--ontology-base-iri"),
         top_k=args.top_k,
+        distribution_limit=args.distribution_limit,
         terms_offset=args.terms_offset,
         terms_limit=args.terms_limit,
         identity=_identity_config(args),

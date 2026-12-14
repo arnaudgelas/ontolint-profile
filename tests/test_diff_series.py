@@ -192,6 +192,16 @@ def test_diff_surfaces_new_warnings() -> None:
     assert any("tenant" in w for w in result["warnings"])
 
 
+def test_distribution_limit_difference_is_a_warning() -> None:
+    before = make()
+    after = make()
+    before["context"]["distribution_limit"] = 10
+    after["context"]["distribution_limit"] = 3
+    result = diff_profiles(before, after)
+    assert result["comparable"] is True
+    assert any("distribution limit differs" in warning for warning in result["warnings"])
+
+
 # ------------------------------------------------------------- term history
 
 
