@@ -435,6 +435,8 @@ Every input is parsed against an explicit base. rdflib would otherwise resolve a
 
 ### Semantic choices
 
+- Class records carry two instance counts. `distinct_entity_count` is direct: entities asserted to be of the class. `inherited_entity_count` adds the instances of every subclass in the ontology's `rdfs:subClassOf` closure. Both are computed the same way in every reasoning mode. Every summary that decides use (`status`, `unused_classes`, `adoption`, `top_terms`, `usage_rate`) uses the direct count, so "unused" keeps meaning "never instantiated directly". `inferred_count` (zero unless `rdfs`) and `semantic.hierarchy.classes.*.instance_entity_count` follow the requested mode.
+
 - Unknown never merges into incompatible. A node with no `rdf:type` is absent from the type index, which means unknown, not empty.
 - With several constraints on one property, any definite violation gives `incompatible`; otherwise any unevaluable constraint (for example a blank-node restriction) gives `not_evaluable`; otherwise an untyped node gives `unknown`; otherwise `compatible`.
 - `rdfs:Resource` and `owl:Thing` accept any resource, including untyped ones.
