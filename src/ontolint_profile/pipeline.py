@@ -303,7 +303,8 @@ def text_report(profile: PopulationProfile) -> str:
     if profile.shapes is not None:
         shapes = profile.shapes["graph"]
         lines.append(
-            f"shape violations: {shapes['violation_result_count']} results on {shapes['violating_node_count']} "
+            f"shape violations: {shapes['violation_result_count']} results on "
+            f"{'n/a' if shapes['violating_node_count'] is None else shapes['violating_node_count']} "
             f"of {shapes['target_node_count']} target nodes"
         )
     return "\n".join(lines)
