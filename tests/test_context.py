@@ -47,7 +47,8 @@ def test_context_declares_scope_explicitly(tmp_path: Path) -> None:
     assert ctx["profiler_version"]
     assert ctx["observed_at"] == "2026-01-02T03:04:05+00:00"
     assert ctx["reasoning"] == "none"
-    assert ctx["data_status"] == "asserted"
+    assert ctx["input_inference"] == "unknown"  # a file cannot say whether a reasoner wrote into it
+    assert ctx["data_status"] == "unknown"
     assert ctx["imports_followed"] is False
     assert ctx["named_graph_scope"] == "single_graph"
     assert ctx["sample"] is None

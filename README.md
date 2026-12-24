@@ -30,6 +30,9 @@ ontolint-profile population --ontology ontology.ttl --data graph.ttl
 # Add RDFS subclass reasoning (inferred facts are reported separately from asserted ones)
 ontolint-profile population --ontology ontology.ttl --data graph.ttl --reasoning rdfs
 
+# Declare that the file holds asserted triples only (undeclared, its status is reported as unknown)
+ontolint-profile population --ontology ontology.ttl --data graph.ttl --input-inference none
+
 # Profile against SHACL shapes and a pipeline manifest, with sources attributed to named graphs
 ontolint-profile population --ontology ontology.ttl --data graph.trig \
     --shapes shapes.ttl --manifest manifest.json --source-map https://example.org/g/crm=crm
@@ -52,7 +55,8 @@ profiles not comparable.
 ## What the profile contains
 
 - **`context`** - what was observed: ontology and dataset identifiers and sha256 digests, profiler and schema
-  version, observation time, reasoning mode, whether imports were followed (they never are), named-graph scope,
+  version, observation time, reasoning mode, whether the input already holds inferred triples (as declared),
+  whether imports were followed (they never are), named-graph scope,
   sampling and completeness, and, for live sources, how the snapshot was fetched.
 - **`graph`** - triples, entities, object kinds, typed and untyped rates, degree distributions with tails.
 - **`terms`** - one record per class and property: counts, status, deprecation, cardinality tails, datatypes.

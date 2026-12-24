@@ -71,6 +71,13 @@ def _add_observation_arguments(population: argparse.ArgumentParser) -> None:
     group.add_argument("--dataset-version", help="the dataset version")
     group.add_argument("--time-window-start", help="start of the period the data covers (ISO 8601 with UTC offset)")
     group.add_argument("--time-window-end", help="end of the period the data covers (ISO 8601 with UTC offset)")
+    group.add_argument(
+        "--input-inference",
+        choices=("none", "materialized", "unknown"),
+        help="whether --data holds only asserted triples ('none') or triples a reasoner materialized into it; "
+        "the profiler cannot tell, so an undeclared input is 'unknown', never asserted "
+        "(for --sparql use --sparql-inference)",
+    )
 
 
 def _add_base_arguments(population: argparse.ArgumentParser) -> None:
@@ -195,12 +202,17 @@ def _options(args: argparse.Namespace) -> ProfileOptions:
         pipeline_version=args.pipeline_version,
         dataset_version=args.dataset_version,
         time_window=window if any(window) else None,
+        input_inference=args.input_inference,
     )
 
 
 def _run_population(args: argparse.Namespace) -> str:
     if (args.data is None) == (args.sparql is None):
         raise ValueError("exactly one of --data or --sparql is required")
+    if args.sparql is not None and args.input_inference is not None:
+        raise ValueError(
+            "--input-inference applies to --data; declare a live store's inference with --sparql-inference"
+        )
     options = _options(args)
     if args.data is not None:
         profile = profile_files_as_profile(args.ontology, args.data, options=options)

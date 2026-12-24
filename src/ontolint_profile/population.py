@@ -14,7 +14,7 @@ import logging
 from collections import Counter, defaultdict
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -29,7 +29,7 @@ from .datatypes import profile_literals
 from .domain_range import evaluate_domain_range
 from .hierarchy import analyze_hierarchy
 from .identity import IdentityConfig
-from .reasoning import Mode, inferred_type_counts, type_index, unresolved_imports
+from .reasoning import INPUT_INFERENCE, InputInference, Mode, inferred_type_counts, type_index, unresolved_imports
 from .stats import percentile, summarize
 
 _PROPERTY_TYPES = frozenset(
@@ -84,6 +84,7 @@ class ObservationContext:
     pipeline_version: str | None = field(default=None, kw_only=True)
     time_window: tuple[datetime | None, datetime | None] | None = field(default=None, kw_only=True)
     named_graph_count: int = field(default=1, kw_only=True)
+    input_inference: InputInference = field(default="unknown", kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,7 @@ class ProfileOptions:
     pipeline_version: str | None = None
     dataset_version: str | None = None
     time_window: tuple[datetime | None, datetime | None] | None = None
+    input_inference: InputInference | None = None
 
 
 @dataclass(frozen=True)
@@ -414,7 +416,8 @@ def _context_dict(ontology: Graph, context: ObservationContext, mode: Mode) -> d
         },
         "dataset": asdict(context.dataset),
         "reasoning": "none" if mode == "asserted" else mode,
-        "data_status": "asserted" if mode == "asserted" else "asserted_and_inferred",
+        "input_inference": context.input_inference,
+        "data_status": data_status(context.input_inference, mode),
         "imports_followed": False,
         "unresolved_imports": unresolved_imports(ontology),
         "named_graph_scope": context.named_graph_scope,
@@ -430,6 +433,21 @@ def _context_dict(ontology: Graph, context: ObservationContext, mode: Mode) -> d
         "provenance_retained": context.named_graph_scope == "named_graphs",
         "excluded_namespaces": [],
     }
+
+
+_INPUT_STATUS: dict[str, str] = {"none": "asserted", "materialized": "materialized", "unknown": "unknown"}
+
+
+def data_status(input_inference: InputInference, mode: Mode) -> str:
+    """What the counted triples are: the input's status, plus ``_and_inferred`` when the profiler adds RDFS closure.
+
+    ``asserted`` is reported only when the caller or the adapter declared that the input holds no inferred triples.
+    An undeclared input is ``unknown``, never ``asserted``: inferred data must not be reported as asserted.
+    """
+    if input_inference not in INPUT_INFERENCE:
+        raise ValueError(f"unsupported input inference: {input_inference!r}; expected one of {INPUT_INFERENCE}")
+    status = _INPUT_STATUS[input_inference]
+    return status if mode == "asserted" else f"{status}_and_inferred"
 
 
 def _time_window(window: tuple[datetime | None, datetime | None] | None) -> dict[str, str | None] | None:
@@ -530,6 +548,18 @@ def _resolve_options(
     return resolved
 
 
+def _declare_input_inference(context: ObservationContext, declared: InputInference | None) -> ObservationContext:
+    """Apply ``ProfileOptions.input_inference`` to the context; two different declarations are an error."""
+    if declared is None or declared == context.input_inference:
+        return context
+    if context.input_inference != "unknown":
+        raise ValueError(
+            f"input inference declared twice: {context.input_inference!r} in the context "
+            f"and {declared!r} in the options"
+        )
+    return replace(context, input_inference=declared)
+
+
 def _relative_iri_count(data: Graph, context: ObservationContext) -> int | None:
     """IRIs that were relative in the source and resolved against the placeholder base.
 
@@ -595,7 +625,7 @@ def profile_population(  # noqa: PLR0913
         options, include_deprecated=include_deprecated, include_terms=include_terms, reasoning=reasoning
     )
     mode = opts.reasoning
-    ctx = context or ObservationContext()
+    ctx = _declare_input_inference(context or ObservationContext(), opts.input_inference)
     declared_classes, declared_properties = _declared_terms(ontology)
     deprecated = _deprecated(ontology, declared_classes | declared_properties)
     abstract = {URIRef(term) for term in opts.abstract_terms}
