@@ -301,7 +301,11 @@ def text_report(profile: PopulationProfile) -> str:
         *_semantic_lines(profile),
     ]
     if profile.shapes is not None:
-        lines.append(f"shape violations: {profile.shapes['graph']['violation_count']}")
+        shapes = profile.shapes["graph"]
+        lines.append(
+            f"shape violations: {shapes['violation_result_count']} results on {shapes['violating_node_count']} "
+            f"of {shapes['target_node_count']} target nodes"
+        )
     return "\n".join(lines)
 
 

@@ -80,7 +80,7 @@ def test_plain_turtle_has_no_provenance_section(files: dict[str, Path]) -> None:
 def test_shapes_section_marks_zero_target_shape_unobserved(files: dict[str, Path]) -> None:
     out = profile_files(files["onto"], files["ttl"], options=ProfileOptions(shapes_path=files["shapes"]))
     shapes = out["shapes"]
-    assert shapes["graph"]["violation_count"] >= 1  # e:b lacks e:n
+    assert shapes["graph"]["violation_result_count"] >= 1  # e:b lacks e:n
     ghost = next(v for k, v in shapes["shapes"].items() if k.endswith("GhostShape"))
     assert ghost["status"] == "not_observed"
     assert shapes["graph"]["shape_coverage_rate"] is not None

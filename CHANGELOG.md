@@ -30,6 +30,12 @@ output schema; the schema version is recorded in every profile as `context.schem
 
 - The provenance section applies the reasoning mode exactly as the main profile does: term presence and counts (`comparison`, per-source term counts) are asserted in every mode, and only domain and range follow the mode. `only_in` with a single source is documented.
 
+### Changed
+
+- **Output schema version is now `3`.** Profiles of schema `2` are not comparable with new ones, and `diff` refuses them; re-profile the baseline.
+- **Shapes used through another shape are no longer reported as inactive.** A shape reached only through `sh:node`, `sh:not`, `sh:qualifiedValueShape`, `sh:and`, `sh:or` or `sh:xone` has no target of its own, so it was `not_observed`, listed in `shapes_without_targets`, and counted against `shape_coverage_rate`, although pyshacl evaluates it on every node its referencing shape reaches. Such shapes are now `nested: true` with status `not_applicable`, listed in the new `shapes.graph.nested_shapes`, and left out of `shape_count` and the coverage rate.
+- **Shape result and node counts are named apart.** `violation_count` (graph and per shape) is renamed `violation_result_count`. The graph now also has `violating_node_count`, so `violation_rate x target_node_count = violating_node_count` and `violating_node_count + conforming_node_count = target_node_count`. `violating_node_count` is `null` where `conforming_node_count` is (validation failed, or the shape is nested). `shape_count` splits into `node_shape_count` and `property_shape_count`, and each shape says its `kind`. The text report prints results and violating nodes separately.
+
 ## [0.2.0] - 2026-12-13
 
 A large step in what the profiler measures, and the first release with a changed output schema. Running the tool on real data found two problems in 0.1.1's behaviour, both fixed here.
