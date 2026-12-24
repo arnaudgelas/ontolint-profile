@@ -22,6 +22,7 @@ never include ``observed_invalid``. No quality score is produced anywhere.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 from collections import Counter
@@ -33,8 +34,8 @@ from rdflib import RDF, Dataset, Graph, URIRef
 
 from .datatypes import profile_literals
 from .domain_range import evaluate_domain_range
-from .population import ObservationContext, profile_population
-from .reasoning import InputInference, Mode, type_index, unresolved_imports
+from .population import InputInfo, ObservationContext, profile_population
+from .reasoning import Mode, type_index, unresolved_imports
 
 UNATTRIBUTED = "unattributed"
 DEFAULT_GRAPH_ID = "default"
@@ -95,12 +96,29 @@ def _graph_entries(data: Dataset) -> dict[str, Graph]:
 
 
 def _public_profile(
-    ontology: Graph, data: Graph, reasoning: Mode, input_inference: InputInference = "unknown"
+    ontology: Graph, data: Graph, reasoning: Mode, context: ObservationContext | None = None
 ) -> dict[str, Any]:
-    context = ObservationContext(input_inference=input_inference)
     profile = profile_population(ontology, data, context=context, include_terms=False, reasoning=reasoning).as_dict()
     profile.pop("terms", None)
     return profile
+
+
+def _graph_context(parent: ObservationContext, graph_id: str) -> ObservationContext:
+    """The observation context of one named graph: the dataset's, narrowed to that graph.
+
+    Everything the caller stated about the observation (time, completeness, reasoning-relevant declarations, source
+    system, tenant, versions) holds for each of its graphs. The graph has no byte stream of its own, so its digest is
+    ``None``; its identifier is the graph id, and its scope says that it is one named graph of a dataset.
+    """
+    dataset = InputInfo(
+        identifier=graph_id,
+        digest=None,
+        format=parent.dataset.format,
+        version=parent.dataset.version,
+        base_iri=parent.dataset.base_iri,
+        base_iri_supplied=parent.dataset.base_iri_supplied,
+    )
+    return dataclasses.replace(parent, dataset=dataset, named_graph_scope="single_named_graph", named_graph_count=1)
 
 
 def _source_summary(profile: dict[str, Any], graph_ids: list[str]) -> dict[str, Any]:
@@ -191,27 +209,37 @@ def profile_named_graphs(
     *,
     source_of: Mapping[str, str] | None = None,
     reasoning: Mode = "asserted",
-    input_inference: InputInference = "unknown",
+    context: ObservationContext | None = None,
 ) -> dict[str, Any]:
     """Profile every graph of ``data`` and compare the sources that produced them.
-
-    ``input_inference`` is the dataset's declared inference status; each graph inherits it.
 
     ``source_of`` maps a graph id (the graph URI as a string, or ``default``) to a source
     name. Unmapped graphs belong to ``unattributed``. Per-source numbers are computed from
     the union of that source's graphs alone, never from the pooled dataset.
+
+    ``context`` is the dataset's observation context; each per-graph profile carries it,
+    narrowed to its graph (see :func:`_graph_context`), so the declared ``input_inference``
+    and the resulting ``data_status`` are the dataset's. Without it, the per-graph context
+    holds only what is known: no time, no digest, input inference ``unknown``.
+
+    Reasoning follows the main profile's rule: presence and counts of terms (``comparison``,
+    ``observed_*`` and ``unused_*`` counts, ``typed_*``) are asserted in every mode, as
+    ``terms[].assertion_count`` is; only semantic evaluations (``domain_range``) follow
+    ``reasoning``. ``comparison.*.*.only_in`` names the single source asserting a term;
+    with one source it is that source for every term.
     """
     mapping = dict(source_of or {})
     entries = _graph_entries(data)
     by_source: dict[str, list[str]] = {}
     graphs: dict[str, Any] = {}
+    parent = context or ObservationContext()
     for graph_id, graph in entries.items():
         source = mapping.get(graph_id, UNATTRIBUTED)
         by_source.setdefault(source, []).append(graph_id)
         graphs[graph_id] = {
             "source": source,
             "triples": len(graph),
-            "profile": _public_profile(ontology, _copy(graph), reasoning, input_inference),
+            "profile": _public_profile(ontology, _copy(graph), reasoning, _graph_context(parent, graph_id)),
         }
 
     sources: dict[str, Any] = {}
@@ -328,6 +356,12 @@ def _source(raw: object, index: int) -> dict[str, Any]:
     if None not in (read, accepted, rejected) and accepted + rejected > read:
         raise ManifestError(
             f"{label}.records_accepted + records_rejected ({accepted} + {rejected}) exceeds records_read ({read})"
+        )
+    partial = result["records_partially_mapped"]
+    if None not in (read, partial) and partial > read:
+        raise ManifestError(
+            f"{label}.records_partially_mapped ({partial}) exceeds records_read ({read}); "
+            "partially mapped records must be a subset of the records read"
         )
     zero = result["records_zero_triples"]
     if None not in (accepted, zero) and zero > accepted:
