@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/). While the version is below 1.0.0, a minor release may change the
 output schema; the schema version is recorded in every profile as `context.schema_version`.
 
+## [Unreleased]
+
+### Added
+
+- **Subclass instances on every class record, whichever mode was requested** (`terms.[].inherited_entity_count`). The default asserted profile of a graph with one `Person` and two `Employee`s (a subclass) used to show only `Person: 1`. Now it also shows 3 inherited instances, without having to re-run with `--reasoning rdfs`. The direct count (`distinct_entity_count`) and every summary built on it (`status`, `unused_classes`, `adoption`, `top_terms`, `usage_rate`) are unchanged.
+
 ## [0.2.0] - 2026-12-13
 
 A large step in what the profiler measures, and the first release with a changed output schema. Running the tool on real data found two problems in 0.1.1's behaviour, both fixed here.

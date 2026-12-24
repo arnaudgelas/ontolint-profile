@@ -304,6 +304,7 @@ class _TermEnv:
     abstract: set[URIRef]
     include_deprecated: bool
     inferred: dict[URIRef, int]
+    inherited: Counter[URIRef]
     analyzer: extras.PropertyAnalyzer
 
     def excluded(self, term: URIRef) -> bool:
@@ -371,6 +372,7 @@ def _class_record(term: URIRef, env: _TermEnv) -> dict[str, Any]:
     record["inferred_count"] = env.inferred.get(term, 0)
     return {
         **record,
+        "inherited_entity_count": env.inherited.get(term, 0),
         "usage_rate": extras.ratio(record["distinct_entity_count"], len(env.scan.typed_subjects)),
         "usage_denominator": "typed_subjects",
         **_term_meta(term, env, declared=declared, count=record["assertion_count"], is_property=False),
@@ -554,6 +556,14 @@ def _graph_extras(scan: _Scan, data: Graph, context: ObservationContext, inferre
     }
 
 
+def _inherited_entity_counts(ontology: Graph, data: Graph) -> Counter[URIRef]:
+    """Per class, distinct entities asserted to be of the class or of any subclass (``rdfs:subClassOf`` closure).
+
+    Computed the same way in every reasoning mode, so a reader sees subclass instances without choosing one.
+    """
+    return Counter(cls for classes in type_index(ontology, data, mode="rdfs").values() for cls in classes)
+
+
 def _declared_class_entity_rate(scan: _Scan, declared_classes: set[URIRef]) -> float | None:
     entities: set[Node] = set()
     for cls in declared_classes:
@@ -603,6 +613,7 @@ def profile_population(  # noqa: PLR0913
         abstract=abstract,
         include_deprecated=opts.include_deprecated,
         inferred=inferred,
+        inherited=_inherited_entity_counts(ontology, data),
         analyzer=extras.PropertyAnalyzer(ontology, data, type_index(ontology, data, mode=mode)),
     )
     inventory = _term_inventory(env)
