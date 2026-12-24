@@ -170,3 +170,49 @@ def test_rdfs_resource_range_accepts_literals_but_owl_thing_does_not() -> None:
     assert isinstance(by_property, dict)
     assert by_property[str(EX.anything)]["range"]["compatible"] == 1
     assert by_property[str(EX.thing)]["range"]["incompatible"] == 1
+
+
+@pytest.mark.parametrize(
+    "literal",
+    [
+        _lit("NaN", XSD.decimal),
+        _lit("INF", XSD.decimal),
+        _lit("1.5", XSD.integer),
+        _lit("", XSD.int),
+    ],
+)
+def test_forms_python_accepts_but_xsd_does_not_are_ill_typed(literal: Literal) -> None:
+    assert is_ill_typed(literal)
+    assert not satisfies_range(literal, XSD.decimal)
+    assert satisfies_range(literal, RDFS.Literal)
+
+
+@pytest.mark.parametrize(
+    "literal", [_lit(" 7 ", XSD.integer), _lit("+.5", XSD.decimal), _lit("-3.", XSD.decimal), _lit("007", XSD.int)]
+)
+def test_valid_xsd_numeric_forms_are_not_ill_typed(literal: Literal) -> None:
+    assert not is_ill_typed(literal)
+
+
+def test_rdf_datatypes_outside_xsd_match_themselves() -> None:
+    ontology = Graph()
+    ontology.add((EX.markup, RDFS.range, RDF.HTML))
+    data = Graph()
+    data.add((EX.a, EX.markup, _lit("<b>x</b>", RDF.HTML)))
+    data.add((EX.b, EX.markup, Literal("<b>x</b>")))
+    range_side = _evaluate(ontology, data)["range"]
+    assert isinstance(range_side, dict)
+    assert (range_side["compatible"], range_side["incompatible"]) == (1, 1)
+
+
+def test_forms_rdflib_rewrites_on_parse_cannot_be_seen() -> None:
+    # Known limitation, pinned so it is not mistaken for a check: rdflib normalizes these lexical forms while parsing
+    # ("1e3" -> "1000"), so the invalid original never reaches the profiler.
+    data = Graph().parse(
+        data='<http://e.test/a> <http://e.test/p> "1e3"^^<http://www.w3.org/2001/XMLSchema#decimal> .',
+        format="turtle",
+    )
+    (literal,) = list(data.objects())
+    assert isinstance(literal, Literal)
+    assert str(literal) == "1000"
+    assert not is_ill_typed(literal)

@@ -60,7 +60,7 @@ _ANY_RESOURCE = frozenset({RDFS.Resource, OWL.Thing})
 
 
 def _is_datatype(uri: URIRef) -> bool:
-    return str(uri).startswith(_XSD) or uri in (RDF.langString, RDFS.Literal)
+    return str(uri).startswith(_XSD) or uri in (RDF.langString, RDF.XMLLiteral, RDF.HTML, RDF.JSON, RDFS.Literal)
 
 
 def _check_literal(constraint: URIRef, lit: Literal, is_range: bool) -> str:

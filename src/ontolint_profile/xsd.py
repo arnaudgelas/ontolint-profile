@@ -24,6 +24,7 @@ An ill-typed literal (a lexical form outside its datatype's lexical space, such 
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
 from rdflib import RDF, RDFS, XSD, Literal, URIRef
@@ -113,6 +114,11 @@ INT_BOUNDS: dict[str, tuple[int | None, int | None]] = {
     }.items()
 }
 _DECIMAL = XSD_NS + "decimal"
+_INTEGER = XSD_NS + "integer"
+# XSD 1.1 lexical spaces, ASCII digits only, surrounding whitespace collapsed. Python's int() and Decimal() accept more
+# ("NaN", "1e3", "1_000", non-ASCII digits), and rdflib inherits that leniency, so it is checked here.
+_DECIMAL_LEXICAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
+_INTEGER_LEXICAL = re.compile(r"[+-]?[0-9]+")
 
 
 def literal_datatype(lit: Literal) -> str:
@@ -135,10 +141,24 @@ def derives_from(datatype: str, base: str) -> bool:
 def is_ill_typed(lit: Literal) -> bool:
     """True only when the lexical form is known to be outside its datatype's lexical space.
 
-    rdflib checks the integer family's bounds too (``"300"^^xsd:unsignedByte`` is ill-typed). A datatype rdflib cannot
-    check (``ill_typed`` is ``None``) is not called ill-typed: unknown is not invalid.
+    rdflib checks the integer family's bounds too (``"300"^^xsd:unsignedByte`` is ill-typed). For the decimal family
+    the XSD lexical space is also checked here, because rdflib accepts what Python's number parsers accept
+    (``"NaN"``, ``"1e3"``, ``"1_000"``, non-ASCII digits), none of which is a valid ``xsd:decimal``. A datatype
+    rdflib cannot check (``ill_typed`` is ``None``) is not called ill-typed: unknown is not invalid.
+
+    Limitation: rdflib normalizes many numeric lexical forms while parsing (``"1e3"^^xsd:decimal`` becomes ``"1000"``,
+    ``"1_000"`` and non-ASCII digits likewise), so those invalid originals are never seen. ``"NaN"`` and ``"INF"``
+    survive normalization and are caught.
     """
-    return lit.language is None and lit.ill_typed is True
+    if lit.language is not None:
+        return False
+    if lit.ill_typed is True:
+        return True
+    datatype = literal_datatype(lit)
+    if not derives_from(datatype, _DECIMAL):
+        return False
+    pattern = _INTEGER_LEXICAL if derives_from(datatype, _INTEGER) else _DECIMAL_LEXICAL
+    return pattern.fullmatch(str(lit).strip(" \t\n\r")) is None
 
 
 def _integral_value(lit: Literal) -> int | None:
