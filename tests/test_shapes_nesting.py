@@ -8,8 +8,11 @@ the list as "inactive shapes" would delete working constraints.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from ontolint_profile import ProfileOptions, profile_files
 from ontolint_profile.shapes import profile_shapes
 from tests.test_shapes import _EX, ttl
 
@@ -130,3 +133,53 @@ def test_failed_validation_leaves_node_counts_unknown() -> None:
     assert g["conforming_node_count"] is None
     for entry in r["shapes"].values():
         assert entry["violating_node_count"] is None
+
+
+def test_a_cyclic_rdf_list_degrades_instead_of_raising() -> None:
+    shapes = ttl(
+        """
+        ex:S a sh:NodeShape ; sh:targetClass ex:Product ; sh:or ex:L .
+        ex:L rdf:first ex:X ; rdf:rest ex:L .
+        """
+    )
+    r = profile_shapes(ttl(_DATA), shapes)  # must not raise
+    assert r["error"].startswith("shacl_validation_failed")
+
+
+def test_a_referenced_shape_with_a_declared_but_unmatched_target_is_not_hidden() -> None:
+    shapes = ttl(
+        """
+        ex:Outer a sh:NodeShape ; sh:targetClass ex:Product ; sh:node ex:Inner .
+        ex:Inner a sh:NodeShape ; sh:targetClass ex:Nothing ; sh:property [ sh:path ex:name ; sh:maxCount 1 ] .
+        """
+    )
+    r = profile_shapes(ttl(_DATA), shapes)
+    assert _nested_labels(r) == []
+    assert _EX + "Inner" in r["graph"]["shapes_without_targets"]
+    assert r["shapes"][_EX + "Inner"]["status"] == "not_observed"
+
+
+def test_results_pyshacl_nests_under_sh_detail_are_not_counted_twice() -> None:
+    shapes = ttl(
+        """
+        ex:S a sh:NodeShape ; sh:targetNode ex:a ; sh:property [ sh:path ex:p ; sh:node ex:B ] .
+        ex:B a sh:NodeShape ; sh:property [ sh:path ex:q ; sh:datatype xsd:string ] .
+        """
+    )
+    r = profile_shapes(ttl("ex:a ex:p ex:b . ex:b ex:q 5 ."), shapes)
+    g = r["graph"]
+    assert g["violation_result_count"] == 1  # one sh:result in the report; its sh:detail is not a second finding
+    assert [v["focus_node"] for v in r["violations"]] == [_EX + "a"]
+    assert all(e["violation_result_count"] == 0 for e in r["shapes"].values() if e["nested"])
+
+
+def test_the_text_report_says_n_a_when_validation_failed(tmp_path: Path) -> None:
+    onto, data, shapes = tmp_path / "o.ttl", tmp_path / "d.ttl", tmp_path / "s.ttl"
+    onto.write_text("")
+    data.write_text("<https://example.test/a> a <https://example.test/Product> .\n")
+    shapes.write_text(
+        "@prefix sh: <http://www.w3.org/ns/shacl#> .\n"
+        '<https://example.test/S> sh:targetClass <https://example.test/Product> ; sh:property [ sh:minCount "x" ] .\n'
+    )
+    text = profile_files(onto, data, format="text", options=ProfileOptions(shapes_path=shapes))
+    assert "shape violations: 0 results on n/a of 1 target nodes" in text

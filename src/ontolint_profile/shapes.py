@@ -24,7 +24,7 @@ Semantics:
   at least one result, and ``violation_rate`` is ``violating_node_count / target_node_count``.
 * Nested shapes: a shape reached only as the value of ``sh:node``, ``sh:not``,
   ``sh:qualifiedValueShape`` or a member of ``sh:and`` / ``sh:or`` / ``sh:xone`` (or as a
-  ``sh:property`` of such a shape), and with no target of its own, is evaluated by pyshacl as
+  ``sh:property`` of such a shape), and declaring no target of its own, is evaluated by pyshacl as
   part of the shape that references it; its focus nodes are that shape's focus or value nodes,
   and its results are reported on the referencing shape. It is ``nested``, its status is
   ``not_applicable``, and it is left out of ``shape_count``, of the coverage rate and of
@@ -51,6 +51,7 @@ MAX_VIOLATIONS = 100
 _SEVERITIES = ("Info", "Violation", "Warning")
 _TARGET_PREDS = (SH.targetClass, SH.targetNode, SH.targetSubjectsOf, SH.targetObjectsOf)
 _UNEVALUABLE_PREDS = (SH.sparql, SH.target, SH.rule, SH.js)
+_UNEVALUABLE_TARGETS = (SH.target,)
 _MISSING = frozenset({"MinCountConstraintComponent", "QualifiedMinCountConstraintComponent"})
 _EXCESS = frozenset({"MaxCountConstraintComponent", "QualifiedMaxCountConstraintComponent"})
 _INVALID = frozenset(
@@ -188,6 +189,14 @@ def _all_targets(shapes: Graph, data: Graph, ontology: Graph, shape_nodes: set[N
     return {s: resolve(s, frozenset()) for s in shape_nodes}
 
 
+def _list_members(shapes: Graph, head: Node) -> list[Node]:
+    """Members of an RDF list; a malformed (for example cyclic) list yields nothing here and fails in pyshacl."""
+    try:
+        return list(Collection(shapes, head))  # pyright: ignore[reportArgumentType]
+    except (ValueError, TypeError, AssertionError):
+        return []
+
+
 def _referenced(shapes: Graph) -> set[Node]:
     """Shapes used as the value of a shape-expecting parameter (``sh:node``, ``sh:not``, logical lists, ...)."""
     found: set[Node] = set()
@@ -195,19 +204,35 @@ def _referenced(shapes: Graph) -> set[Node]:
         found.update(shapes.objects(None, predicate))
     for predicate in _SHAPE_LISTS:
         for head in shapes.objects(None, predicate):
-            found.update(Collection(shapes, head))  # pyright: ignore[reportArgumentType]
+            found.update(_list_members(shapes, head))
     return found
 
 
-def _nested(shapes: Graph, shape_nodes: set[Node], targets: dict[Node, set[Node]]) -> set[Node]:
-    """Untargeted shapes evaluated only through a referencing shape (see the module docstring)."""
-    nested = {s for s in _referenced(shapes) & shape_nodes if not targets[s]}
-    frontier = list(nested)
-    while frontier:
-        for child in shapes.objects(frontier.pop(), SH.property):
-            if child in shape_nodes and child not in nested and not targets[child]:
-                nested.add(child)
-                frontier.append(child)
+def _declares_target(shapes: Graph, shape: Node) -> bool:
+    """Whether the shape names a target itself (whether or not any data node matches it)."""
+    if any((shape, p, None) in shapes for p in (*_TARGET_PREDS, *_UNEVALUABLE_TARGETS)):
+        return True
+    return any((shape, RDF.type, c) in shapes for c in (RDFS.Class, OWL.Class))
+
+
+def _nested(shapes: Graph, shape_nodes: set[Node]) -> set[Node]:
+    """Shapes evaluated only through a referencing shape (see the module docstring).
+
+    A shape is nested when it declares no target of its own, and either it is referenced by a shape-expecting
+    parameter or it is a ``sh:property`` of shapes, and every shape that holds it through ``sh:property`` is nested
+    too. A shape with a declared target that matches no data is never nested: it stays in ``shapes_without_targets``.
+    """
+    referenced = _referenced(shapes) & shape_nodes
+    candidates = {s for s in shape_nodes if not _declares_target(shapes, s)}
+    nested: set[Node] = set()
+    changed = True
+    while changed:
+        changed = False
+        for shape in sorted(candidates - nested, key=str):
+            parents = set(shapes.subjects(SH.property, shape))
+            if (parents or shape in referenced) and parents <= nested:
+                nested.add(shape)
+                changed = True
     return nested
 
 
@@ -222,7 +247,9 @@ def _component(node: Node | None) -> str:
 
 def _read_results(report: Graph, label: _Labels, report_label: _Labels) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
-    for res in report.subjects(RDF.type, SH.ValidationResult):
+    # Only the report's own sh:result values: pyshacl also types the results it nests under sh:detail as
+    # sh:ValidationResult, and counting those would count one finding twice.
+    for res in sorted(set(report.objects(None, SH.result)), key=str):
         path = report.value(res, SH.resultPath)
         msg = report.value(res, SH.resultMessage)
         focus = report.value(res, SH.focusNode)
@@ -424,7 +451,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
                 skipped.append({"shape": label(s), "construct": _component(p)})
                 unevaluable.add(label(s))
 
-    nested = _nested(shapes, shape_nodes, targets)
+    nested = _nested(shapes, shape_nodes)
     entries = {
         label(s): _shape_entry(
             targets[s],
