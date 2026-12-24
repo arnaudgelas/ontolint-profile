@@ -1,0 +1,172 @@
+"""XSD derivation, value-space range satisfaction and their effect on domain/range conformance.
+
+The false violations these tests pin were found by profiling valid data: a Turtle ``3`` is an ``xsd:integer``, and
+against a range of ``xsd:decimal`` the profiler reported it as a range violation.
+"""
+
+from __future__ import annotations
+
+import pytest
+from rdflib import RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
+from rdflib.namespace import OWL
+
+from ontolint_profile.domain_range import evaluate_domain_range
+from ontolint_profile.reasoning import type_index
+from ontolint_profile.xsd import INT_BOUNDS, derives_from, is_ill_typed, literal_datatype, satisfies_range
+
+EX = Namespace("http://example.org/")
+
+
+def _lit(lexical: str, datatype: URIRef) -> Literal:
+    return Literal(lexical, datatype=datatype)
+
+
+@pytest.mark.parametrize(
+    ("child", "base"),
+    [
+        (XSD.integer, XSD.decimal),
+        (XSD.int, XSD.integer),
+        (XSD.byte, XSD.decimal),
+        (XSD.unsignedByte, XSD.nonNegativeInteger),
+        (XSD.positiveInteger, XSD.integer),
+        (XSD.negativeInteger, XSD.nonPositiveInteger),
+        (XSD.token, XSD.string),
+        (XSD.ID, XSD.Name),
+        (XSD.language, XSD.normalizedString),
+        (XSD.dateTimeStamp, XSD.dateTime),
+        (XSD.dayTimeDuration, XSD.duration),
+        (XSD.date, URIRef(str(XSD) + "anyAtomicType")),
+        (XSD.string, URIRef(str(XSD) + "anySimpleType")),
+        (XSD.decimal, XSD.decimal),
+    ],
+)
+def test_derivation_follows_the_xsd_11_hierarchy(child: URIRef, base: URIRef) -> None:
+    assert derives_from(str(child), str(base))
+
+
+@pytest.mark.parametrize(
+    ("child", "base"),
+    [
+        (XSD.decimal, XSD.integer),  # a supertype does not derive from its subtype
+        (XSD.int, XSD.unsignedInt),  # siblings
+        (XSD.positiveInteger, XSD.unsignedLong),  # positiveInteger is not under unsignedLong
+        (XSD.float, XSD.double),  # separate primitives
+        (XSD.integer, XSD.double),
+        (XSD.dateTime, XSD.date),
+        (RDF.langString, XSD.string),  # rdf:langString is not an XSD string
+        (XSD.string, RDF.langString),
+        (EX.custom, XSD.string),
+    ],
+)
+def test_unrelated_or_upward_types_do_not_derive(child: URIRef, base: URIRef) -> None:
+    assert not derives_from(str(child), str(base))
+
+
+def test_every_bounded_integer_type_derives_from_integer() -> None:
+    for name in INT_BOUNDS:
+        assert derives_from(name, str(XSD.integer))
+
+
+def test_literal_datatype_under_rdf_11() -> None:
+    assert literal_datatype(Literal("x")) == str(XSD.string)
+    assert literal_datatype(Literal("x", lang="en")) == str(RDF.langString)
+    assert literal_datatype(Literal(3)) == str(XSD.integer)
+
+
+def test_ill_typed_is_only_what_is_known_to_be_invalid() -> None:
+    assert is_ill_typed(_lit("abc", XSD.integer))
+    assert is_ill_typed(_lit("300", XSD.unsignedByte))  # out of the type's bounds
+    assert not is_ill_typed(_lit("7", XSD.integer))
+    assert not is_ill_typed(_lit("x", EX.unknownDatatype))  # unknown is not invalid
+    assert not is_ill_typed(Literal("x", lang="en"))
+
+
+@pytest.mark.parametrize(
+    ("literal", "range_"),
+    [
+        (Literal(3), XSD.decimal),  # the false violation found on valid data
+        (_lit("5", XSD.int), XSD.integer),
+        (_lit("4", XSD.nonNegativeInteger), XSD.integer),
+        (_lit("2026-01-01T00:00:00Z", XSD.dateTimeStamp), XSD.dateTime),
+        (_lit("t", XSD.token), XSD.string),
+        (Literal("plain"), XSD.string),
+        (Literal("x", lang="en"), RDF.langString),
+        (Literal("anything"), RDFS.Literal),
+        (_lit("abc", XSD.integer), RDFS.Literal),  # rdfs:Literal takes every literal
+        (Literal(3), XSD.int),  # value-based: 3 is an xsd:int value
+        (Literal(0), XSD.nonNegativeInteger),
+        (_lit("3.0", XSD.decimal), XSD.integer),  # value 3 is an integer value
+        (_lit("-5", XSD.integer), XSD.negativeInteger),
+    ],
+)
+def test_satisfied_ranges(literal: Literal, range_: URIRef) -> None:
+    assert satisfies_range(literal, range_)
+
+
+@pytest.mark.parametrize(
+    ("literal", "range_"),
+    [
+        (_lit("abc", XSD.integer), XSD.integer),  # ill-typed: no value at all
+        (_lit("300", XSD.unsignedByte), XSD.integer),  # ill-typed even though derived
+        (_lit("3.5", XSD.decimal), XSD.integer),
+        (Literal(-3), XSD.nonNegativeInteger),
+        (Literal(300), XSD.unsignedByte),
+        (Literal(0), XSD.positiveInteger),
+        (Literal(3), XSD.double),  # float and double value spaces are separate from decimal
+        (Literal("3"), XSD.integer),  # a plain string is not a number
+        (Literal("x", lang="en"), XSD.string),
+        (Literal("abc"), XSD.token),  # value-based tests outside the decimal family are not implemented
+        (_lit("2026-01-01", XSD.date), XSD.dateTime),
+        (_lit("true", XSD.boolean), XSD.integer),
+    ],
+)
+def test_unsatisfied_ranges(literal: Literal, range_: URIRef) -> None:
+    assert not satisfies_range(literal, range_)
+
+
+def _evaluate(ontology: Graph, data: Graph) -> dict[str, object]:
+    return evaluate_domain_range(ontology, data, type_index(ontology, data, mode="asserted"))
+
+
+def test_domain_range_no_longer_reports_subtypes_as_violations() -> None:
+    ontology = Graph()
+    for prop, range_ in ((EX.price, XSD.decimal), (EX.quantity, XSD.integer), (EX.when, XSD.dateTime)):
+        ontology.add((prop, RDF.type, OWL.DatatypeProperty))
+        ontology.add((prop, RDFS.range, range_))
+    data = Graph()
+    data.add((EX.x, EX.price, Literal(3)))
+    data.add((EX.x, EX.price, _lit("3.5", XSD.decimal)))
+    data.add((EX.x, EX.quantity, _lit("4", XSD.nonNegativeInteger)))
+    data.add((EX.x, EX.quantity, _lit("5", XSD.int)))
+    data.add((EX.x, EX.when, _lit("2026-01-01T00:00:00Z", XSD.dateTimeStamp)))
+    result = _evaluate(ontology, data)
+    range_side = result["range"]
+    assert isinstance(range_side, dict)
+    assert range_side["compatible"] == 5
+    assert range_side["incompatible"] == 0
+    assert result["violations"] == []
+
+
+def test_domain_range_reports_ill_typed_and_out_of_range_values() -> None:
+    ontology = Graph()
+    ontology.add((EX.quantity, RDFS.range, XSD.nonNegativeInteger))
+    data = Graph()
+    data.add((EX.a, EX.quantity, _lit("abc", XSD.nonNegativeInteger)))  # ill-typed
+    data.add((EX.b, EX.quantity, Literal(-1)))  # value outside the range
+    data.add((EX.c, EX.quantity, Literal(2)))  # an xsd:integer whose value fits
+    range_side = _evaluate(ontology, data)["range"]
+    assert isinstance(range_side, dict)
+    assert (range_side["compatible"], range_side["incompatible"]) == (1, 2)
+
+
+def test_rdfs_resource_range_accepts_literals_but_owl_thing_does_not() -> None:
+    ontology = Graph()
+    ontology.add((EX.anything, RDFS.range, RDFS.Resource))
+    ontology.add((EX.thing, RDFS.range, OWL.Thing))
+    data = Graph()
+    data.add((EX.a, EX.anything, Literal("x")))
+    data.add((EX.a, EX.thing, Literal("x")))
+    by_property = _evaluate(ontology, data)["by_property"]
+    assert isinstance(by_property, dict)
+    assert by_property[str(EX.anything)]["range"]["compatible"] == 1
+    assert by_property[str(EX.thing)]["range"]["incompatible"] == 1

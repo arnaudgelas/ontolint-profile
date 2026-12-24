@@ -149,7 +149,7 @@ def _dominant(counts: Mapping[str, int]) -> str:
     return min(counts, key=lambda datatype: (-counts[datatype], datatype))
 
 
-def _datatype_drift(by_source: Mapping[str, Mapping[str, Mapping[str, int]]]) -> list[dict[str, Any]]:
+def _datatype_disagreement(by_source: Mapping[str, Mapping[str, Mapping[str, int]]]) -> list[dict[str, Any]]:
     drift: list[dict[str, Any]] = []
     for prop, per_source in by_source.items():
         if len({_dominant(counts) for counts in per_source.values()}) > 1:
@@ -244,7 +244,7 @@ def profile_named_graphs(
         "graphs": graphs,
         "sources": sources,
         "datatype_by_source": dict(sorted(datatypes.items())),
-        "datatype_drift_by_source": _datatype_drift(dict(sorted(datatypes.items()))),
+        "datatype_disagreement_by_source": _datatype_disagreement(dict(sorted(datatypes.items()))),
         "comparison": {
             "classes": _term_comparison(class_counts, names),
             "predicates": _term_comparison(predicate_counts, names),

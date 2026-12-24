@@ -73,7 +73,8 @@ metric has a real-data example and a stability assessment, as the metrics docume
 - identity and linkage metrics, and operational query metrics, are not implemented;
 - the whole graph is held in memory;
 - paged reads of a live store that is being written to carry no consistency guarantee (the report says so);
-- datatype ranges match the exact datatype, with no XSD subtype derivation.
+- a literal's value is tested against a datatype range through XSD derivation and, for numbers, the value space;
+  other value-based tests (for example a plain string against `xsd:token`) are not made.
 
 Neo4j and other non-SPARQL stores are intentionally not bundled. They plug in by implementing the
 `SnapshotAdapter` protocol in `ontolint_profile.adapters`.

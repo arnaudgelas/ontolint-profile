@@ -156,7 +156,7 @@ def test_language_tagged_literals_use_langstring() -> None:
 
 
 def test_datatype_drift_between_sources() -> None:
-    drift = profile()["datatype_drift_by_source"]
+    drift = profile()["datatype_disagreement_by_source"]
     assert drift == [{"property": str(EX.age), "sources": {"alpha": [INTEGER], "beta": [STRING]}}]
 
 
@@ -167,7 +167,7 @@ def test_same_dominant_datatype_is_not_drift_even_with_minority_types() -> None:
     ds.graph(G1).add((EX.c, EX.age, Literal("odd")))
     ds.graph(G2).add((EX.d, EX.age, Literal("4", datatype=XSD.integer)))
     result = profile_named_graphs(ontology(), ds, source_of=SOURCES)
-    assert result["datatype_drift_by_source"] == []
+    assert result["datatype_disagreement_by_source"] == []
 
 
 def test_dominant_tie_is_broken_by_datatype_iri() -> None:
@@ -176,10 +176,10 @@ def test_dominant_tie_is_broken_by_datatype_iri() -> None:
         ds.graph(source_graph).add((EX.a, EX.age, Literal("1", datatype=XSD.integer)))
         ds.graph(source_graph).add((EX.b, EX.age, Literal("s")))
     # both tie 1-1 -> both dominant == xsd:integer (asc IRI) -> no drift
-    assert profile_named_graphs(ontology(), ds, source_of=SOURCES)["datatype_drift_by_source"] == []
+    assert profile_named_graphs(ontology(), ds, source_of=SOURCES)["datatype_disagreement_by_source"] == []
     # beta becomes string-dominant -> drift; alpha still lists its sorted datatypes
     ds.graph(G2).add((EX.c, EX.age, Literal("t")))
-    drift = profile_named_graphs(ontology(), ds, source_of=SOURCES)["datatype_drift_by_source"]
+    drift = profile_named_graphs(ontology(), ds, source_of=SOURCES)["datatype_disagreement_by_source"]
     assert drift == [{"property": str(EX.age), "sources": {"alpha": [INTEGER, STRING], "beta": [INTEGER, STRING]}}]
 
 
@@ -189,7 +189,7 @@ def test_source_lacking_property_is_not_flagged() -> None:
     ds.graph(G2).add((EX.b, EX.name, Literal("x")))
     result = profile_named_graphs(ontology(), ds, source_of=SOURCES)
     assert result["datatype_by_source"][str(EX.age)] == {"alpha": {INTEGER: 1}}
-    assert result["datatype_drift_by_source"] == []
+    assert result["datatype_disagreement_by_source"] == []
 
 
 def test_drift_entries_sorted_by_property() -> None:
@@ -197,7 +197,7 @@ def test_drift_entries_sorted_by_property() -> None:
     for prop in (EX.zeta, EX.beta, EX.mid):
         ds.graph(G1).add((EX.a, prop, Literal("1", datatype=XSD.integer)))
         ds.graph(G2).add((EX.b, prop, Literal("s")))
-    drift = profile_named_graphs(ontology(), ds, source_of=SOURCES)["datatype_drift_by_source"]
+    drift = profile_named_graphs(ontology(), ds, source_of=SOURCES)["datatype_disagreement_by_source"]
     props = [d["property"] for d in drift]
     assert props == sorted(props)
     assert len(props) == 3
@@ -206,7 +206,7 @@ def test_drift_entries_sorted_by_property() -> None:
 def test_empty_dataset_new_keys() -> None:
     result = profile_named_graphs(ontology(), Dataset())
     assert result["datatype_by_source"] == {}
-    assert result["datatype_drift_by_source"] == []
+    assert result["datatype_disagreement_by_source"] == []
 
 
 def test_existing_keys_unchanged() -> None:

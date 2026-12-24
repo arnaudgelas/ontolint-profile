@@ -54,8 +54,8 @@ def _cli(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, dict[str,
 
 
 def test_schema_version_records_the_meaning_change_of_not_applicable(files: dict[str, Path]) -> None:
-    assert SCHEMA_VERSION == "2"
-    assert profile_files(files["onto"], files["ttl"], observed_at=FIXED)["context"]["schema_version"] == "2"
+    assert SCHEMA_VERSION == "3"
+    assert profile_files(files["onto"], files["ttl"], observed_at=FIXED)["context"]["schema_version"] == "3"
 
 
 def test_unresolved_imports_make_unconstrained_assertions_not_evaluable(files: dict[str, Path]) -> None:
