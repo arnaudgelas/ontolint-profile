@@ -201,7 +201,7 @@ def _metrics(items: list[tuple[str, str, Literal]]) -> dict[str, Any]:
             unevaluable += 1
             continue
         evaluable += 1
-        if lit.ill_typed:
+        if is_ill_typed(lit):
             invalid += 1
             samples.append({"subject": subject, "property": prop, "lexical": str(lit), "datatype": dt})
     samples.sort(key=lambda s: (s["property"], s["subject"], s["lexical"], s["datatype"]))
