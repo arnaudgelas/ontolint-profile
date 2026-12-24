@@ -1,0 +1,132 @@
+"""Nested shapes are not "shapes without targets", and result counts are not node counts (issue #5).
+
+Found while profiling: a node shape with ``sh:or ( [ sh:path ex:price ; ... ] [ sh:path ex:count ; ... ] )`` reported
+its two alternatives as ``not_observed`` and listed them in ``shapes_without_targets``, halving
+``shape_coverage_rate``. Both alternatives are evaluated on every target of the node shape. A shapes owner reading
+the list as "inactive shapes" would delete working constraints.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from ontolint_profile.shapes import profile_shapes
+from tests.test_shapes import _EX, ttl
+
+_DATA = "ex:a a ex:Product ; ex:price 3 . ex:b a ex:Product ; ex:count 2 . ex:c a ex:Product ."
+
+
+def _nested_labels(result: dict[str, object]) -> list[str]:
+    graph = result["graph"]
+    assert isinstance(graph, dict)
+    return graph["nested_shapes"]
+
+
+def test_shapes_inside_sh_or_are_nested_not_unobserved() -> None:
+    shapes = ttl(
+        """
+        ex:ProductShape a sh:NodeShape ; sh:targetClass ex:Product ;
+            sh:or ( [ sh:path ex:price ; sh:minCount 1 ] [ sh:path ex:count ; sh:minCount 1 ] ) ;
+            sh:property [ sh:path ex:name ; sh:maxCount 1 ] .
+        """
+    )
+    r = profile_shapes(ttl(_DATA), shapes)
+    g = r["graph"]
+    assert len(g["nested_shapes"]) == 2
+    assert g["shapes_without_targets"] == []
+    assert (g["shape_count"], g["node_shape_count"], g["property_shape_count"]) == (2, 1, 1)
+    assert g["shape_coverage_rate"] == 1.0
+    for label in g["nested_shapes"]:
+        entry = r["shapes"][label]
+        assert (entry["status"], entry["nested"], entry["kind"]) == ("not_applicable", True, "property")
+        assert entry["conforming_node_count"] is None and entry["violating_node_count"] is None
+        assert entry["violation_rate"] is None
+    # ex:c has neither price nor count: the sh:or fails on the node shape, which is where the result belongs.
+    product = r["shapes"][_EX + "ProductShape"]
+    assert (product["status"], product["violating_node_count"], product["nested"]) == ("observed_invalid", 1, False)
+
+
+@pytest.mark.parametrize(
+    "constraint",
+    [
+        "sh:node ex:Inner",
+        "sh:not ex:Inner",
+        "sh:and ( ex:Inner )",
+        "sh:xone ( ex:Inner )",
+        "sh:property [ sh:path ex:price ; sh:qualifiedValueShape ex:Inner ; sh:qualifiedMinCount 0 ]",
+    ],
+)
+def test_every_shape_expecting_parameter_nests_an_untargeted_shape(constraint: str) -> None:
+    shapes = ttl(
+        f"""
+        ex:Outer a sh:NodeShape ; sh:targetClass ex:Product ; {constraint} .
+        ex:Inner a sh:NodeShape ; sh:property [ sh:path ex:name ; sh:maxCount 1 ] .
+        """
+    )
+    r = profile_shapes(ttl(_DATA), shapes)
+    nested = _nested_labels(r)
+    assert _EX + "Inner" in nested
+    assert len(nested) == 2  # its property shape is nested with it
+    assert r["graph"]["shapes_without_targets"] == []
+    assert r["shapes"][_EX + "Inner"]["status"] == "not_applicable"
+
+
+def test_a_referenced_shape_with_its_own_targets_is_not_nested() -> None:
+    shapes = ttl(
+        """
+        ex:Outer a sh:NodeShape ; sh:targetClass ex:Product ; sh:node ex:Inner .
+        ex:Inner a sh:NodeShape ; sh:targetNode ex:a ; sh:property [ sh:path ex:name ; sh:maxCount 1 ] .
+        """
+    )
+    r = profile_shapes(ttl(_DATA), shapes)
+    assert _nested_labels(r) == []
+    inner = r["shapes"][_EX + "Inner"]
+    assert (inner["nested"], inner["status"], inner["target_node_count"]) == (False, "observed_valid", 1)
+
+
+def test_an_unreferenced_untargeted_shape_is_still_reported_without_targets() -> None:
+    shapes = ttl(
+        """
+        ex:Live a sh:NodeShape ; sh:targetClass ex:Product ; sh:property [ sh:path ex:price ; sh:maxCount 1 ] .
+        ex:Dead a sh:NodeShape ; sh:targetClass ex:Nothing ; sh:property [ sh:path ex:name ; sh:maxCount 1 ] .
+        """
+    )
+    r = profile_shapes(ttl(_DATA), shapes)
+    g = r["graph"]
+    assert g["nested_shapes"] == []
+    assert _EX + "Dead" in g["shapes_without_targets"]
+    assert len(g["shapes_without_targets"]) == 2  # Dead and its property shape
+    assert (g["shape_count"], g["shapes_with_targets"], g["shape_coverage_rate"]) == (4, 2, 0.5)
+    assert r["shapes"][_EX + "Dead"]["status"] == "not_observed"
+
+
+def test_result_and_node_counts_are_kept_apart_and_add_up() -> None:
+    shapes = ttl(
+        """
+        ex:PersonShape a sh:NodeShape ; sh:targetClass ex:Person ;
+            sh:property [ sh:path ex:name ; sh:minCount 1 ] ;
+            sh:property [ sh:path ex:age ; sh:minCount 1 ] ;
+            sh:property [ sh:path ex:email ; sh:minCount 1 ] .
+        """
+    )
+    data = ttl('ex:a a ex:Person . ex:b a ex:Person ; ex:name "B" ; ex:age 3 ; ex:email "b@x" .')
+    g = profile_shapes(data, shapes)["graph"]
+    assert g["violation_result_count"] == 3  # three missing properties on one node
+    assert g["violating_node_count"] == 1
+    assert g["target_node_count"] == 2
+    assert g["violation_rate"] * g["target_node_count"] == g["violating_node_count"]
+    assert g["violating_node_count"] + g["conforming_node_count"] == g["target_node_count"]
+    assert (g["node_shape_count"], g["property_shape_count"]) == (1, 3)
+    assert g["node_shape_count"] + g["property_shape_count"] == g["shape_count"]
+    assert "violation_count" not in g
+
+
+def test_failed_validation_leaves_node_counts_unknown() -> None:
+    shapes = ttl('ex:S a sh:NodeShape ; sh:targetClass ex:Product ; sh:property [ sh:minCount "many" ] .')
+    r = profile_shapes(ttl(_DATA), shapes)
+    assert r["error"].startswith("shacl_validation_failed")
+    g = r["graph"]
+    assert g["violating_node_count"] is None
+    assert g["conforming_node_count"] is None
+    for entry in r["shapes"].values():
+        assert entry["violating_node_count"] is None

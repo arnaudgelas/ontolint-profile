@@ -39,7 +39,7 @@ def test_conforming() -> None:
     s = r["shapes"][_EX + "PersonShape"]
     assert s["target_node_count"] == 2
     assert s["conforming_node_count"] == 2
-    assert s["violation_count"] == 0
+    assert s["violation_result_count"] == 0
     assert s["violation_rate"] == 0.0
     assert s["status"] == "observed_valid"
     g = r["graph"]
@@ -63,7 +63,7 @@ def test_violations_min_datatype_max() -> None:
     r = profile_shapes(data, ttl(_PERSON_SHAPE))
     g = r["graph"]
     assert g["target_node_count"] == 4
-    assert g["violation_count"] == 3
+    assert g["violation_result_count"] == 3
     assert g["conforming_node_count"] == 1
     assert g["violation_rate"] == 0.75
     assert g["missing_property_count"] == 1
@@ -163,7 +163,7 @@ def test_empty_shapes() -> None:
     assert g["shape_coverage_rate"] is None
     assert g["violation_rate"] is None
     assert g["target_node_count"] == 0
-    assert g["violation_count"] == 0
+    assert g["violation_result_count"] == 0
     assert r["shapes"] == {}
     assert r["violations"] == []
 
@@ -183,7 +183,7 @@ def test_blank_node_property_shapes() -> None:
     assert len(bn) == 1
     p = r["shapes"][bn[0]]
     assert p["target_node_count"] == 1
-    assert p["violation_count"] == 1
+    assert p["violation_result_count"] == 1
     assert p["status"] == "observed_invalid"
     assert r["violations"][0]["shape"] == bn[0]
     # same label on re-parse (fresh blank node ids)
@@ -234,7 +234,7 @@ def test_determinism_json_and_no_mutation() -> None:
 def test_violation_sample_truncated() -> None:
     lines = "\n".join(f"ex:n{i:03d} a ex:Person ." for i in range(120))
     r: dict[str, Any] = profile_shapes(ttl(lines), ttl(_PERSON_SHAPE))
-    assert r["graph"]["violation_count"] == 120
+    assert r["graph"]["violation_result_count"] == 120
     assert len(r["violations"]) == 100
     assert r["violations_truncated"] is True
 
