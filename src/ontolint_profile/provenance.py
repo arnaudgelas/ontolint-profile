@@ -33,8 +33,8 @@ from rdflib import RDF, Dataset, Graph, URIRef
 
 from .datatypes import profile_literals
 from .domain_range import evaluate_domain_range
-from .population import profile_population
-from .reasoning import Mode, type_index, unresolved_imports
+from .population import ObservationContext, profile_population
+from .reasoning import InputInference, Mode, type_index, unresolved_imports
 
 UNATTRIBUTED = "unattributed"
 DEFAULT_GRAPH_ID = "default"
@@ -94,8 +94,11 @@ def _graph_entries(data: Dataset) -> dict[str, Graph]:
     return dict(sorted(entries.items()))
 
 
-def _public_profile(ontology: Graph, data: Graph, reasoning: Mode) -> dict[str, Any]:
-    profile = profile_population(ontology, data, include_terms=False, reasoning=reasoning).as_dict()
+def _public_profile(
+    ontology: Graph, data: Graph, reasoning: Mode, input_inference: InputInference = "unknown"
+) -> dict[str, Any]:
+    context = ObservationContext(input_inference=input_inference)
+    profile = profile_population(ontology, data, context=context, include_terms=False, reasoning=reasoning).as_dict()
     profile.pop("terms", None)
     return profile
 
@@ -188,8 +191,11 @@ def profile_named_graphs(
     *,
     source_of: Mapping[str, str] | None = None,
     reasoning: Mode = "asserted",
+    input_inference: InputInference = "unknown",
 ) -> dict[str, Any]:
     """Profile every graph of ``data`` and compare the sources that produced them.
+
+    ``input_inference`` is the dataset's declared inference status; each graph inherits it.
 
     ``source_of`` maps a graph id (the graph URI as a string, or ``default``) to a source
     name. Unmapped graphs belong to ``unattributed``. Per-source numbers are computed from
@@ -205,7 +211,7 @@ def profile_named_graphs(
         graphs[graph_id] = {
             "source": source,
             "triples": len(graph),
-            "profile": _public_profile(ontology, _copy(graph), reasoning),
+            "profile": _public_profile(ontology, _copy(graph), reasoning, input_inference),
         }
 
     sources: dict[str, Any] = {}

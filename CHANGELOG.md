@@ -7,9 +7,15 @@ output schema; the schema version is recorded in every profile as `context.schem
 
 ## [Unreleased]
 
+### Changed
+
+- **Output schema version is now `3`.** Profiles of schema `2` are not comparable with new ones, and `diff` refuses them; re-profile the baseline.
+- **Inferred data is no longer reported as asserted.** `context.data_status` said `asserted` for every run without `--reasoning rdfs`. That was wrong for a live store declared with `--sparql-inference store_inference_enabled`, whose answers include the store's inferences (the same report said so in `context.snapshot.inference`), and it was a guess for every file and for the adapter's default, `unknown`. The new `context.input_inference` records what the input holds, as declared: `none`, `materialized` or `unknown`. `data_status` is derived from it (`asserted`, `materialized` or `unknown`, plus `_and_inferred` under `--reasoning rdfs`). **An undeclared file is now `unknown`.** Pass `--input-inference none` to state that it holds asserted triples only, which gives the old `asserted`. `diff` keeps refusing profiles whose `data_status` differs, so materialized and asserted data are never compared silently.
+
 ### Added
 
 - **Subclass instances on every class record, whichever mode was requested** (`terms.[].inherited_entity_count`). The default asserted profile of a graph with one `Person` and two `Employee`s (a subclass) used to show only `Person: 1`. Now it also shows 3 inherited instances, without having to re-run with `--reasoning rdfs`. The direct count (`distinct_entity_count`) and every summary built on it (`status`, `unused_classes`, `adoption`, `top_terms`, `usage_rate`) are unchanged.
+- `--input-inference none|materialized|unknown` (and `ProfileOptions.input_inference`) declares a file's inference status. It is refused with `--sparql`, where `--sparql-inference` already declares it. The text report states both values.
 
 ### Changed
 

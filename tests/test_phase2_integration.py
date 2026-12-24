@@ -9,7 +9,7 @@ import pytest
 from rdflib import RDF, RDFS
 from rdflib.namespace import OWL
 
-from ontolint_profile import profile_population
+from ontolint_profile import ProfileOptions, profile_population
 from ontolint_profile.cli import main
 from tests.conftest import EX, graph
 
@@ -32,7 +32,9 @@ def test_default_mode_is_asserted_and_declared_as_such() -> None:
     d = profile_population(_ontology(), _data()).as_dict()
     assert d["semantic"]["mode"] == "asserted"
     assert d["context"]["reasoning"] == "none"
-    assert d["context"]["data_status"] == "asserted"
+    assert d["context"]["data_status"] == "unknown"  # the input's own status was not declared
+    declared = profile_population(_ontology(), _data(), options=ProfileOptions(input_inference="none")).as_dict()
+    assert declared["context"]["data_status"] == "asserted"
 
 
 def test_same_data_differs_by_mode_and_each_is_labelled() -> None:
@@ -48,7 +50,11 @@ def test_same_data_differs_by_mode_and_each_is_labelled() -> None:
 def test_rdfs_mode_declares_inference_in_context() -> None:
     ctx = profile_population(_ontology(), _data(), reasoning="rdfs").as_dict()["context"]
     assert ctx["reasoning"] == "rdfs"
-    assert ctx["data_status"] == "asserted_and_inferred"
+    assert ctx["data_status"] == "unknown_and_inferred"
+    options = ProfileOptions(reasoning="rdfs", input_inference="none")
+    assert profile_population(_ontology(), _data(), options=options).as_dict()["context"]["data_status"] == (
+        "asserted_and_inferred"
+    )
 
 
 def test_inferred_counts_never_inflate_asserted_counts() -> None:

@@ -22,6 +22,10 @@ from rdflib.namespace import OWL
 from rdflib.term import Node
 
 Mode = Literal["asserted", "rdfs"]
+# What the input already holds, as declared by the caller or the adapter: only asserted triples ("none"), triples a
+# reasoner materialized into it ("materialized"), or not known ("unknown"). The profiler cannot detect this itself.
+InputInference = Literal["none", "materialized", "unknown"]
+INPUT_INFERENCE: tuple[InputInference, ...] = ("none", "materialized", "unknown")
 
 
 def _closure(ontology: Graph, predicate: URIRef) -> dict[URIRef, frozenset[URIRef]]:

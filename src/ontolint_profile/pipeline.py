@@ -32,9 +32,17 @@ from .population import (
     quiet_rdflib,
 )
 from .provenance import load_manifest, profile_named_graphs, reconcile_manifest, summarize_manifest
+from .reasoning import InputInference
 from .shapes import profile_shapes
 
 _QUAD_FORMATS = frozenset({"trig", "nquads", "trix"})
+# The adapter's declaration, in the vocabulary of the context: a store that answers with its inferred triples hands
+# over materialized data.
+_ADAPTER_INFERENCE: dict[str, InputInference] = {
+    "none": "none",
+    "store_inference_enabled": "materialized",
+    "unknown": "unknown",
+}
 
 
 @contextmanager
@@ -99,7 +107,13 @@ def _assemble(
     (ontology_graph, _), (data_graph, dataset, _) = ontology, data
     profile = profile_population(ontology_graph, data_graph, context=context, options=options)
     provenance = (
-        profile_named_graphs(ontology_graph, dataset, source_of=options.source_map, reasoning=options.reasoning)
+        profile_named_graphs(
+            ontology_graph,
+            dataset,
+            source_of=options.source_map,
+            reasoning=options.reasoning,
+            input_inference=context.input_inference,
+        )
         if dataset is not None
         else None
     )
@@ -188,6 +202,7 @@ def profile_files_as_profile(
         observed_at,
         options,
         named_graph_scope="named_graphs" if dataset is not None else "single_graph",
+        input_inference=options.input_inference or "unknown",
         named_graph_count=sum(1 for named in dataset.graphs() if len(named)) if dataset is not None else 1,
     )
     return _assemble(ontology, data, context, options)
@@ -202,6 +217,11 @@ def profile_snapshot(
 ) -> PopulationProfile:
     """Profile a live source through an adapter. The adapter's declaration is part of the context."""
     options = options or ProfileOptions()
+    if options.input_inference is not None:
+        raise ValueError(
+            "input_inference describes a file; for a live store, declare the store's inference on the adapter "
+            "(--sparql-inference), which the profile then records"
+        )
     ontology = _load(ontology_path, options.ontology_base_iri)
     graph, declaration = adapter.fetch()
     info = InputInfo(identifier=declaration.endpoint, digest=None, format=declaration.adapter)
@@ -213,6 +233,7 @@ def profile_snapshot(
         completeness=declaration.completeness,
         sample=declaration.sampling,
         snapshot=declaration.as_dict(),
+        input_inference=_ADAPTER_INFERENCE.get(declaration.inference, "unknown"),
     )
     return _assemble(ontology, (graph, None, info), context, options)
 
@@ -263,6 +284,7 @@ def text_report(profile: PopulationProfile) -> str:
         f"undeclared classes: {len(profile.undeclared_classes)}",
         f"undeclared predicates: {len(profile.undeclared_predicates)}",
         f"reasoning: {profile.context['reasoning']}; imports followed: {profile.context['imports_followed']}",
+        f"input inference: {profile.context['input_inference']}; data status: {profile.context['data_status']}",
         f"completeness: {profile.context['completeness']}; named graphs: {profile.context['named_graph_scope']}",
         f"unresolved imports: {len(profile.context['unresolved_imports'])}",
         *_relative_iri_lines(profile),
