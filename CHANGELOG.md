@@ -20,6 +20,15 @@ output schema; the schema version is recorded in every profile as `context.schem
 - Renamed `semantic.literals.datatype_drift` to `datatype_mixing` and `provenance.datatype_drift_by_source` to `datatype_disagreement_by_source`: both describe one snapshot, not a change over time.
 - **Inferred data is no longer reported as asserted.** `context.data_status` said `asserted` for every run without `--reasoning rdfs`. That was wrong for a live store declared with `--sparql-inference store_inference_enabled`, whose answers include the store's inferences (the same report said so in `context.snapshot.inference`), and it was a guess for every file and for the adapter's default, `unknown`. The new `context.input_inference` records what the input holds, as declared: `none`, `materialized` or `unknown`. `data_status` is derived from it (`asserted`, `materialized` or `unknown`, plus `_and_inferred` under `--reasoning rdfs`). **An undeclared input is now `unknown`.** This changes the default of every profile: a file, a live store with the adapter's default declaration, and `profile_population()` called on an in-memory graph. A consumer that filters on `data_status == "asserted"` stops matching until the input is declared: pass `--input-inference none` (or `ProfileOptions(input_inference="none")`, or `ObservationContext(input_inference="none")`) to state that it holds asserted triples only, which gives the old `asserted`. The declaration is recorded, not verified. `diff` refuses profiles whose `input_inference` or `data_status` differs, so materialized and asserted data are never compared silently. An adapter whose `inference` is outside its contract is refused rather than read as `unknown`.
 
+### Fixed
+
+- **Per-graph profiles no longer carry a made-up context.** `provenance.graphs.*.profile.context` was a default context (`observed_at` null, `single_graph`, `complete_input`, no tenant or versions) next to real data. It is now the dataset's context narrowed to the graph: same time, ontology, reasoning, completeness, tenant, source system and versions, with the graph id as `dataset.identifier`, no digest, and `named_graph_scope: single_named_graph`. `diff` therefore refuses to compare a per-graph profile with a whole-dataset one.
+- A pipeline manifest with more partially mapped records than records read is rejected, as `partial_mapping_rate` would otherwise exceed 1.
+
+### Documentation
+
+- The provenance section applies the reasoning mode exactly as the main profile does: term presence and counts (`comparison`, per-source term counts) are asserted in every mode, and only domain and range follow the mode. `only_in` with a single source is documented.
+
 ## [0.2.0] - 2026-12-13
 
 A large step in what the profiler measures, and the first release with a changed output schema. Running the tool on real data found two problems in 0.1.1's behaviour, both fixed here.

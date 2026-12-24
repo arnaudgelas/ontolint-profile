@@ -121,11 +121,7 @@ def _assemble(
     profile = profile_population(ontology_graph, data_graph, context=context, options=options)
     provenance = (
         profile_named_graphs(
-            ontology_graph,
-            dataset,
-            source_of=options.source_map,
-            reasoning=options.reasoning,
-            input_inference=context.input_inference,
+            ontology_graph, dataset, source_of=options.source_map, reasoning=options.reasoning, context=context
         )
         if dataset is not None
         else None
