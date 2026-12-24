@@ -355,12 +355,16 @@ def test_declared_range_none_without_ontology() -> None:
 def test_declared_range_conformance_counts() -> None:
     g = _g(
         (EX.a, EX.age, _lit("5", XSD.integer)),
-        (EX.b, EX.age, _lit("6", XSD.int)),  # exact match only: nonconforming
+        (EX.b, EX.age, _lit("6", XSD.int)),  # derived from xsd:integer: conforming
         (EX.c, EX.age, Literal("7")),  # plain: omitted
         (EX.d, EX.age, Literal("8", lang="en")),  # tagged: omitted
+        (EX.e, EX.age, _lit("abc", XSD.integer)),  # declared datatype, invalid lexical form: ill_formed
+        (EX.f, EX.age, _lit("300", XSD.unsignedByte)),  # derived, but out of its own bounds: ill_formed
+        (EX.g, EX.age, _lit("9", XSD.decimal)),  # a supertype is not the declared type: other_datatype
         (EX.a, EX.name, Literal("n")),  # plain counts as xsd:string
-        (EX.b, EX.name, Literal("n", lang="en")),  # tagged vs xsd:string: nonconforming, not omitted
-        (EX.c, EX.name, _lit("1", XSD.integer)),  # nonconforming, not omitted
+        (EX.b, EX.name, Literal("n", lang="en")),  # tagged vs xsd:string: other_datatype, not omitted
+        (EX.c, EX.name, _lit("1", XSD.integer)),  # other_datatype, not omitted
+        (EX.d, EX.name, _lit("t", XSD.token)),  # derived from xsd:string: conforming
         (EX.a, EX.free, Literal("z")),  # no declared range
     )
     onto = _onto((EX.age, XSD.integer), (EX.name, XSD.string))
@@ -368,27 +372,55 @@ def test_declared_range_conformance_counts() -> None:
     age = r["by_property"][str(EX.age)]["declared_range_conformance"]
     assert age == {
         "declared_range": str(XSD.integer),
-        "literal_count": 4,
-        "conforming": 1,
-        "nonconforming": 3,
+        "literal_count": 7,
+        "conforming": 2,
+        "ill_formed": 2,
         "omitted": 2,
-        "conformance_rate": 0.25,
-        "omission_rate": 0.5,
+        "other_datatype": 1,
+        "nonconforming": 5,
+        "conformance_rate": 2 / 7,
+        "omission_rate": 2 / 7,
     }
     name = r["by_property"][str(EX.name)]["declared_range_conformance"]
     assert name["declared_range"] == str(XSD.string)
-    assert (name["literal_count"], name["conforming"], name["nonconforming"], name["omitted"]) == (3, 1, 2, 0)
-    assert name["conformance_rate"] == 1 / 3
+    assert (name["literal_count"], name["conforming"], name["nonconforming"], name["omitted"]) == (4, 2, 2, 0)
+    assert (name["ill_formed"], name["other_datatype"]) == (0, 2)
+    assert name["conformance_rate"] == 0.5
     assert name["omission_rate"] == 0.0
     assert r["by_property"][str(EX.free)]["declared_range_conformance"] is None
     agg = r["declared_range_conformance"]
     assert agg["properties_evaluated"] == 2
-    assert agg["literal_count"] == 7
-    assert agg["conforming"] == 2
-    assert agg["nonconforming"] == 5
-    assert agg["omitted"] == 2
-    assert agg["conformance_rate"] == 2 / 7
-    assert agg["omission_rate"] == 2 / 7
+    assert agg["literal_count"] == 11
+    assert (agg["conforming"], agg["ill_formed"], agg["omitted"], agg["other_datatype"]) == (4, 2, 2, 3)
+    assert agg["nonconforming"] == 7
+    assert agg["conformance_rate"] == 4 / 11
+    assert agg["omission_rate"] == 2 / 11
+
+
+def test_declared_range_outcomes_partition_the_literals() -> None:
+    g = _g(
+        *[
+            (EX[f"s{i}"], EX.age, lit)
+            for i, lit in enumerate(
+                [
+                    _lit("1", XSD.integer),
+                    _lit("x", XSD.integer),
+                    Literal("2"),
+                    _lit("3", XSD.double),
+                    Literal("4", lang="en"),
+                ]
+            )
+        ]
+    )
+    for block in (
+        profile_literals(g, ontology=_onto((EX.age, XSD.integer)))["declared_range_conformance"],
+        profile_literals(g, ontology=_onto((EX.age, XSD.integer)))["by_property"][str(EX.age)][
+            "declared_range_conformance"
+        ],
+    ):
+        parts = block["conforming"] + block["ill_formed"] + block["omitted"] + block["other_datatype"]
+        assert parts == block["literal_count"] == 5
+        assert block["nonconforming"] == block["literal_count"] - block["conforming"]
 
 
 def test_declared_range_not_evaluated_cases() -> None:
@@ -430,12 +462,12 @@ def test_declared_range_resources_ignored_and_empty_ontology() -> None:
     )
 
 
-def test_declared_range_ill_typed_literal_with_matching_datatype_conforms() -> None:
+def test_declared_range_ill_typed_literal_with_matching_datatype_does_not_conform() -> None:
     g = _g((EX.a, EX.age, _lit("abc", XSD.integer)))
-    age = profile_literals(g, ontology=_onto((EX.age, XSD.integer)))["by_property"][str(EX.age)][
-        "declared_range_conformance"
-    ]
-    assert age["conforming"] == 1  # datatype match is exact; lexical validity is a separate metric
+    result = profile_literals(g, ontology=_onto((EX.age, XSD.integer)))
+    age = result["by_property"][str(EX.age)]["declared_range_conformance"]
+    assert (age["conforming"], age["ill_formed"], age["nonconforming"]) == (0, 1, 1)
+    assert result["invalid_lexical_form_count"] == 1  # the same literal, seen by the lexical check
 
 
 # ----------------------------------------------------------------- global

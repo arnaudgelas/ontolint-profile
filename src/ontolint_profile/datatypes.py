@@ -12,43 +12,23 @@ import unicodedata
 from collections import defaultdict
 from typing import Any
 
-from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
+from rdflib import RDF, RDFS, Graph, Literal, URIRef
 from rdflib.term import Node
 
 from .stats import summarize
+from .xsd import INT_BOUNDS, LANG_STRING, XSD_NS, XSD_STRING, derives_from, is_ill_typed, literal_datatype
 
 MAX_SAMPLES = 20
-_XSD_STRING = str(XSD.string)
-_LANG_STRING = str(RDF.langString)
+_XSD_STRING = XSD_STRING
+_LANG_STRING = LANG_STRING
 
 # Shape-only BCP47 check (case-insensitive): alpha{2,8} or private-use "x-...", followed by
 # subtags of 1-8 alphanumerics. This is NOT validation against the IANA registry.
 _LANG_SHAPE = re.compile(r"^(?:[a-z]{2,8}|x)(?:-[a-z0-9]{1,8})*$", re.IGNORECASE)
 
 
-_XSD_NS = str(XSD)
 _INT_RE = re.compile(r"^[+-]?[0-9]+$")
-_U64 = 2**64 - 1
-# Value-space bounds (inclusive, None = unbounded) of the XSD integer family.
-_INT_BOUNDS: dict[str, tuple[int | None, int | None]] = {
-    _XSD_NS + name: bounds
-    for name, bounds in {
-        "integer": (None, None),
-        "byte": (-(2**7), 2**7 - 1),
-        "short": (-(2**15), 2**15 - 1),
-        "int": (-(2**31), 2**31 - 1),
-        "long": (-(2**63), 2**63 - 1),
-        "unsignedByte": (0, 2**8 - 1),
-        "unsignedShort": (0, 2**16 - 1),
-        "unsignedInt": (0, 2**32 - 1),
-        "unsignedLong": (0, _U64),
-        "positiveInteger": (1, None),
-        "negativeInteger": (None, -1),
-        "nonPositiveInteger": (None, 0),
-        "nonNegativeInteger": (0, None),
-    }.items()
-}
-_TZ_TYPES = frozenset(_XSD_NS + n for n in ("dateTime", "dateTimeStamp", "time"))
+_TZ_TYPES = frozenset(XSD_NS + n for n in ("dateTime", "dateTimeStamp", "time"))
 _TIME = r"(?:(?P<h>[0-9]{2}):(?P<mi>[0-9]{2}):(?P<s>[0-9]{2})(?:\.[0-9]+)?)"
 _TZ = r"(?P<tz>Z|[+-][0-9]{2}:[0-9]{2})?"
 _DATETIME_RE = re.compile(r"^-?[0-9]{4,}-(?P<mo>[0-9]{2})-(?P<d>[0-9]{2})T" + _TIME + _TZ + "$")
@@ -63,16 +43,14 @@ def _rate(numerator: int, denominator: int) -> float | None:
 
 
 def _datatype(lit: Literal) -> str:
-    if lit.language:
-        return _LANG_STRING
-    return str(lit.datatype) if lit.datatype is not None else _XSD_STRING
+    return literal_datatype(lit)
 
 
 def _numeric_range(items: list[tuple[str, str, Literal]]) -> dict[str, Any]:
     evaluated = 0
     samples: list[dict[str, str]] = []
     for subject, prop, lit in items:
-        bounds = _INT_BOUNDS.get(_datatype(lit)) if lit.language is None else None
+        bounds = INT_BOUNDS.get(_datatype(lit)) if lit.language is None else None
         lexical = _WS.sub(" ", str(lit).strip())
         if bounds is None or not _INT_RE.match(lexical):
             continue
@@ -148,22 +126,34 @@ def _is_plain_or_tagged(lit: Literal) -> bool:
     return lit.language is not None or lit.datatype is None
 
 
+_RANGE_OUTCOMES = ("conforming", "ill_formed", "omitted", "other_datatype")
+
+
+def _range_outcome(declared: str, lit: Literal) -> str:
+    """Exactly one of ``_RANGE_OUTCOMES``, so the four counts partition the literals."""
+    if derives_from(_datatype(lit), declared):
+        return "ill_formed" if is_ill_typed(lit) else "conforming"
+    if declared != _XSD_STRING and _is_plain_or_tagged(lit):
+        return "omitted"
+    return "other_datatype"
+
+
 def _range_block(declared: str, lits: list[Literal]) -> dict[str, Any]:
-    conforming = sum(1 for lit in lits if _datatype(lit) == declared)
-    omitted = sum(1 for lit in lits if declared != _XSD_STRING and _is_plain_or_tagged(lit))
-    return _range_counts(declared, len(lits), conforming, omitted)
+    counts: dict[str, int] = dict.fromkeys(_RANGE_OUTCOMES, 0)
+    for lit in lits:
+        counts[_range_outcome(declared, lit)] += 1
+    return _range_counts(declared, len(lits), counts)
 
 
-def _range_counts(declared: str | None, total: int, conforming: int, omitted: int) -> dict[str, Any]:
+def _range_counts(declared: str | None, total: int, counts: dict[str, int]) -> dict[str, Any]:
     out: dict[str, Any] = {} if declared is None else {"declared_range": declared}
     out.update(
         {
             "literal_count": total,
-            "conforming": conforming,
-            "nonconforming": total - conforming,
-            "omitted": omitted,
-            "conformance_rate": _rate(conforming, total),
-            "omission_rate": _rate(omitted, total),
+            **counts,
+            "nonconforming": total - counts["conforming"],
+            "conformance_rate": _rate(counts["conforming"], total),
+            "omission_rate": _rate(counts["omitted"], total),
         }
     )
     return out
@@ -177,7 +167,7 @@ def _declared_ranges(ontology: Graph) -> dict[str, str]:
     return {
         p: str(next(iter(objs)))
         for p, objs in ranges.items()
-        if len(objs) == 1 and isinstance(next(iter(objs)), URIRef) and str(next(iter(objs))).startswith(_XSD_NS)
+        if len(objs) == 1 and isinstance(next(iter(objs)), URIRef) and str(next(iter(objs))).startswith(XSD_NS)
     }
 
 
@@ -241,7 +231,7 @@ def _metrics(items: list[tuple[str, str, Literal]]) -> dict[str, Any]:
 
 
 def profile_literals(data: Graph, *, ontology: Graph | None = None) -> dict[str, Any]:
-    """Profile the asserted literals of ``data``; graph-level metrics, ``by_property`` and drift.
+    """Profile the asserted literals of ``data``: graph-level metrics, ``by_property`` and datatype mixing.
 
     Invalid means ``Literal.ill_typed is True``. Datatypes rdflib cannot validate are counted
     in ``unevaluable_datatype_count`` and never as invalid. Plain and language-tagged literals
@@ -252,8 +242,15 @@ def profile_literals(data: Graph, *, ontology: Graph | None = None) -> dict[str,
     form checked here, not via rdflib), ``timezone_consistency`` (lexical, dateTime /
     dateTimeStamp / time), ``normalization_collisions`` (per property and language tag) and,
     when ``ontology`` is given, ``declared_range_conformance`` for properties whose single
-    ``rdfs:range`` is an XSD datatype (exact datatype match, no subtype derivation; ``None``
-    otherwise).
+    ``rdfs:range`` is an XSD datatype (``None`` otherwise). Each literal of such a property is
+    exactly one of: ``conforming`` (its datatype is the declared one or derived from it, and its
+    lexical form is not known to be invalid), ``ill_formed`` (declared or derived datatype, invalid
+    lexical form), ``omitted`` (plain or language-tagged where the range is not ``xsd:string``) or
+    ``other_datatype``. This is about the datatype the data *carries*; whether the value satisfies
+    the range under RDFS is ``semantic.domain_range``'s question.
+
+    ``datatype_mixing`` says, per property, whether this one snapshot holds more than one datatype.
+    It is not a change over time (``diff`` reports that as ``drift.datatypes``).
     """
     items: list[tuple[str, str, Literal]] = []
     for subj, pred, obj in data:
@@ -267,23 +264,24 @@ def profile_literals(data: Graph, *, ontology: Graph | None = None) -> dict[str,
     result["by_property"] = {p: _metrics(by_prop[p]) for p in sorted(by_prop)}
     if ontology is not None:
         declared = _declared_ranges(ontology)
-        agg = [0, 0, 0, 0]  # properties, literals, conforming, omitted
+        evaluated = total = 0
+        agg: dict[str, int] = dict.fromkeys(_RANGE_OUTCOMES, 0)
         for p in sorted(by_prop):
             if p in declared:
                 block = _range_block(declared[p], [lit for _, _, lit in by_prop[p]])
                 result["by_property"][p]["declared_range_conformance"] = block
-                agg[0] += 1
-                agg[1] += block["literal_count"]
-                agg[2] += block["conforming"]
-                agg[3] += block["omitted"]
+                evaluated += 1
+                total += block["literal_count"]
+                for outcome in _RANGE_OUTCOMES:
+                    agg[outcome] += block[outcome]
         result["declared_range_conformance"] = {
-            "properties_evaluated": agg[0],
-            **_range_counts(None, agg[1], agg[2], agg[3]),
+            "properties_evaluated": evaluated,
+            **_range_counts(None, total, agg),
         }
-    drift: dict[str, Any] = {}
+    mixing: dict[str, Any] = {}
     for p in sorted(by_prop):
         used = sorted({_datatype(lit) for _, _, lit in by_prop[p]})
         mixed = len(used) > 1
-        drift[p] = {"mixed_datatypes": mixed, "datatypes": used if mixed else None}
-    result["datatype_drift"] = drift
+        mixing[p] = {"mixed_datatypes": mixed, "datatypes": used if mixed else None}
+    result["datatype_mixing"] = mixing
     return result

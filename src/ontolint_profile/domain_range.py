@@ -15,11 +15,15 @@ Semantics:
 * Type sets are used as given: callers choose asserted-only or RDFS-closed. This
   module only tests membership and never reasons.
 * ``rdfs:Resource`` is satisfied by any resource; ``owl:Thing`` likewise.
-* Datatype ranges (XSD namespace, ``rdf:langString``, ``rdfs:Literal``) are matched
-  by exact datatype (plain literal = ``xsd:string``, language-tagged =
-  ``rdf:langString``; no XSD subtype derivation). ``rdfs:Literal`` accepts any
-  literal. Resources never satisfy a datatype range; literals never satisfy a
-  class range and, having no types, are never ``unknown``.
+* Datatype ranges (XSD namespace, ``rdf:langString``, ``rdfs:Literal``) follow
+  :func:`ontolint_profile.xsd.satisfies_range`: the literal's value must be in the
+  range's value space. A datatype derived from the range satisfies it (an
+  ``xsd:integer`` literal satisfies ``xsd:decimal``), an integral value inside an
+  integer range's bounds satisfies it (``"3"^^xsd:integer`` satisfies ``xsd:int``),
+  and an ill-typed literal satisfies none. Plain literal = ``xsd:string``,
+  language-tagged = ``rdf:langString``. ``rdfs:Literal`` and ``rdfs:Resource`` accept
+  any literal (``owl:Thing`` does not). Resources never satisfy a datatype range; literals never satisfy a class range
+  and, having no types, are never ``unknown``.
 * Rates use ``applicable`` (compatible + incompatible + unknown + not_evaluable) as
   denominator and are ``None`` when it is zero. ``unknown`` is never merged into
   ``incompatible``.
@@ -34,6 +38,8 @@ from typing import Any
 from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 from rdflib.namespace import OWL
 from rdflib.term import Node
+
+from .xsd import satisfies_range
 
 MAX_VIOLATIONS = 100
 _STATES = (
@@ -57,19 +63,11 @@ def _is_datatype(uri: URIRef) -> bool:
     return str(uri).startswith(_XSD) or uri in (RDF.langString, RDFS.Literal)
 
 
-def _literal_datatype(lit: Literal) -> URIRef:
-    if lit.language:
-        return RDF.langString
-    return lit.datatype if lit.datatype is not None else XSD.string
-
-
 def _check_literal(constraint: URIRef, lit: Literal, is_range: bool) -> str:
     if not is_range:
         return "incompatible"
-    if constraint == RDFS.Literal:
-        return "compatible"
-    if _is_datatype(constraint) and _literal_datatype(lit) == constraint:
-        return "compatible"
+    if constraint == RDFS.Resource or (_is_datatype(constraint) and satisfies_range(lit, constraint)):
+        return "compatible"  # in RDFS every literal value is a resource; owl:Thing holds individuals only
     return "incompatible"
 
 

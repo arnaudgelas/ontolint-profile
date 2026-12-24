@@ -11,6 +11,13 @@ output schema; the schema version is recorded in every profile as `context.schem
 
 - **Subclass instances on every class record, whichever mode was requested** (`terms.[].inherited_entity_count`). The default asserted profile of a graph with one `Person` and two `Employee`s (a subclass) used to show only `Person: 1`. Now it also shows 3 inherited instances, without having to re-run with `--reasoning rdfs`. The direct count (`distinct_entity_count`) and every summary built on it (`status`, `unused_classes`, `adoption`, `top_terms`, `usage_rate`) are unchanged.
 
+### Changed
+
+- **Output schema version is now `3`.** Profiles of schema `2` are not comparable with new ones, and `diff` refuses them; re-profile the baseline.
+- **A literal is tested against a datatype range by its value, not by the exact datatype name** (`semantic.domain_range`). Valid data used to be reported as range violations: a Turtle `3` is an `xsd:integer`, and against `rdfs:range xsd:decimal` it was `incompatible`, as were `xsd:int` against `xsd:integer` and `xsd:dateTimeStamp` against `xsd:dateTime`. A datatype derived from the range now satisfies it (XML Schema 1.1 built-in hierarchy), an integral value inside an integer type's bounds satisfies that type (`"3"^^xsd:integer` against `xsd:int`), and an ill-typed literal such as `"abc"^^xsd:integer` satisfies no datatype range except `rdfs:Literal`. `rdfs:Resource` as a range now accepts literals, as RDFS says. Value-based tests outside the decimal family are not made.
+- **`declared_range_conformance` counts now add up.** Each literal is exactly one of `conforming`, `ill_formed`, `omitted` and `other_datatype` (the last two keys are new). A derived datatype conforms (`xsd:int` for a declared `xsd:integer`), and a literal with the declared datatype but an invalid lexical form no longer does. `nonconforming` stays `literal_count - conforming`.
+- Renamed `semantic.literals.datatype_drift` to `datatype_mixing` and `provenance.datatype_drift_by_source` to `datatype_disagreement_by_source`: both describe one snapshot, not a change over time.
+
 ## [0.2.0] - 2026-12-13
 
 A large step in what the profiler measures, and the first release with a changed output schema. Running the tool on real data found two problems in 0.1.1's behaviour, both fixed here.

@@ -95,11 +95,11 @@ def test_mixed_datatypes_on_one_property() -> None:
     g.add((EX.a, EX.q, Literal(2)))
     g.add((EX.b, EX.q, Literal(3)))
     r = profile_literals(g)
-    assert r["datatype_drift"][str(EX.p)] == {
+    assert r["datatype_mixing"][str(EX.p)] == {
         "mixed_datatypes": True,
         "datatypes": [str(XSD.integer), str(XSD.string)],
     }
-    assert r["datatype_drift"][str(EX.q)] == {"mixed_datatypes": False, "datatypes": None}
+    assert r["datatype_mixing"][str(EX.q)] == {"mixed_datatypes": False, "datatypes": None}
     assert r["by_property"][str(EX.p)]["literal_count"] == 2
 
 
