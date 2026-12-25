@@ -270,7 +270,7 @@ Types follow the reasoning mode: in `rdfs` mode an instance counts for its super
 
 ## SHACL shapes
 
-Present only with `--shapes`; `shapes` is `null` otherwise. Validation uses pyshacl without inference or imports. Targets are resolved by the profiler, so a shape with no target is `not_observed`, never conforming, unless it is nested (used only through `sh:node`, `sh:not`, `sh:qualifiedValueShape`, `sh:and`, `sh:or` or `sh:xone`), in which case it is `not_applicable` and listed in `nested_shapes`. Shapes using `sh:sparql`, `sh:target`, `sh:rule` or `sh:js`, and every shape when validation fails, are `not_evaluable`.
+Present only with `--shapes`; `shapes` is `null` otherwise. Validation uses pyshacl without inference or imports. Shapes are found as SHACL 1.0 (section 2.1) defines them: typed shapes, subjects of a target or of a core constraint parameter, and values of shape-expecting parameters, so an untyped `ex:Inner sh:class ex:Employee` used through `sh:node` is a shape. Targets are resolved by the profiler, so a shape with no target is `not_observed`, never conforming, unless it is nested (used only through `sh:node`, `sh:not`, `sh:qualifiedValueShape`, `sh:and`, `sh:or` or `sh:xone`), in which case it is `not_applicable` and listed in `nested_shapes`. Shapes using `sh:sparql`, `sh:target`, `sh:rule` or `sh:js`, and every shape when validation fails, are `not_evaluable`.
 
 | Path | Always | Definition (numerator / denominator) | Scope | Interpretation | Does not mean | Decision it informs |
 | --- | --- | --- | --- | --- | --- | --- |

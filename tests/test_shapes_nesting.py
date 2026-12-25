@@ -183,3 +183,129 @@ def test_the_text_report_says_n_a_when_validation_failed(tmp_path: Path) -> None
     )
     text = profile_files(onto, data, format="text", options=ProfileOptions(shapes_path=shapes))
     assert "shape violations: 0 results on n/a of 1 target nodes" in text
+
+
+# Shapes that carry no type, no target and no sh:path, and are used only through another shape. SHACL 1.0, section
+# 2.1, makes them shapes: they are values of a shape-expecting parameter, or subjects of a constraint parameter.
+_DIRECT_CONSTRAINTS = [
+    "sh:class ex:Employee",
+    "sh:datatype xsd:string",
+    "sh:nodeKind sh:IRI",
+    "sh:in ( ex:b )",
+    "sh:hasValue ex:b",
+    'sh:pattern "^x"',
+]
+_REFERENCES = [
+    "sh:node ex:Inner",
+    "sh:not ex:Inner",
+    "sh:and ( ex:Inner )",
+    "sh:or ( ex:Inner )",
+    "sh:xone ( ex:Inner )",
+    "sh:qualifiedValueShape ex:Inner ; sh:qualifiedMinCount 0",
+]
+
+
+@pytest.mark.parametrize("constraint", _DIRECT_CONSTRAINTS)
+@pytest.mark.parametrize("reference", _REFERENCES)
+def test_an_untyped_shape_with_only_a_direct_constraint_is_found_and_nested(reference: str, constraint: str) -> None:
+    shapes = ttl(
+        f"""
+        ex:Outer a sh:NodeShape ; sh:targetNode ex:a ; sh:property [ sh:path ex:p ; {reference} ] .
+        ex:Inner {constraint} .
+        """
+    )
+    r = profile_shapes(ttl("ex:a ex:p ex:b ."), shapes)
+    assert "error" not in r
+    g = r["graph"]
+    assert g["nested_shapes"] == [_EX + "Inner"]
+    assert g["shapes_without_targets"] == []
+    assert (g["shape_count"], g["shape_coverage_rate"]) == (2, 1.0)
+    inner = r["shapes"][_EX + "Inner"]
+    assert (inner["status"], inner["nested"], inner["kind"]) == ("not_applicable", True, "node")
+
+
+def test_the_untyped_nested_shape_from_the_review_is_reported_and_its_failure_lands_on_the_outer_shape() -> None:
+    shapes = ttl(
+        """
+        ex:Outer a sh:NodeShape ; sh:targetNode ex:a ; sh:property [ sh:path ex:p ; sh:node ex:Inner ] .
+        ex:Inner sh:class ex:Employee .
+        """
+    )
+    r = profile_shapes(ttl("ex:a ex:p ex:b ."), shapes)
+    g = r["graph"]
+    assert g["nested_shapes"] == [_EX + "Inner"]
+    assert (g["violation_result_count"], g["violating_node_count"], g["target_node_count"]) == (1, 1, 1)
+    assert r["shapes"][_EX + "Outer"]["status"] == "observed_invalid"
+    assert r["shapes"][_EX + "Inner"]["violation_result_count"] == 0
+
+
+def test_untyped_shapes_nested_several_levels_deep_are_all_found() -> None:
+    shapes = ttl(
+        """
+        ex:Outer a sh:NodeShape ; sh:targetClass ex:Product ; sh:node ex:A .
+        ex:A sh:or ( ex:B ex:C ) .
+        ex:B sh:not ex:D .
+        ex:C sh:property [ sh:path ex:name ; sh:qualifiedValueShape ex:E ; sh:qualifiedMaxCount 1 ] .
+        ex:D sh:class ex:Nothing .
+        ex:E sh:datatype xsd:string .
+        """
+    )
+    r = profile_shapes(ttl(_DATA), shapes)
+    g = r["graph"]
+    names = {_EX + n for n in "ABCDE"}
+    assert names <= set(g["nested_shapes"])
+    assert len(g["nested_shapes"]) == 6  # A..E and C's property shape
+    assert g["shapes_without_targets"] == []
+    assert (g["shape_count"], g["shape_coverage_rate"]) == (1, 1.0)
+
+
+def test_a_property_shape_of_an_untyped_nested_shape_is_nested_with_it() -> None:
+    shapes = ttl(
+        """
+        ex:Outer a sh:NodeShape ; sh:targetClass ex:Product ; sh:node ex:Inner .
+        ex:Inner sh:property [ sh:path ex:name ; sh:maxCount 1 ] .
+        """
+    )
+    r = profile_shapes(ttl(_DATA), shapes)
+    g = r["graph"]
+    assert len(g["nested_shapes"]) == 2
+    assert _EX + "Inner" in g["nested_shapes"]
+    assert all(r["shapes"][k]["status"] == "not_applicable" for k in g["nested_shapes"])
+
+
+def test_shapes_that_reference_each_other_in_a_cycle_are_found_and_nested() -> None:
+    shapes = ttl(
+        """
+        ex:Outer a sh:NodeShape ; sh:targetClass ex:Product ; sh:or ( ex:A [ sh:path ex:price ; sh:minCount 1 ] ) .
+        ex:A sh:node ex:B ; sh:class ex:Product .
+        ex:B sh:node ex:A .
+        """
+    )
+    r = profile_shapes(ttl(_DATA), shapes)  # must terminate whatever pyshacl makes of the cycle
+    g = r["graph"]
+    assert {_EX + "A", _EX + "B"} <= set(g["nested_shapes"])
+    assert g["shapes_without_targets"] == []
+
+
+def test_an_untyped_unreferenced_shape_with_a_constraint_is_a_shape_without_targets() -> None:
+    shapes = ttl(
+        """
+        ex:Live a sh:NodeShape ; sh:targetClass ex:Product .
+        ex:Orphan sh:datatype xsd:string .
+        """
+    )
+    r = profile_shapes(ttl(_DATA), shapes)
+    g = r["graph"]
+    assert g["nested_shapes"] == []
+    assert g["shapes_without_targets"] == [_EX + "Orphan"]
+    assert r["shapes"][_EX + "Orphan"]["status"] == "not_observed"
+
+
+def test_a_literal_in_a_shape_expecting_position_is_not_a_shape() -> None:
+    shapes = ttl(
+        'ex:Outer a sh:NodeShape ; sh:targetClass ex:Product ; sh:and ( ex:Inner "oops" ) .'
+        " ex:Inner sh:class ex:Product ."
+    )
+    r = profile_shapes(ttl(_DATA), shapes)
+    assert all(not k.startswith("oops") for k in r["shapes"])
+    assert set(r["shapes"]) == {_EX + "Outer", _EX + "Inner"}
