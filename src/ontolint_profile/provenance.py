@@ -108,7 +108,8 @@ def _graph_context(parent: ObservationContext, graph_id: str) -> ObservationCont
 
     Everything the caller stated about the observation (time, completeness, reasoning-relevant declarations, source
     system, tenant, versions) holds for each of its graphs. The graph has no byte stream of its own, so its digest is
-    ``None``; its identifier is the graph id, and its scope says that it is one named graph of a dataset.
+    ``None``; its identifier is the graph id, and its scope says that it is one named graph of a dataset. ``format``,
+    ``version`` and the base IRI stay the dataset's: the container the graph was parsed from, not the graph itself.
     """
     dataset = InputInfo(
         identifier=graph_id,
@@ -357,12 +358,13 @@ def _source(raw: object, index: int) -> dict[str, Any]:
         raise ManifestError(
             f"{label}.records_accepted + records_rejected ({accepted} + {rejected}) exceeds records_read ({read})"
         )
-    partial = result["records_partially_mapped"]
-    if None not in (read, partial) and partial > read:
-        raise ManifestError(
-            f"{label}.records_partially_mapped ({partial}) exceeds records_read ({read}); "
-            "partially mapped records must be a subset of the records read"
-        )
+    # Each rate over records_read must stay within [0, 1] even when a sibling count is missing.
+    for key in ("records_accepted", "records_rejected", "records_partially_mapped"):
+        part = result[key]
+        if None not in (read, part) and part > read:
+            raise ManifestError(
+                f"{label}.{key} ({part}) exceeds records_read ({read}); they must be a subset of the records read"
+            )
     zero = result["records_zero_triples"]
     if None not in (accepted, zero) and zero > accepted:
         raise ManifestError(

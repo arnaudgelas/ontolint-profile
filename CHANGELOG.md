@@ -23,7 +23,8 @@ output schema; the schema version is recorded in every profile as `context.schem
 ### Fixed
 
 - **Per-graph profiles no longer carry a made-up context.** `provenance.graphs.*.profile.context` was a default context (`observed_at` null, `single_graph`, `complete_input`, no tenant or versions) next to real data. It is now the dataset's context narrowed to the graph: same time, ontology, reasoning, completeness, tenant, source system and versions, with the graph id as `dataset.identifier`, no digest, and `named_graph_scope: single_named_graph`. `diff` therefore refuses to compare a per-graph profile with a whole-dataset one.
-- A pipeline manifest with more partially mapped records than records read is rejected, as `partial_mapping_rate` would otherwise exceed 1.
+- The per-graph context also keeps the dataset's base IRI, so `provenance.graphs.*.profile.graph.relative_iri_count` is now counted for each graph instead of being `null`. Its `dataset.format` is the container's format (`trig`, `nquads`, `trix`) and its `dataset.version` the dataset's version: both describe where the graph came from, not the graph itself.
+- A pipeline manifest is rejected when its partially mapped, accepted or rejected records exceed the records read, each checked on its own. Before, `partial_mapping_rate` could exceed 1, and `acceptance_rate` and `mapping_coverage_rate` could exceed 1 whenever `records_rejected` was omitted.
 
 ### Documentation
 
