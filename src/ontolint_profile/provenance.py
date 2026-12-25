@@ -274,9 +274,7 @@ def profile_named_graphs(  # noqa: PLR0913
 
     names = sorted(sources)
     pooled_rate = (
-        _public_profile(ontology, pooled, reasoning, scoped)["graph"]["typed_entity_rate"]
-        if entries
-        else None
+        _public_profile(ontology, pooled, reasoning, scoped)["graph"]["typed_entity_rate"] if entries else None
     )
     rates = {
         name: {
