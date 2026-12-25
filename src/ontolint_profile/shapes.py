@@ -7,6 +7,9 @@ distributions, and shapes that are unobserved or unevaluable. No score is produc
 
 Semantics:
 
+* Shapes are found as SHACL 1.0, section 2.1, defines them (see ``_find_shapes``): typed shapes, subjects of a target
+  or of a core constraint parameter, values of ``sh:property``, ``sh:node``, ``sh:not``, ``sh:qualifiedValueShape``
+  and members of ``sh:and`` / ``sh:or`` / ``sh:xone`` lists. An untyped node with only ``sh:class`` is a shape.
 * Targets are resolved here (not taken from pyshacl) so shapes with zero targets can be
   reported: ``sh:targetClass`` (closed under ``rdfs:subClassOf`` from data plus the
   optional ontology), implicit class targets (shape that is also ``rdfs:Class`` /
@@ -74,6 +77,18 @@ _INVALID = frozenset(
 _LOGGERS = ("pyshacl", "rdflib")
 _SHAPE_VALUED = (SH.node, SH.qualifiedValueShape)
 _SHAPE_LISTS = (SH["and"], SH["or"], SH.xone)
+# Parameters of the SHACL Core constraint components (SHACL 1.0, section 4) and sh:sparql (section 5): a subject of
+# any of them is a shape. Shape-expecting parameters are covered by _SHAPE_VALUED, _SHAPE_LISTS and sh:property.
+_PARAMETERS = tuple(
+    SH[name]
+    for name in (
+        "class", "datatype", "nodeKind", "minCount", "maxCount", "minExclusive", "minInclusive", "maxExclusive",
+        "maxInclusive", "minLength", "maxLength", "pattern", "flags", "languageIn", "uniqueLang", "equals", "disjoint",
+        "lessThan", "lessThanOrEquals", "not", "and", "or", "xone", "node", "property", "qualifiedValueShape",
+        "qualifiedMinCount", "qualifiedMaxCount", "qualifiedValueShapesDisjoint", "closed", "ignoredProperties",
+        "hasValue", "in", "sparql",
+    )
+)  # fmt: skip
 
 
 @contextmanager
@@ -132,14 +147,27 @@ class _Labels:
         return self._cache[node]
 
 
+def _is_shape_node(node: Node) -> bool:
+    return isinstance(node, (URIRef, BNode))
+
+
 def _find_shapes(shapes: Graph) -> set[Node]:
+    """Shapes as SHACL 1.0, section 2.1, defines them.
+
+    A node is a shape when it is typed ``sh:NodeShape`` or ``sh:PropertyShape``, is the subject of a target triple or
+    of a triple whose predicate is a core constraint parameter (or ``sh:path``), or is the value of a shape-expecting
+    parameter (``sh:property``, ``sh:node``, ``sh:not``, ``sh:qualifiedValueShape``) or a member of the list value of
+    ``sh:and``, ``sh:or`` or ``sh:xone``. The last two clauses matter for a shape used only through another shape and
+    carrying only a direct constraint (``ex:Inner sh:class ex:Employee``): no type, no target, no ``sh:path``.
+    """
     found: set[Node] = set()
     for t in (SH.NodeShape, SH.PropertyShape):
         found.update(shapes.subjects(RDF.type, t))
-    for p in (*_TARGET_PREDS, SH.property, SH.path):
-        found.update(s for s in shapes.subjects(p, None))
-    found.update(o for o in shapes.objects(None, SH.property))
-    return found
+    for p in (*_TARGET_PREDS, *_UNEVALUABLE_TARGETS, *_PARAMETERS, SH.path):
+        found.update(shapes.subjects(p, None))
+    found.update(shapes.objects(None, SH.property))
+    found |= _referenced(shapes)
+    return {s for s in found if _is_shape_node(s)}
 
 
 def _subclass_closure(graphs: list[Graph], cls: Node) -> set[Node]:
@@ -190,10 +218,15 @@ def _all_targets(shapes: Graph, data: Graph, ontology: Graph, shape_nodes: set[N
 
 
 def _list_members(shapes: Graph, head: Node) -> list[Node]:
-    """Members of an RDF list; a malformed (for example cyclic) list yields nothing here and fails in pyshacl."""
+    """Members of an RDF list.
+
+    A cyclic ``rdf:rest`` chain makes rdflib raise ``ValueError``; the list then yields no members here, so shape
+    discovery stays total, and pyshacl's own failure on the same list turns into ``shacl_validation_failed`` (every
+    shape ``not_evaluable``). Only that exception is caught: any other one is a bug and must surface.
+    """
     try:
         return list(Collection(shapes, head))  # pyright: ignore[reportArgumentType]
-    except (ValueError, TypeError, AssertionError):
+    except ValueError:
         return []
 
 
@@ -205,7 +238,7 @@ def _referenced(shapes: Graph) -> set[Node]:
     for predicate in _SHAPE_LISTS:
         for head in shapes.objects(None, predicate):
             found.update(_list_members(shapes, head))
-    return found
+    return {s for s in found if _is_shape_node(s)}
 
 
 def _declares_target(shapes: Graph, shape: Node) -> bool:
@@ -483,4 +516,3 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
 
 
 __all__ = ["MAX_VIOLATIONS", "profile_shapes"]
-_ = URIRef
