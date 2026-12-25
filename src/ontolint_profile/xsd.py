@@ -123,6 +123,12 @@ _INTEGER = XSD_NS + "integer"
 # ("NaN", "1e3", "1_000", non-ASCII digits), and rdflib inherits that leniency, so it is checked here.
 _DECIMAL_LEXICAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
 _INTEGER_LEXICAL = re.compile(r"[+-]?[0-9]+")
+# xsd:float and xsd:double: a decimal with an optional exponent, or one of INF, -INF, NaN (``+INF`` is allowed).
+# Python's float() also takes "1_0", "Inf" and "Infinity", which rdflib inherits. The lower-case "inf" and "nan" are
+# let through on purpose: they are what rdflib itself writes for INF and NaN (and for an overflowing "1e400") in a graph
+# that was normalized while parsing, so refusing them would flag valid data in a graph the caller parsed.
+_FLOAT_LEXICAL = re.compile(r"(?:[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|[+-]?(?:INF|inf)|NaN|nan)")
+_FLOAT_TYPES = frozenset({XSD_NS + "float", XSD_NS + "double"})
 
 
 # ``rdflib.NORMALIZE_LITERALS`` is process-global and read each time a Literal is built, so it is switched under a lock
@@ -177,8 +183,11 @@ def is_ill_typed(lit: Literal) -> bool:
 
     rdflib checks the integer family's bounds too (``"300"^^xsd:unsignedByte`` is ill-typed). For the decimal family
     the XSD lexical space is also checked here, because rdflib accepts what Python's number parsers accept
-    (``"NaN"``, ``"1e3"``, ``"1_000"``, non-ASCII digits), none of which is a valid ``xsd:decimal``. A datatype
-    rdflib cannot check (``ill_typed`` is ``None``) is not called ill-typed: unknown is not invalid.
+    (``"NaN"``, ``"1e3"``, ``"1_000"``, non-ASCII digits), none of which is a valid ``xsd:decimal``. The same goes for
+    ``xsd:float`` and ``xsd:double``, where Python also takes ``"1_0"``, ``"Inf"`` and ``"Infinity"`` (the XSD
+    spellings are ``INF``, ``-INF`` and ``NaN``; lower-case ``inf`` and ``nan`` are tolerated, see
+    ``_FLOAT_LEXICAL``). A datatype rdflib cannot check (``ill_typed`` is ``None``) is not called ill-typed: unknown is
+    not invalid.
 
     Only as good as the lexical form the literal still holds: rdflib rewrites many forms while parsing
     (``"1e3"^^xsd:decimal`` becomes ``"1000"``), which is why this package parses inside :func:`exact_lexical_forms`.
@@ -189,6 +198,8 @@ def is_ill_typed(lit: Literal) -> bool:
     if lit.ill_typed is True:
         return True
     datatype = literal_datatype(lit)
+    if datatype in _FLOAT_TYPES:
+        return _FLOAT_LEXICAL.fullmatch(str(lit).strip(" \t\n\r")) is None
     if not derives_from(datatype, _DECIMAL):
         return False
     pattern = _INTEGER_LEXICAL if derives_from(datatype, _INTEGER) else _DECIMAL_LEXICAL
