@@ -22,6 +22,7 @@ from rdflib.util import guess_format
 
 from .adapters.base import SnapshotAdapter
 from .identity import profile_identity
+from .materialization import contradictions
 from .population import (
     PLACEHOLDER_BASE,
     InputInfo,
@@ -280,6 +281,25 @@ def _relative_iri_lines(profile: PopulationProfile) -> list[str]:
     return [f"relative IRIs: {count} (resolved against {PLACEHOLDER_BASE}; pass --base-iri to resolve them for real)"]
 
 
+def _materialization_lines(profile: PopulationProfile) -> list[str]:
+    evidence = profile.context.get("materialization_evidence")
+    if not evidence:
+        return []
+    lines: list[str] = []
+    for side, noun, eligible, closed in (
+        ("subclass", "entities", "eligible_entity_count", "closed_entity_count"),
+        ("subproperty", "assertions", "eligible_assertion_count", "closed_assertion_count"),
+    ):
+        stats = evidence[side]
+        if stats[eligible]:
+            lines.append(
+                f"materialization evidence ({side}, not a verdict): {stats[closed]} of {stats[eligible]} {noun} "
+                f"already closed ({stats['closed_share']:.0%})"
+            )
+    lines += [f"warning: {message}" for message in contradictions(profile.context["input_inference"], evidence)]
+    return lines
+
+
 def text_report(profile: PopulationProfile) -> str:
     """Compact human-readable summary. The JSON profile is the authoritative output."""
     shape = profile.graph
@@ -301,6 +321,7 @@ def text_report(profile: PopulationProfile) -> str:
         f"data status: {profile.context['data_status']}",
         f"completeness: {profile.context['completeness']}; named graphs: {profile.context['named_graph_scope']}",
         f"unresolved imports: {len(profile.context['unresolved_imports'])}",
+        *_materialization_lines(profile),
         *_relative_iri_lines(profile),
         *_semantic_lines(profile),
     ]
