@@ -205,6 +205,44 @@ def test_rdf_datatypes_outside_xsd_match_themselves() -> None:
     assert (range_side["compatible"], range_side["incompatible"]) == (1, 1)
 
 
+def test_a_literal_of_an_ontology_defined_datatype_satisfies_that_range() -> None:
+    # A range outside the XSD and RDF namespaces used to be treated as a class, so a literal carrying exactly the
+    # declared datatype was reported as a range violation.
+    ontology = Graph()
+    ontology.add((EX.celsius, RDF.type, RDFS.Datatype))
+    ontology.add((EX.temperature, RDFS.range, EX.celsius))
+    data = Graph()
+    data.add((EX.a, EX.temperature, _lit("21.5", EX.celsius)))
+    data.add((EX.b, EX.temperature, _lit("21.5", XSD.decimal)))
+    data.add((EX.c, EX.temperature, Literal("21.5")))
+    range_side = _evaluate(ontology, data)["range"]
+    assert isinstance(range_side, dict)
+    assert (range_side["compatible"], range_side["incompatible"]) == (1, 2)
+
+
+def test_a_literal_never_satisfies_a_class_range() -> None:
+    ontology = Graph()
+    ontology.add((EX.employer, RDFS.range, EX.Organization))
+    data = Graph()
+    data.add((EX.a, EX.employer, Literal("ACME")))
+    data.add((EX.b, EX.employer, _lit("ACME", EX.Organization)))  # not declared a datatype: still a class range
+    range_side = _evaluate(ontology, data)["range"]
+    assert isinstance(range_side, dict)
+    assert (range_side["compatible"], range_side["incompatible"]) == (0, 2)
+
+
+def test_a_resource_never_satisfies_an_ontology_defined_datatype_range() -> None:
+    ontology = Graph()
+    ontology.add((EX.celsius, RDF.type, RDFS.Datatype))
+    ontology.add((EX.temperature, RDFS.range, EX.celsius))
+    data = Graph()
+    data.add((EX.a, EX.temperature, EX.b))
+    data.add((EX.b, RDF.type, EX.celsius))  # a resource typed with a datatype is still not a literal value
+    range_side = _evaluate(ontology, data)["range"]
+    assert isinstance(range_side, dict)
+    assert (range_side["compatible"], range_side["incompatible"]) == (0, 1)
+
+
 def test_forms_rdflib_rewrites_on_parse_cannot_be_seen() -> None:
     # Known limitation, pinned so it is not mistaken for a check: rdflib normalizes these lexical forms while parsing
     # ("1e3" -> "1000"), so the invalid original never reaches the profiler.
