@@ -108,3 +108,30 @@ def test_partially_mapped_records_are_not_required_to_be_accepted() -> None:
     summary = summarize_manifest(_manifest(records_partially_mapped=10))
     assert summary["sources"]["s"]["partial_mapping_rate"] == 1.0
     assert summarize_manifest(_manifest(records_partially_mapped=None))["sources"]["s"]["partial_mapping_rate"] is None
+
+
+@pytest.mark.parametrize("key", ["records_accepted", "records_rejected"])
+def test_a_count_over_records_read_is_refused_even_when_a_sibling_count_is_missing(key: str) -> None:
+    # Without this bound, acceptance_rate and mapping_coverage_rate exceeded 1 whenever records_rejected was omitted.
+    fields = {"name": "s", "records_read": 10, "records_accepted": None, "records_rejected": None, key: 15}
+    with pytest.raises(ManifestError, match=rf"{key} \(15\) exceeds records_read \(10\)"):
+        summarize_manifest({"sources": [fields]})
+
+
+def test_a_graph_profile_counts_its_own_relative_iris_against_the_inherited_base(tmp_path: Path) -> None:
+    # The graph was parsed with the dataset's base, so its relative IRIs are knowable (they were null before).
+    onto, data = tmp_path / "o.ttl", tmp_path / "d.trig"
+    onto.write_text(ONTOLOGY)
+    data.write_text(
+        f"<{G1}> {{ <a> <https://example.test/p> <b> . }}\n"
+        f"<{G2}> {{ <https://example.test/c> <https://example.test/p> <https://example.test/d> . }}\n"
+    )
+    profile = profile_files(onto, data)
+    graphs = profile["provenance"]["graphs"]
+    assert profile["graph"]["relative_iri_count"] == 2
+    assert graphs[G1]["profile"]["graph"]["relative_iri_count"] == 2
+    assert graphs[G2]["profile"]["graph"]["relative_iri_count"] == 0
+    assert graphs[G1]["profile"]["context"]["dataset"]["base_iri"] == profile["context"]["dataset"]["base_iri"]
+
+    supplied = profile_files(onto, data, options=ProfileOptions(data_base_iri="https://example.test/"))
+    assert supplied["provenance"]["graphs"][G1]["profile"]["graph"]["relative_iri_count"] is None
