@@ -213,7 +213,7 @@ def test_shapes_and_identity_see_the_whole_input(tmp_path: Path) -> None:
     }
     base = _profile(tmp_path, **kwargs)
     profile = _profile(tmp_path, excluded_namespaces=frozenset({RDFS_NS, OWL_NS}), **kwargs)
-    assert base["shapes"]["graph"]["violation_count"] >= 1
+    assert base["shapes"]["graph"]["violation_result_count"] >= 1
     assert profile["shapes"] == base["shapes"]
     assert profile["identity"] == base["identity"]
 
@@ -286,6 +286,59 @@ def test_a_manifest_still_reconciles_with_what_was_read(tmp_path: Path) -> None:
         row = scoped["manifest"]["reconciliation"][name]
         assert row == plain["manifest"]["reconciliation"][name]
         assert row["relation"] == "matches"
+
+
+SAME_TRIG = PREFIXES + f'<{G_A}> {{ e:x a e:A ; rdfs:label "x" . }}\n' + f'<{G_B}> {{ e:x a e:A ; rdfs:label "x" . }}\n'
+
+
+def _same_source(tmp_path: Path, **options: Any) -> dict[str, Any]:
+    """Two graphs of one source holding the same two triples: four read, two distinct."""
+    (tmp_path / "o.ttl").write_text(ONTOLOGY)
+    (tmp_path / "d.trig").write_text(SAME_TRIG)
+    (tmp_path / "m.json").write_text(
+        json.dumps({"sources": [{"name": "s", "records_read": 1, "triples_generated": 4}]})
+    )
+    options.update(source_map={G_A: "s", G_B: "s"}, manifest_path=tmp_path / "m.json")
+    return profile_files(tmp_path / "o.ttl", tmp_path / "d.trig", observed_at=FIXED, options=ProfileOptions(**options))
+
+
+def test_duplicate_triples_across_graphs_of_a_source_count_once_with_or_without_exclusions(tmp_path: Path) -> None:
+    # The source union deduplicates (documented): a triple in two graphs of the source is one triple, whether it is
+    # profiled or left out. Exclusions only move triples between ``triples`` and ``excluded_triple_count``; they
+    # never change the reconciliation, and the graphs' own ``triples`` still add up to what was physically read.
+    plain = _same_source(tmp_path)
+    scoped = _same_source(tmp_path, excluded_namespaces=frozenset({RDFS_NS}))
+    for profile, profiled, left_out in ((plain, 2, 0), (scoped, 1, 1)):
+        source = profile["provenance"]["sources"]["s"]
+        assert (source["triples"], source["excluded_triple_count"]) == (profiled, left_out)
+        assert sum(profile["provenance"]["graphs"][g]["triples"] for g in (G_A, G_B)) == 4
+        row = profile["manifest"]["reconciliation"]["s"]
+        assert (row["manifest_triples"], row["observed_triples"], row["delta"]) == (4, 2, -2)
+        assert row["relation"] == "delta_nonzero"  # the duplicates are visible, not hidden
+    assert scoped["manifest"]["reconciliation"] == plain["manifest"]["reconciliation"]
+
+
+def test_exclusions_and_input_inference_both_reach_every_graph_profile(tmp_path: Path) -> None:
+    profile = _quads(tmp_path, input_inference="materialized", excluded_namespaces=frozenset({RDFS_NS}))
+    for graph in profile["provenance"]["graphs"].values():
+        context = graph["profile"]["context"]
+        assert context["input_inference"] == "materialized"
+        assert context["excluded_namespaces"] == [RDFS_NS]
+        assert RDFS_NS + "label" not in graph["profile"]["observed_predicates"]
+
+
+def test_materialization_evidence_is_about_the_whole_input(tmp_path: Path) -> None:
+    # Evidence describes the input, like shapes and identity: leaving a superproperty out of the statistics must not
+    # make the data look less closed.
+    onto = (
+        PREFIXES
+        + "e:A a owl:Class . e:sub a owl:ObjectProperty ; rdfs:subPropertyOf e:sup . e:sup a owl:ObjectProperty .\n"
+    )
+    data = PREFIXES + "e:a e:sub e:b ; e:sup e:b .\n"
+    base = _profile(tmp_path, data, onto)
+    scoped = _profile(tmp_path, data, onto, excluded_predicates=frozenset({"https://e.test/sup"}))
+    assert base["context"]["materialization_evidence"] is not None
+    assert base["context"]["materialization_evidence"] == scoped["context"]["materialization_evidence"]
 
 
 # -------------------------------------------------------------------------- CLI
