@@ -18,8 +18,9 @@ DATA = "<https://example.test/a> a <https://example.test/Person> .\n"
 def _write(tmp_path: Path, ontology: str = ONTOLOGY, data: str = DATA) -> tuple[Path, Path]:
     o = tmp_path / "o.ttl"
     d = tmp_path / "d.ttl"
-    o.write_text(ontology)
-    d.write_text(data)
+    # Bytes, not text: write_text would turn \n into \r\n on Windows and the digests below hash the exact bytes.
+    o.write_bytes(ontology.encode())
+    d.write_bytes(data.encode())
     return o, d
 
 
