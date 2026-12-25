@@ -41,6 +41,7 @@ def make(
         "ontology": {"identifier": "o", "digest": "sha256:o1", "format": "turtle"},
         "dataset": {"identifier": "d", "digest": "sha256:d1", "format": "turtle"},
         "reasoning": "none",
+        "input_inference": "none",
         "data_status": "asserted",
         "imports_followed": False,
         "named_graph_scope": "single_graph",
