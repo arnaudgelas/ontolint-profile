@@ -38,8 +38,9 @@ NT = "<https://e.test/{}> <https://e.test/p> {} .\n"
 
 
 def _profile(tmp_path: Path, onto: str, data: str) -> dict[str, Any]:
-    (tmp_path / "o.ttl").write_text(onto)
-    (tmp_path / "d.ttl").write_text(data)
+    # UTF-8 explicitly: the Arabic-Indic digits cannot be encoded in the Windows default code page.
+    (tmp_path / "o.ttl").write_text(onto, encoding="utf-8")
+    (tmp_path / "d.ttl").write_text(data, encoding="utf-8")
     return profile_files(tmp_path / "o.ttl", tmp_path / "d.ttl", observed_at=FIXED)
 
 
