@@ -38,7 +38,13 @@ def out(tmp_path: Path) -> dict[str, Any]:
     onto, data = tmp_path / "o.ttl", tmp_path / "d.trig"
     onto.write_text(ONTOLOGY)
     data.write_text(TRIG)
-    options = ProfileOptions(tenant="t1", source_system="crm-prod", dataset_version="v7", source_map={G1: "crm"})
+    options = ProfileOptions(
+        input_inference="materialized",
+        tenant="t1",
+        source_system="crm-prod",
+        dataset_version="v7",
+        source_map={G1: "crm"},
+    )
     return profile_files(onto, data, observed_at=FIXED, options=options)
 
 
@@ -47,9 +53,18 @@ def test_each_graph_profile_carries_the_dataset_context_narrowed_to_the_graph(ou
     for graph_id, entry in out["provenance"]["graphs"].items():
         ctx = entry["profile"]["context"]
         assert ctx["observed_at"] == top["observed_at"] == FIXED.isoformat()
-        for key in ("schema_version", "profiler_version", "reasoning", "data_status", "completeness", "tenant"):
+        for key in (
+            "schema_version",
+            "profiler_version",
+            "reasoning",
+            "input_inference",
+            "data_status",
+            "completeness",
+            "tenant",
+        ):
             assert ctx[key] == top[key], key
         assert ctx["source_system"] == "crm-prod"
+        assert ctx["input_inference"] == "materialized"  # the declaration holds for every graph of the dataset
         assert ctx["ontology"] == top["ontology"]  # same ontology, same digest
         assert ctx["dataset"]["identifier"] == graph_id
         assert ctx["dataset"]["digest"] is None  # a named graph has no byte stream of its own
