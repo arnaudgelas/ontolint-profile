@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, overload
 
-from rdflib import Dataset, Graph
+from rdflib import RDF, Dataset, Graph
 from rdflib.util import guess_format
 
 from .adapters.base import SnapshotAdapter
@@ -29,6 +29,7 @@ from .population import (
     ObservationContext,
     PopulationProfile,
     ProfileOptions,
+    effective_exclusions,
     profile_population,
     quiet_rdflib,
 )
@@ -120,9 +121,10 @@ def _assemble(
 ) -> PopulationProfile:
     (ontology_graph, _), (data_graph, dataset, _) = ontology, data
     profile = profile_population(ontology_graph, data_graph, context=context, options=options)
+    scoped = dataclasses.replace(context, exclusions=effective_exclusions(context, options))
     provenance = (
         profile_named_graphs(
-            ontology_graph, dataset, source_of=options.source_map, reasoning=options.reasoning, context=context
+            ontology_graph, dataset, source_of=options.source_map, reasoning=options.reasoning, context=scoped
         )
         if dataset is not None
         else None
@@ -270,6 +272,17 @@ def _semantic_lines(profile: PopulationProfile) -> list[str]:
     return lines
 
 
+def _exclusion_lines(profile: PopulationProfile) -> list[str]:
+    predicates = [p for p in profile.context["excluded_predicates"] if p != str(RDF.type)]
+    namespaces = profile.context["excluded_namespaces"]
+    if not (predicates or namespaces):
+        return []
+    left_out = profile.graph["excluded_triple_count"]
+    return [
+        f"left out of the statistics: {left_out} triples ({len(namespaces)} namespaces, {len(predicates)} predicates)"
+    ]
+
+
 def _relative_iri_lines(profile: PopulationProfile) -> list[str]:
     count = profile.graph.get("relative_iri_count")
     if not count:
@@ -318,6 +331,7 @@ def text_report(profile: PopulationProfile) -> str:
         f"completeness: {profile.context['completeness']}; named graphs: {profile.context['named_graph_scope']}",
         f"unresolved imports: {len(profile.context['unresolved_imports'])}",
         *_materialization_lines(profile),
+        *_exclusion_lines(profile),
         *_relative_iri_lines(profile),
         *_semantic_lines(profile),
     ]

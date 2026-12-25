@@ -127,6 +127,7 @@ def _source_summary(profile: dict[str, Any], graph_ids: list[str]) -> dict[str, 
     return {
         "graph_ids": graph_ids,
         "triples": profile["data_triples"],
+        "excluded_triple_count": shape["excluded_triple_count"],
         "subjects": profile["data_subjects"],
         "typed_subjects": shape["typed_subjects"],
         "typed_entity_rate": shape["typed_entity_rate"],
@@ -204,7 +205,7 @@ def _term_comparison(per_source: dict[str, Counter[str]], sources: list[str]) ->
     return result
 
 
-def profile_named_graphs(
+def profile_named_graphs(  # noqa: PLR0913
     ontology: Graph,
     data: Dataset,
     *,
@@ -223,6 +224,11 @@ def profile_named_graphs(
     and the resulting ``data_status`` are the dataset's. Without it, the per-graph context
     holds only what is known: no time, no digest, input inference ``unknown``.
 
+    The context's exclusions apply to every per-graph, per-source and pooled statistic, as they do to the main
+    profile: ``graphs.*.triples`` and ``sources.*.excluded_triple_count`` say how much was left out. Per-source
+    counts are over the **union** of the source's graphs, so a triple repeated in two of its graphs counts once, in
+    ``triples`` or in ``excluded_triple_count``.
+
     Reasoning follows the main profile's rule: presence and counts of terms (``comparison``,
     ``observed_*`` and ``unused_*`` counts, ``typed_*``) are asserted in every mode, as
     ``terms[].assertion_count`` is; only semantic evaluations (``domain_range``) follow
@@ -234,6 +240,8 @@ def profile_named_graphs(
     by_source: dict[str, list[str]] = {}
     graphs: dict[str, Any] = {}
     parent = context or ObservationContext()
+    excluded = parent.exclusions
+    scoped = ObservationContext(exclusions=excluded)
     for graph_id, graph in entries.items():
         source = mapping.get(graph_id, UNATTRIBUTED)
         by_source.setdefault(source, []).append(graph_id)
@@ -255,16 +263,21 @@ def profile_named_graphs(
             for triple in entries[graph_id]:
                 union.add(triple)
                 pooled.add(triple)
-        sources[source] = _source_summary(_public_profile(ontology, union, reasoning), ids)
-        sources[source]["domain_range"] = _source_domain_range(ontology, union, reasoning)
-        literals = profile_literals(union)
+        sources[source] = _source_summary(_public_profile(ontology, union, reasoning, scoped), ids)
+        profiled, _ = excluded.apply(union)
+        sources[source]["domain_range"] = _source_domain_range(ontology, profiled, reasoning)
+        literals = profile_literals(profiled)
         sources[source]["literals"] = _source_literals(literals)
         for prop, metrics in literals["by_property"].items():
             datatypes.setdefault(prop, {})[source] = dict(metrics["datatype_distribution"])
-        class_counts[source], predicate_counts[source] = _assertion_counts(union)
+        class_counts[source], predicate_counts[source] = _assertion_counts(profiled)
 
     names = sorted(sources)
-    pooled_rate = _public_profile(ontology, pooled, reasoning)["graph"]["typed_entity_rate"] if entries else None
+    pooled_rate = (
+        _public_profile(ontology, pooled, reasoning, scoped)["graph"]["typed_entity_rate"]
+        if entries
+        else None
+    )
     rates = {
         name: {
             "rate": sources[name]["typed_entity_rate"],
@@ -481,7 +494,10 @@ def reconcile_manifest(summary: Mapping[str, Any], named_graph_profile: Mapping[
     result: dict[str, Any] = {}
     for name in sorted(set(manifest_sources) | set(observed_sources)):
         expected = manifest_sources.get(name, {}).get("triples_generated")
-        observed = observed_sources.get(name, {}).get("triples")
+        read = observed_sources.get(name, {})
+        # What the pipeline wrote is compared with what was read, so triples a caller left out of the statistics
+        # still count: leaving a predicate out of the profile must not make a manifest look wrong.
+        observed = None if "triples" not in read else read["triples"] + read.get("excluded_triple_count", 0)
         if expected is None or observed is None:
             delta, relation = None, "unknown"
         else:

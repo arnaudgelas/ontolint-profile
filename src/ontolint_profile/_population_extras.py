@@ -200,6 +200,7 @@ def _kind_adoption(records: list[dict[str, Any]], *, include_deprecated: bool) -
         "observed_only_in_metadata": sum(1 for r in eligible if r["observed_only_in_metadata"]),
         "excluded_deprecated": 0 if include_deprecated else sum(1 for r in declared if r["deprecated"]),
         "excluded_abstract": sum(1 for r in declared if r["abstract"]),
+        "excluded_by_scope": sum(1 for r in declared if r["predicate_excluded"]),
     }
 
 

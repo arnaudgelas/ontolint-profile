@@ -21,6 +21,8 @@ _REQUIRED_EQUAL = (
     "completeness",
     "named_graph_scope",
     "imports_followed",
+    "excluded_namespaces",
+    "excluded_predicates",
 )
 _INTERPRETATION = (
     "Attribution reflects only differences in the recorded observation context (digests and versions); "
