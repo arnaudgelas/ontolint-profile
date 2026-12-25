@@ -27,6 +27,7 @@ from . import _population_extras as extras
 from ._version import SCHEMA_VERSION, __version__
 from .datatypes import profile_literals
 from .domain_range import evaluate_domain_range
+from .exclusions import Exclusions
 from .hierarchy import analyze_hierarchy
 from .identity import IdentityConfig
 from .materialization import materialization_evidence
@@ -86,11 +87,12 @@ class ObservationContext:
     time_window: tuple[datetime | None, datetime | None] | None = field(default=None, kw_only=True)
     named_graph_count: int = field(default=1, kw_only=True)
     input_inference: InputInference = field(default="unknown", kw_only=True)
+    exclusions: Exclusions = field(default_factory=Exclusions, kw_only=True)
 
 
 @dataclass(frozen=True)
 class ProfileOptions:
-    """Report-shaping options. They never change the measured numbers."""
+    """Options of one run: how to shape the report, and (``reasoning``, exclusions) which scope to measure."""
 
     include_deprecated: bool = False
     include_terms: bool = True
@@ -111,6 +113,8 @@ class ProfileOptions:
     dataset_version: str | None = None
     time_window: tuple[datetime | None, datetime | None] | None = None
     input_inference: InputInference | None = None
+    excluded_namespaces: frozenset[str] = frozenset()
+    excluded_predicates: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -309,9 +313,14 @@ class _TermEnv:
     inferred: dict[URIRef, int]
     inherited: Counter[URIRef]
     analyzer: extras.PropertyAnalyzer
+    exclusions: Exclusions
 
     def excluded(self, term: URIRef) -> bool:
         return term in self.abstract or (term in self.deprecated and not self.include_deprecated)
+
+    def predicate_excluded(self, term: URIRef, *, is_property: bool) -> bool:
+        """A property the caller left out of the statistics. A class is never one, whatever its namespace."""
+        return is_property and self.exclusions.excludes(term)
 
 
 def _class_term(term: URIRef, scan: _Scan, *, declared: bool, deprecated: bool, excluded: bool) -> dict[str, Any]:
@@ -356,9 +365,11 @@ def _property_term(
 def _term_meta(term: URIRef, env: _TermEnv, *, declared: bool, count: int, is_property: bool) -> dict[str, Any]:
     types = {t for t in env.ontology.objects(term, RDF.type) if isinstance(t, URIRef)}
     in_data = term in env.scan.out_degree or term in env.scan.objects
+    predicate_excluded = env.predicate_excluded(term, is_property=is_property)
     return {
-        "eligible": not env.excluded(term),
+        "eligible": not env.excluded(term) and not predicate_excluded,
         "abstract": term in env.abstract,
+        "predicate_excluded": predicate_excluded,
         "annotation_only": is_property and (types & _PROPERTY_TYPES) == {OWL.AnnotationProperty},
         "declared_types": sorted(str(t) for t in types),
         "sources": None,
@@ -386,7 +397,11 @@ def _property_record(term: URIRef, env: _TermEnv) -> dict[str, Any]:
     declared = term in env.declared_properties
     stats = env.scan.properties.get(term)
     record = _property_term(
-        term, stats, declared=declared, deprecated=term in env.deprecated, excluded=env.excluded(term)
+        term,
+        stats,
+        declared=declared,
+        deprecated=term in env.deprecated,
+        excluded=env.excluded(term) or env.predicate_excluded(term, is_property=True),
     )
     return {
         **record,
@@ -426,14 +441,14 @@ def _context_dict(ontology: Graph, data: Graph, context: ObservationContext, mod
         "sample": context.sample,
         "completeness": context.completeness,
         "snapshot": context.snapshot,
-        "excluded_predicates": [str(RDF.type)],
+        "excluded_predicates": context.exclusions.context_predicates(),
         "source_system": context.source_system,
         "tenant": context.tenant,
         "pipeline_version": context.pipeline_version,
         "time_window": _time_window(context.time_window),
         "blank_nodes_retained": True,
         "provenance_retained": context.named_graph_scope == "named_graphs",
-        "excluded_namespaces": [],
+        "excluded_namespaces": context.exclusions.context_namespaces(),
     }
 
 
@@ -556,6 +571,11 @@ def _resolve_options(
     return resolved
 
 
+def effective_exclusions(context: ObservationContext, options: ProfileOptions) -> Exclusions:
+    """What is left out: the context's exclusions and the options', both. Declaring one twice is harmless."""
+    return context.exclusions.union(Exclusions(options.excluded_namespaces, options.excluded_predicates))
+
+
 def _declare_input_inference(context: ObservationContext, declared: InputInference | None) -> ObservationContext:
     """Apply ``ProfileOptions.input_inference`` to the context; two different declarations are an error."""
     _check_input_inference(context.input_inference)
@@ -581,9 +601,12 @@ def _relative_iri_count(data: Graph, context: ObservationContext) -> int | None:
     return len({term for triple in data for term in triple if isinstance(term, URIRef) and str(term).startswith(base)})
 
 
-def _graph_extras(scan: _Scan, data: Graph, context: ObservationContext, inferred: dict[URIRef, int]) -> dict[str, Any]:
+def _graph_extras(
+    scan: _Scan, data: Graph, context: ObservationContext, inferred: dict[URIRef, int], excluded_triples: int
+) -> dict[str, Any]:
     return {
         "named_graph_count": context.named_graph_count,
+        "excluded_triple_count": excluded_triples,
         "relative_iri_count": _relative_iri_count(data, context),
         "asserted_triples": scan.triples,
         "inferred_triples": sum(inferred.values()),
@@ -635,6 +658,9 @@ def profile_population(  # noqa: PLR0913
     )
     mode = opts.reasoning
     ctx = _declare_input_inference(context or ObservationContext(), opts.input_inference)
+    ctx = replace(ctx, exclusions=effective_exclusions(ctx, opts))
+    full_data = data
+    data, excluded_triples = ctx.exclusions.apply(data)
     declared_classes, declared_properties = _declared_terms(ontology)
     deprecated = _deprecated(ontology, declared_classes | declared_properties)
     abstract = {URIRef(term) for term in opts.abstract_terms}
@@ -642,6 +668,7 @@ def profile_population(  # noqa: PLR0913
     observed_classes = set(scan.class_assertions)
     observed_predicates = set(scan.properties)
     skipped = (set() if opts.include_deprecated else deprecated) | abstract
+    skipped |= {term for term in declared_properties if ctx.exclusions.excludes(term)}
     inferred = inferred_type_counts(ontology, data) if mode == "rdfs" else {}
     env = _TermEnv(
         scan=scan,
@@ -654,6 +681,7 @@ def profile_population(  # noqa: PLR0913
         inferred=inferred,
         inherited=_inherited_entity_counts(ontology, data),
         analyzer=extras.PropertyAnalyzer(ontology, data, type_index(ontology, data, mode=mode)),
+        exclusions=ctx.exclusions,
     )
     inventory = _term_inventory(env)
     limit = opts.terms_limit
@@ -673,8 +701,8 @@ def profile_population(  # noqa: PLR0913
         unused_properties=_sorted_terms(declared_properties - observed_predicates - skipped),
         undeclared_classes=_sorted_terms(observed_classes - declared_classes),
         undeclared_predicates=_sorted_terms(observed_predicates - declared_properties),
-        context=_context_dict(ontology, data, ctx, mode),
-        graph={**_graph_shape(scan), **_graph_extras(scan, data, ctx, inferred)},
+        context=_context_dict(ontology, full_data, ctx, mode),
+        graph={**_graph_shape(scan), **_graph_extras(scan, data, ctx, inferred, excluded_triples)},
         terms=page if opts.include_terms else (),
         semantic=_semantic(ontology, data, mode),
         adoption={

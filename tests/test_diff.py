@@ -47,6 +47,8 @@ def make(
         "input_inference": "none",
         "data_status": "asserted",
         "imports_followed": False,
+        "excluded_namespaces": [],
+        "excluded_predicates": ["http://www.w3.org/1999/02/22-rdf-syntax-ns#type"],
         "named_graph_scope": "single_graph",
         "sample": None,
         "completeness": "complete_input",
@@ -176,6 +178,8 @@ def test_entity_churn_not_evaluable() -> None:
         ({"completeness": "partial"}, "completeness"),
         ({"named_graph_scope": "union"}, "named_graph_scope"),
         ({"imports_followed": True}, "imports_followed"),
+        ({"excluded_namespaces": ["http://e.test/"]}, "excluded_namespaces"),
+        ({"excluded_predicates": []}, "excluded_predicates"),
         ({"sample": {"size": 10}}, "sample"),
     ],
 )

@@ -51,6 +51,7 @@ def _add_population_arguments(population: argparse.ArgumentParser) -> None:
     )
     _add_base_arguments(population)
     _add_observation_arguments(population)
+    _add_scope_arguments(population)
     _add_output_arguments(population)
     _add_identity_arguments(population)
     sparql = population.add_argument_group("live SPARQL options (with --sparql)")
@@ -77,6 +78,25 @@ def _add_observation_arguments(population: argparse.ArgumentParser) -> None:
         help="whether --data holds only asserted triples ('none') or triples a reasoner materialized into it; "
         "the profiler cannot tell, so an undeclared input is 'unknown', never asserted "
         "(for --sparql use --sparql-inference)",
+    )
+
+
+def _add_scope_arguments(population: argparse.ArgumentParser) -> None:
+    group = population.add_argument_group("scope of the statistics")
+    group.add_argument(
+        "--exclude-namespace",
+        action="append",
+        default=[],
+        metavar="IRI",
+        help="leave every predicate starting with this IRI out of the statistics (repeatable); "
+        "recorded in the context, and profiles with different exclusions are not comparable",
+    )
+    group.add_argument(
+        "--exclude-predicate",
+        action="append",
+        default=[],
+        metavar="IRI",
+        help="leave this predicate out of the statistics (repeatable); rdf:type cannot be excluded",
     )
 
 
@@ -203,6 +223,8 @@ def _options(args: argparse.Namespace) -> ProfileOptions:
         dataset_version=args.dataset_version,
         time_window=window if any(window) else None,
         input_inference=args.input_inference,
+        excluded_namespaces=frozenset(args.exclude_namespace),
+        excluded_predicates=frozenset(args.exclude_predicate),
     )
 
 

@@ -379,6 +379,7 @@ ontolint-profile population --ontology onto.ttl (--data data.ttl | --sparql ENDP
     [--shapes shapes.ttl] [--manifest manifest.json] [--source-map GRAPH=SOURCE ...] \
     [--source-system S] [--tenant T] [--pipeline-version V] [--dataset-version V] \
     [--time-window-start ISO] [--time-window-end ISO] \
+    [--exclude-namespace IRI ...] [--exclude-predicate IRI ...] \
     [--top-k N] [--terms-offset N] [--terms-limit N] [--abstract-term IRI ...] \
     [--identity] [--identifier-property IRI ...] [--fingerprint-property IRI ...] [--local-authority AUTH ...]
 ontolint-profile diff before.json after.json [--force]
@@ -448,6 +449,7 @@ Every input is parsed against an explicit base. rdflib would otherwise resolve a
 - A plain literal is `xsd:string`. A language-tagged literal is `rdf:langString`.
 - A literal with an unknown datatype is unevaluable, never invalid. Well-formedness of numbers and date-times is decided by the profiler's own checks, not by rdflib.
 - `rdf:type` triples are excluded from property and literal statistics.
+- `--exclude-namespace IRI` and `--exclude-predicate IRI` (repeatable) leave predicates out of the statistics: every number of the population profile, and of the per-graph and per-source profiles, is computed on the data without those triples, and `graph.excluded_triple_count` says how many were left out. A namespace is a plain string prefix of the predicate IRI (end it with `/` or `#`), and only the *predicate* is looked at, so a class or a subject in an excluded namespace is still counted. An entity described only by excluded predicates is not a subject. A declared property that is excluded is `excluded_by_scope`, not unused, and leaves the adoption denominators. `rdf:type` cannot be excluded. Both lists are in the context, and `diff` refuses profiles whose exclusions differ. Shapes and identity are not scoped: a SHACL constraint or an `owl:sameAs` link is about the data, not about which vocabularies the statistics show. A manifest is reconciled with the triples read, excluded ones included.
 - Deprecated terms (`owl:deprecated true`) and terms passed with `--abstract-term` are excluded from the `unused_*` lists and from the eligible set; `--include-deprecated` puts deprecated ones back. `adoption_rate_by_volume` counts all usage of declared terms, because volume measures usage and eligibility governs only the unused lists.
 - Rates whose denominator is zero are `null`, never `0`.
 
