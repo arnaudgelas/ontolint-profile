@@ -244,8 +244,9 @@ def test_a_resource_never_satisfies_an_ontology_defined_datatype_range() -> None
 
 
 def test_forms_rdflib_rewrites_on_parse_cannot_be_seen() -> None:
-    # Known limitation, pinned so it is not mistaken for a check: rdflib normalizes these lexical forms while parsing
-    # ("1e3" -> "1000"), so the invalid original never reaches the profiler.
+    # Known limit, pinned so it is not mistaken for a check: a graph the caller parsed with a plain rdflib call is
+    # already normalized ("1e3" -> "1000"). Files and store pages are parsed without normalization: see
+    # tests/test_lexical_forms.py.
     data = Graph().parse(
         data='<http://e.test/a> <http://e.test/p> "1e3"^^<http://www.w3.org/2001/XMLSchema#decimal> .',
         format="turtle",
