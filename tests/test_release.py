@@ -8,7 +8,7 @@ from pathlib import Path
 import ontolint_profile
 
 ROOT = Path(__file__).resolve().parent.parent
-PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text())
+PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
 
 def test_version_is_semver() -> None:
@@ -37,12 +37,12 @@ def test_package_ships_a_py_typed_marker() -> None:
 
 
 def test_changelog_documents_the_current_version() -> None:
-    changelog = (ROOT / "CHANGELOG.md").read_text()
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     assert f"## [{ontolint_profile.__version__}]" in changelog
 
 
 def test_readme_does_not_contradict_the_implementation() -> None:
-    readme = (ROOT / "README.md").read_text().lower()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8").lower()
     for stale in ("out of scope until", "early prototype. the first capability"):
         assert stale not in readme
     for command in ("population", "diff", "regression", "--sparql", "--shapes", "--manifest", "--reasoning"):
