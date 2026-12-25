@@ -22,8 +22,9 @@ Semantics:
   integer range's bounds satisfies it (``"3"^^xsd:integer`` satisfies ``xsd:int``),
   and an ill-typed literal satisfies none. Plain literal = ``xsd:string``,
   language-tagged = ``rdf:langString``. ``rdfs:Literal`` and ``rdfs:Resource`` accept
-  any literal (``owl:Thing`` does not). Resources never satisfy a datatype range; literals never satisfy a class range
-  and, having no types, are never ``unknown``.
+  any literal (``owl:Thing`` does not). A range the ontology declares ``a rdfs:Datatype`` outside those namespaces
+  is satisfied only by a literal of exactly that datatype (its definition and facets are not read). Resources never
+  satisfy a datatype range; literals never satisfy a class range and, having no types, are never ``unknown``.
 * Rates use ``applicable`` (compatible + incompatible + unknown + not_evaluable) as
   denominator and are ``None`` when it is zero. ``unknown`` is never merged into
   ``incompatible``.
@@ -63,18 +64,26 @@ def _is_datatype(uri: URIRef) -> bool:
     return str(uri).startswith(_XSD) or uri in (RDF.langString, RDF.XMLLiteral, RDF.HTML, RDF.JSON, RDFS.Literal)
 
 
-def _check_literal(constraint: URIRef, lit: Literal, is_range: bool) -> str:
+def _check_literal(constraint: URIRef, lit: Literal, is_range: bool, is_datatype: bool) -> str:
     if not is_range:
         return "incompatible"
-    if constraint == RDFS.Resource or (_is_datatype(constraint) and satisfies_range(lit, constraint)):
-        return "compatible"  # in RDFS every literal value is a resource; owl:Thing holds individuals only
+    # In RDFS every literal value is a resource; owl:Thing holds individuals only.
+    if constraint == RDFS.Resource or (is_datatype and satisfies_range(lit, constraint)):
+        return "compatible"
     return "incompatible"
 
 
-def _check_one(constraint: URIRef, node: Node, types: Mapping[Node, frozenset[URIRef]], is_range: bool) -> str:
+def _check_one(
+    constraint: URIRef,
+    node: Node,
+    types: Mapping[Node, frozenset[URIRef]],
+    is_range: bool,
+    datatypes: frozenset[URIRef] = frozenset(),
+) -> str:
+    is_datatype = _is_datatype(constraint) or constraint in datatypes
     if isinstance(node, Literal):
-        return _check_literal(constraint, node, is_range)
-    if is_range and _is_datatype(constraint):
+        return _check_literal(constraint, node, is_range, is_datatype)
+    if is_range and is_datatype:
         return "incompatible"
     if constraint in _ANY_RESOURCE:
         return "compatible"
@@ -94,11 +103,13 @@ def _classify(
     node: Node,
     types: Mapping[Node, frozenset[URIRef]],
     is_range: bool,
-    imports_unresolved: bool = False,
+    datatypes: frozenset[URIRef] = frozenset(),
 ) -> str:
-    if not constraints:
-        return _UNRESOLVED if imports_unresolved else "not_applicable"
-    results = {_check_one(c, node, types, is_range) if isinstance(c, URIRef) else "not_evaluable" for c in constraints}
+    """The state of a node against a non-empty list of constraints."""
+    results = {
+        _check_one(c, node, types, is_range, datatypes) if isinstance(c, URIRef) else "not_evaluable"
+        for c in constraints
+    }
     for state in ("incompatible", "not_evaluable", "unknown"):
         if state in results:
             return state
@@ -142,6 +153,7 @@ def evaluate_domain_range(
         domains[p].append(o)
     for p, o in ontology.subject_objects(RDFS.range):
         ranges[p].append(o)
+    datatypes = frozenset(d for d in ontology.subjects(RDF.type, RDFS.Datatype) if isinstance(d, URIRef))
 
     totals = {"domain": _empty(), "range": _empty()}
     per_prop: dict[str, dict[str, dict[str, int]]] = {}
@@ -152,7 +164,11 @@ def evaluate_domain_range(
             continue
         props = per_prop.setdefault(str(p), {"domain": _empty(), "range": _empty()})
         for side, node, table in (("domain", s, domains), ("range", o, ranges)):
-            state = _classify(table.get(p, []), node, types, side == "range", imports_unresolved)
+            constraints = table.get(p, [])
+            if not constraints:
+                state = _UNRESOLVED if imports_unresolved else "not_applicable"
+            else:
+                state = _classify(constraints, node, types, side == "range", datatypes)
             totals[side][state] += 1
             props[side][state] += 1
             if state == "incompatible":
