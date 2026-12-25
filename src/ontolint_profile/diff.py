@@ -12,7 +12,16 @@ from collections.abc import Mapping, Sequence
 from statistics import median
 from typing import Any
 
-_REQUIRED_EQUAL = ("reasoning", "data_status", "completeness", "named_graph_scope", "imports_followed")
+# ``input_inference`` is implied by ``data_status`` and ``reasoning`` together; it is gated on its own as well so
+# that a profile whose fields disagree, or a future status that maps two declarations to one label, is still refused.
+_REQUIRED_EQUAL = (
+    "reasoning",
+    "input_inference",
+    "data_status",
+    "completeness",
+    "named_graph_scope",
+    "imports_followed",
+)
 _INTERPRETATION = (
     "Attribution reflects only differences in the recorded observation context (digests and versions); "
     "a numeric change is not attributed to a cause beyond what those fields support, and 'unknown' means "
@@ -348,7 +357,9 @@ def _status(before: Any, after: Any) -> str:
 
 def _attribution(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
     cb, ca = _ctx(before), _ctx(after)
-    inference = [tuple(c.get(k) for k in ("reasoning", "data_status", "imports_followed")) for c in (cb, ca)]
+    inference = [
+        tuple(c.get(k) for k in ("reasoning", "input_inference", "data_status", "imports_followed")) for c in (cb, ca)
+    ]
     return {
         "ontology": _status(_digest(before, "ontology"), _digest(after, "ontology")),
         "dataset": _status(_digest(before, "dataset"), _digest(after, "dataset")),

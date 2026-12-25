@@ -45,6 +45,19 @@ _ADAPTER_INFERENCE: dict[str, InputInference] = {
 }
 
 
+def _adapter_inference(declared: str) -> InputInference:
+    """The context's input status for an adapter's declaration; a value outside the adapter contract is an error.
+
+    Mapping an unrecognised declaration to ``unknown`` would hide a broken adapter behind an honest-looking label.
+    """
+    try:
+        return _ADAPTER_INFERENCE[declared]
+    except KeyError:
+        raise ValueError(
+            f"adapter declared an unsupported inference {declared!r}; expected one of {tuple(_ADAPTER_INFERENCE)}"
+        ) from None
+
+
 @contextmanager
 def _parsing() -> Generator[None]:
     """Parse without rdflib's log tracebacks or its own use of deprecated classes leaking out.
@@ -233,7 +246,7 @@ def profile_snapshot(
         completeness=declaration.completeness,
         sample=declaration.sampling,
         snapshot=declaration.as_dict(),
-        input_inference=_ADAPTER_INFERENCE.get(declaration.inference, "unknown"),
+        input_inference=_adapter_inference(declaration.inference),
     )
     return _assemble(ontology, (graph, None, info), context, options)
 
@@ -284,7 +297,8 @@ def text_report(profile: PopulationProfile) -> str:
         f"undeclared classes: {len(profile.undeclared_classes)}",
         f"undeclared predicates: {len(profile.undeclared_predicates)}",
         f"reasoning: {profile.context['reasoning']}; imports followed: {profile.context['imports_followed']}",
-        f"input inference: {profile.context['input_inference']}; data status: {profile.context['data_status']}",
+        f"input inference (declared, not detected): {profile.context['input_inference']}; "
+        f"data status: {profile.context['data_status']}",
         f"completeness: {profile.context['completeness']}; named graphs: {profile.context['named_graph_scope']}",
         f"unresolved imports: {len(profile.context['unresolved_imports'])}",
         *_relative_iri_lines(profile),

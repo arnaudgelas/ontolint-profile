@@ -438,14 +438,18 @@ def _context_dict(ontology: Graph, context: ObservationContext, mode: Mode) -> d
 _INPUT_STATUS: dict[str, str] = {"none": "asserted", "materialized": "materialized", "unknown": "unknown"}
 
 
+def _check_input_inference(value: object) -> None:
+    if value not in INPUT_INFERENCE:
+        raise ValueError(f"unsupported input inference: {value!r}; expected one of {INPUT_INFERENCE}")
+
+
 def data_status(input_inference: InputInference, mode: Mode) -> str:
     """What the counted triples are: the input's status, plus ``_and_inferred`` when the profiler adds RDFS closure.
 
     ``asserted`` is reported only when the caller or the adapter declared that the input holds no inferred triples.
     An undeclared input is ``unknown``, never ``asserted``: inferred data must not be reported as asserted.
     """
-    if input_inference not in INPUT_INFERENCE:
-        raise ValueError(f"unsupported input inference: {input_inference!r}; expected one of {INPUT_INFERENCE}")
+    _check_input_inference(input_inference)
     status = _INPUT_STATUS[input_inference]
     return status if mode == "asserted" else f"{status}_and_inferred"
 
@@ -545,11 +549,14 @@ def _resolve_options(
         raise ValueError("terms_offset and terms_limit must not be negative")
     if resolved.top_k < 0:
         raise ValueError("top_k must not be negative")
+    if resolved.input_inference is not None:
+        _check_input_inference(resolved.input_inference)
     return resolved
 
 
 def _declare_input_inference(context: ObservationContext, declared: InputInference | None) -> ObservationContext:
     """Apply ``ProfileOptions.input_inference`` to the context; two different declarations are an error."""
+    _check_input_inference(context.input_inference)
     if declared is None or declared == context.input_inference:
         return context
     if context.input_inference != "unknown":

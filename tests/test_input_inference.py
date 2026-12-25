@@ -140,7 +140,7 @@ def test_each_named_graph_inherits_the_declaration(files: dict[str, Path]) -> No
 
 def test_the_text_report_states_the_input_status(files: dict[str, Path]) -> None:
     text = text_report(profile_files_as_profile(files["onto"], files["data"], observed_at=FIXED))
-    assert "input inference: unknown; data status: unknown" in text
+    assert "input inference (declared, not detected): unknown; data status: unknown" in text
 
 
 def test_cli_flag(files: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
@@ -163,3 +163,43 @@ def test_cli_rejects_an_unknown_value(files: dict[str, Path]) -> None:
     with pytest.raises(SystemExit) as exit_info:
         main([*argv, "--input-inference", "partly"])
     assert exit_info.value.code == 2
+
+
+def test_an_unsupported_option_is_refused_before_profiling() -> None:
+    with pytest.raises(ValueError, match="unsupported input inference"):
+        profile_population(Graph(), Graph(), options=ProfileOptions(input_inference="partly"))  # type: ignore[arg-type]
+
+
+def test_an_unsupported_context_value_is_refused() -> None:
+    context = ObservationContext(input_inference="partly")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="unsupported input inference"):
+        profile_population(Graph(), Graph(), context=context)
+
+
+def test_a_live_store_refuses_an_adapter_declaration_outside_the_contract(files: dict[str, Path]) -> None:
+    with pytest.raises(ValueError, match="unsupported inference 'partly'"):
+        profile_snapshot(files["onto"], _Adapter("partly"))  # type: ignore[arg-type]
+
+
+def test_diff_gates_on_the_declaration_itself(files: dict[str, Path]) -> None:
+    before = profile_files(files["onto"], files["data"], options=ProfileOptions(input_inference="none"))
+    after = json.loads(json.dumps(before))
+    after["context"]["input_inference"] = "materialized"  # data_status left as is: the fields disagree
+    check = check_comparable(before, after)
+    assert check["comparable"] is False
+    assert "input_inference differs: 'none' vs 'materialized'" in check["reasons"]
+
+
+def test_two_undeclared_profiles_stay_comparable(files: dict[str, Path]) -> None:
+    before = profile_files(files["onto"], files["data"], observed_at=FIXED)
+    after = profile_files(files["onto"], files["data"], observed_at=FIXED)
+    assert check_comparable(before, after)["comparable"] is True
+
+
+def test_named_graph_profiles_compose_the_declaration_with_rdfs(files: dict[str, Path]) -> None:
+    options = ProfileOptions(input_inference="none", reasoning="rdfs")
+    out = profile_files(files["onto"], files["trig"], observed_at=FIXED, options=options)
+    assert out["context"]["data_status"] == "asserted_and_inferred"
+    for entry in out["provenance"]["graphs"].values():
+        ctx = entry["profile"]["context"]
+        assert (ctx["input_inference"], ctx["data_status"]) == ("none", "asserted_and_inferred")
