@@ -13,7 +13,7 @@ SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
 def _load(name: str) -> dict[Any, Any]:  # keys are Any: YAML 1.1 reads a bare `on` as True
-    loaded = yaml.safe_load((WORKFLOWS / name).read_text())
+    loaded = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
     assert isinstance(loaded, dict)
     return loaded
 
@@ -84,7 +84,7 @@ def test_untrusted_github_context_is_not_interpolated_into_shell(name: str) -> N
 
 @pytest.mark.parametrize("name", _all_workflows())
 def test_no_long_lived_secrets_are_used_to_publish(name: str) -> None:
-    text = (WORKFLOWS / name).read_text()
+    text = (WORKFLOWS / name).read_text(encoding="utf-8")
     assert "PYPI_API_TOKEN" not in text
     assert "password:" not in text
     assert "secrets.PYPI" not in text
@@ -97,7 +97,7 @@ def test_ci_runs_on_push_pull_request_and_can_be_reused() -> None:
 
 
 def test_ci_runs_the_full_check_chain() -> None:
-    text = (WORKFLOWS / "ci.yml").read_text()
+    text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
     for command in (
         "ruff format --check",
         "ruff check",
@@ -196,12 +196,12 @@ def test_concurrent_releases_of_the_same_ref_are_not_cancelled() -> None:
 
 
 def test_dependabot_keeps_the_pinned_actions_current() -> None:
-    config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text())
+    config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
     ecosystems = {u["package-ecosystem"] for u in config["updates"]}
     assert {"github-actions", "uv"} <= ecosystems
 
 
 def test_release_documentation_covers_the_manual_setup() -> None:
-    text = (ROOT / "docs" / "releasing.md").read_text().lower()
+    text = (ROOT / "docs" / "releasing.md").read_text(encoding="utf-8").lower()
     for required in ("trusted publisher", "pending publisher", "environment", "testpypi", "release.yml", "yank"):
         assert required in text, f"docs/releasing.md should mention {required!r}"

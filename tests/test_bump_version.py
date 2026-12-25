@@ -84,7 +84,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def _changelog(repo: Path) -> str:
-    return (repo / "CHANGELOG.md").read_text()
+    return (repo / "CHANGELOG.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(
@@ -127,7 +127,7 @@ def test_a_missing_or_ambiguous_version_line_is_refused(repo: Path, content: str
 def test_apply_edits_only_the_version_file_and_the_changelog(repo: Path) -> None:
     plan = bump.apply(repo, "minor", today=TODAY)
     assert plan.new == (0, 2, 0)
-    assert (repo / "src" / "ontolint_profile" / "_version.py").read_text() == '__version__ = "0.2.0"\n'
+    assert (repo / "src" / "ontolint_profile" / "_version.py").read_text(encoding="utf-8") == '__version__ = "0.2.0"\n'
     status = _git(repo, "status", "--porcelain").splitlines()
     assert sorted(line[3:] for line in status) == ["CHANGELOG.md", "src/ontolint_profile/_version.py"]
     assert _git(repo, "log", "-1", "--format=%s").strip() == "not conventional"  # nothing was committed
@@ -139,8 +139,8 @@ def test_pyproject_and_lockfile_are_never_touched(repo: Path) -> None:
     _git(repo, "add", ".")
     _commit(repo, "build: add lock")
     bump.apply(repo, "patch", today=TODAY)
-    assert (repo / "pyproject.toml").read_text() == PYPROJECT
-    assert (repo / "uv.lock").read_text() == "lock\n"
+    assert (repo / "pyproject.toml").read_text(encoding="utf-8") == PYPROJECT
+    assert (repo / "uv.lock").read_text(encoding="utf-8") == "lock\n"
 
 
 def test_changelog_groups_commits_since_the_previous_tag(repo: Path) -> None:
@@ -236,7 +236,7 @@ def test_a_missing_changelog_is_created(repo: Path) -> None:
 def test_dry_run_writes_nothing(repo: Path) -> None:
     plan = bump.apply(repo, "patch", today=TODAY, dry_run=True)
     assert plan.new == (0, 1, 1)
-    assert (repo / "src" / "ontolint_profile" / "_version.py").read_text() == VERSION_FILE
+    assert (repo / "src" / "ontolint_profile" / "_version.py").read_text(encoding="utf-8") == VERSION_FILE
     assert _changelog(repo) == CHANGELOG
     assert _git(repo, "status", "--porcelain").strip() == ""
 
@@ -287,7 +287,7 @@ def test_release_and_merge_commits_are_not_listed(subject: str) -> None:
 def test_cli_prints_the_next_steps_without_doing_them(repo: Path) -> None:
     script = repo / "scripts"
     script.mkdir()
-    (script / "bump_version.py").write_text((ROOT / "scripts" / "bump_version.py").read_text())
+    (script / "bump_version.py").write_text((ROOT / "scripts" / "bump_version.py").read_text(encoding="utf-8"))
     result = subprocess.run(  # noqa: S603
         [sys.executable, str(script / "bump_version.py"), "minor"], capture_output=True, text=True, check=False
     )
@@ -303,7 +303,7 @@ def test_cli_prints_the_next_steps_without_doing_them(repo: Path) -> None:
 def test_cli_dry_run_shows_the_section_that_would_be_written(repo: Path) -> None:
     script = repo / "scripts"
     script.mkdir()
-    (script / "bump_version.py").write_text((ROOT / "scripts" / "bump_version.py").read_text())
+    (script / "bump_version.py").write_text((ROOT / "scripts" / "bump_version.py").read_text(encoding="utf-8"))
     result = subprocess.run(  # noqa: S603
         [sys.executable, str(script / "bump_version.py"), "patch", "--dry-run"],
         capture_output=True,
@@ -313,13 +313,13 @@ def test_cli_dry_run_shows_the_section_that_would_be_written(repo: Path) -> None
     assert result.returncode == 0, result.stderr
     assert "would change" in result.stdout
     assert "## [0.1.1] - " in result.stdout
-    assert (repo / "src" / "ontolint_profile" / "_version.py").read_text() == VERSION_FILE
+    assert (repo / "src" / "ontolint_profile" / "_version.py").read_text(encoding="utf-8") == VERSION_FILE
 
 
 def test_cli_errors_are_one_line_on_stderr(repo: Path) -> None:
     script = repo / "scripts"
     script.mkdir()
-    (script / "bump_version.py").write_text((ROOT / "scripts" / "bump_version.py").read_text())
+    (script / "bump_version.py").write_text((ROOT / "scripts" / "bump_version.py").read_text(encoding="utf-8"))
     result = subprocess.run(  # noqa: S603
         [sys.executable, str(script / "bump_version.py"), "0.0.1"], capture_output=True, text=True, check=False
     )
@@ -330,7 +330,7 @@ def test_cli_errors_are_one_line_on_stderr(repo: Path) -> None:
 
 
 def test_the_release_procedure_documents_the_script() -> None:
-    text = (ROOT / "docs" / "releasing.md").read_text()
+    text = (ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
     assert "scripts/bump_version.py" in text
     assert "--dry-run" in text
     assert "--reinstall-package" in text

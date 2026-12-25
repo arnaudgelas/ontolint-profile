@@ -22,7 +22,7 @@ MIN_TEXT = 15  # characters: long enough to say something, short enough not to f
 
 def _rows() -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
-    for line in CATALOG.read_text().splitlines():
+    for line in CATALOG.read_text(encoding="utf-8").splitlines():
         if not line.startswith("| `"):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
@@ -129,6 +129,6 @@ def test_the_matcher_semantics() -> None:
 
 
 def test_the_source_of_truth_documents_its_own_format() -> None:
-    text = CATALOG.read_text()
+    text = CATALOG.read_text(encoding="utf-8")
     for needle in ("`**`", "`*`", "`[]`", "Decision"):
         assert needle in text
