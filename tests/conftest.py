@@ -26,6 +26,7 @@ class FakeState:
         self.headers: list[dict[str, str]] = []
         self.fail_from_request: int | None = None
         self.sleep_s: float = 0.0
+        self.raw_body: bytes | None = None  # served as the one and only page, bypassing rdflib on the server side
         self.lock = threading.Lock()
 
 
@@ -54,6 +55,13 @@ def _make_handler(state: FakeState) -> type[BaseHTTPRequestHandler]:
                 self.send_response(500)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
+                return
+            if state.raw_body is not None:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/n-triples")
+                self.send_header("Content-Length", str(len(state.raw_body)))
+                self.end_headers()
+                self.wfile.write(state.raw_body)
                 return
             limit = re.search(r"LIMIT\s+(\d+)", query)
             offset = re.search(r"OFFSET\s+(\d+)", query)
