@@ -13,12 +13,13 @@ from typing import Any
 
 import pytest
 import rdflib
-from rdflib import Graph, Literal
+from rdflib import XSD, Graph, Literal
 
 from ontolint_profile import profile_files
 from ontolint_profile.adapters.sparql import SparqlAdapter
+from ontolint_profile.domain_range import _render
 from ontolint_profile.pipeline import _load
-from ontolint_profile.xsd import exact_lexical_forms
+from ontolint_profile.xsd import exact_lexical_forms, is_ill_typed
 from tests.conftest import Fake
 
 FIXED = datetime(2026, 1, 1, tzinfo=UTC)
@@ -143,3 +144,28 @@ def test_concurrent_parses_leave_the_flag_as_they_found_it(tmp_path: Path) -> No
         t.join()
     assert rdflib.NORMALIZE_LITERALS is saved
     assert seen == ["1e3"] * 80
+
+
+@pytest.mark.parametrize("datatype", ["xsd:double", "xsd:float"])
+def test_float_spellings_python_accepts_but_xsd_does_not_are_counted_invalid(tmp_path: Path, datatype: str) -> None:
+    bad = ["1_0", "Infinity", "Inf", "-Infinity", "0x1p3", "1e", "e5", "NAN"]
+    good = ["1e3", "1E-3", ".5", "5.", "-0", "+1.5e+2", "INF", "-INF", "+INF", "NaN", " 2 ", "1e400"]
+    lines = "".join(f'e:a e:f "{v}"^^{datatype} .\n' for v in bad + good)
+    onto = PREFIXES + f"e:A a owl:Class .\ne:f a owl:DatatypeProperty ; rdfs:range {datatype} .\n"
+    literals = _profile(tmp_path, onto, PREFIXES + "e:a a e:A .\n" + lines)["semantic"]["literals"]
+    assert sorted(s["lexical"] for s in literals["invalid_lexical_form_samples"]) == sorted(bad)
+    assert literals["invalid_lexical_form_count"] == len(bad)
+
+
+def test_an_ill_typed_literal_renders_like_rdflib_would_without_its_cast_warning() -> None:
+    xsd = str(XSD)
+    assert _render(Literal('a"b', datatype=XSD.integer)) == f'"a\\"b"^^<{xsd}integer>'
+    assert _render(Literal("e5", datatype=XSD.double)) == f'"e5"^^<{xsd}double>'
+    assert _render(Literal("5", datatype=XSD.integer)) == Literal("5", datatype=XSD.integer).n3()
+
+
+def test_float_spellings_rdflib_writes_for_normalized_graphs_are_not_flagged() -> None:
+    # A graph the caller parsed is normalized: INF, NaN and an overflowing "1e400" read "inf" and "nan" there.
+    for lexical in ("inf", "-inf", "nan"):
+        assert not is_ill_typed(Literal(lexical, datatype=XSD.double))
+    assert is_ill_typed(Literal("Infinity", datatype=XSD.double, normalize=False))
