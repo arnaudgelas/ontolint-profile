@@ -19,7 +19,13 @@ Profile = dict[str, Any]
 def _term(
     term: str, kind: str, count: int, *, declared: bool = True, datatypes: dict[str, int] | None = None
 ) -> dict[str, Any]:
-    record: dict[str, Any] = {"term": term, "kind": kind, "declared": declared, "assertion_count": count}
+    record: dict[str, Any] = {
+        "term": term,
+        "kind": kind,
+        "declared": declared,
+        "eligible": declared,
+        "assertion_count": count,
+    }
     if kind == "class":
         record["distinct_entity_count"] = count
     else:
@@ -72,14 +78,14 @@ def make(
         profile["semantic"] = {
             "mode": "asserted",
             "domain_range": {
-                "domain": {"violation_rate": 0.1, "unknown_rate": 0.0},
-                "range": {"violation_rate": 0.2, "unknown_rate": None},
+                "domain": {"violation_rate": 0.1, "unknown_rate": 0.0, "compatible_rate": 0.9},
+                "range": {"violation_rate": 0.2, "unknown_rate": None, "compatible_rate": None},
             },
             "literals": {
                 "invalid_lexical_form_rate": 0.0,
                 "by_property": {"p": {"datatype_distribution": {"xsd:string": 3}}},
             },
-            "hierarchy": {"graph": {"multi_typing_rate": 0.0}, "disjointness": {"violation_rate": 0.0}},
+            "hierarchy": {"graph": {"multi_typing_rate": 0.0}, "disjointness": {"co_occurrence_rate": 0.0}},
         }
     return profile
 
@@ -143,13 +149,56 @@ def test_new_unused_and_used_terms() -> None:
     assert t["new_undeclared_classes"] == ["U3"]
     assert t["new_undeclared_predicates"] == ["up2"]
     assert t["resolved_undeclared"] == ["U1"]
-    # observed declared: 2 -> 3 of 4 declared terms
-    assert t["adoption_velocity"]["value"] == 0.25
+    # observed eligible declared terms among the 4 of the after profile: 2 -> 3
+    assert t["adoption_velocity"] == {
+        "observed_declared_before": 2,
+        "observed_declared_after": 3,
+        "eligible_declared_after": 4,
+        "value": 0.25,
+    }
 
 
-def test_adoption_velocity_none_without_declared_terms() -> None:
-    p = make(terms=[_term("u", "class", 1, declared=False)])
-    assert diff_profiles(p, p)["terms"]["adoption_velocity"]["value"] is None
+def test_adoption_velocity_uses_the_eligible_set_like_adoption() -> None:
+    # Deprecated (declared, not eligible) and undeclared terms are outside the denominator and both counts, so the
+    # velocity is the change in `adoption.*.adoption_rate_by_term` over one fixed set.
+    def side(a: int, b: int, dep: int, undeclared: int) -> Profile:
+        return make(
+            terms=[
+                _term("A", "class", a),
+                _term("B", "class", b),
+                {**_term("Dep", "class", dep), "eligible": False},
+                _term("U", "class", undeclared, declared=False),
+            ]
+        )
+
+    v = diff_profiles(side(0, 0, 5, 5), side(1, 0, 0, 0))["terms"]["adoption_velocity"]
+    assert v == {
+        "observed_declared_before": 0,
+        "observed_declared_after": 1,
+        "eligible_declared_after": 2,
+        "value": 0.5,
+    }
+    # a term deprecated in the after profile leaves both counts: it cannot inflate the denominator or the before side
+    before = make(terms=[_term("A", "class", 1), _term("B", "class", 1)])
+    after = make(terms=[_term("A", "class", 1), {**_term("B", "class", 0), "eligible": False}])
+    assert diff_profiles(before, after)["terms"]["adoption_velocity"] == {
+        "observed_declared_before": 1,
+        "observed_declared_after": 1,
+        "eligible_declared_after": 1,
+        "value": 0.0,
+    }
+
+
+def test_adoption_velocity_none_without_eligible_terms() -> None:
+    for terms in (
+        [_term("u", "class", 1, declared=False)],
+        [{**_term("d", "class", 1), "eligible": False}],
+        [],
+    ):
+        p = make(terms=terms)
+        v = diff_profiles(p, p)["terms"]["adoption_velocity"]
+        assert v["value"] is None
+        assert v["eligible_declared_after"] == 0
 
 
 def test_term_churn_and_jaccard() -> None:
@@ -277,6 +326,27 @@ def test_rate_deltas_none_safe() -> None:
     dr = diff_profiles(before, after)["drift"]["domain_range"]
     assert dr["domain"]["violation_rate"]["delta"] == pytest.approx(0.2)
     assert dr["range"]["unknown_rate"] == {"before": None, "after": 0.5, "delta": None}
+
+
+def test_domain_range_drift_reports_compatible_rate_beside_violation_and_unknown() -> None:
+    before = make()
+    after = make()
+    after["semantic"]["domain_range"]["domain"]["compatible_rate"] = 0.5
+    dr = diff_profiles(before, after)["drift"]["domain_range"]
+    for side in ("domain", "range"):
+        assert set(dr[side]) == {"violation_rate", "unknown_rate", "compatible_rate"}
+        for key in dr[side]:
+            assert set(dr[side][key]) == {"before", "after", "delta"}
+    assert dr["domain"]["compatible_rate"] == {"before": 0.9, "after": 0.5, "delta": pytest.approx(-0.4)}
+    # an empty denominator on both sides stays null rather than becoming a delta of zero
+    assert dr["range"]["compatible_rate"] == {"before": None, "after": None, "delta": None}
+
+
+def test_disjointness_drift_is_the_co_occurrence_rate() -> None:
+    after = make()
+    after["semantic"]["hierarchy"]["disjointness"]["co_occurrence_rate"] = 0.25
+    sem = diff_profiles(make(), after)["semantic"]["disjointness"]
+    assert sem == {"co_occurrence_rate": {"before": 0.0, "after": 0.25, "delta": 0.25}}
 
 
 def test_drift_not_evaluable_without_semantic() -> None:

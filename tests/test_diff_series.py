@@ -115,8 +115,9 @@ def test_undeclared_class_delta_and_domain_violation_delta() -> None:
     before = make(sources={"alpha": source(10, undeclared=1, violation=0.1), "beta": source(10, violation=None)})
     after = make(sources={"alpha": source(10, undeclared=4, violation=0.4), "beta": source(10, violation=0.2)})
     result = diff_profiles(before, after)["drift"]["sources"]
-    assert result["undeclared_class_delta"]["alpha"] == 3
-    assert result["undeclared_class_delta"]["beta"] == 0
+    # same {before, after, delta} shape as every sibling in the block
+    assert result["undeclared_class_delta"]["alpha"] == {"before": 1, "after": 4, "delta": 3}
+    assert result["undeclared_class_delta"]["beta"] == {"before": 0, "after": 0, "delta": 0}
     alpha = result["domain_violation_rate_delta"]["alpha"]
     assert (alpha["before"], alpha["after"]) == (0.1, 0.4)
     assert alpha["delta"] == pytest.approx(0.3)

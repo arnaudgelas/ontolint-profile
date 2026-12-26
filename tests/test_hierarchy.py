@@ -102,8 +102,10 @@ def test_disjoint_pair_all_disjoint_and_blank_member() -> None:
     d = run(onto, types)["disjointness"]
     assert d["axiom_count"] == 3
     assert d["not_evaluable_axioms"] == 1
-    assert d["co_occurrence_count"] == 2
-    assert d["violation_rate"] == 2 / 3
+    assert d["co_occurrence_entity_count"] == 2  # entities, not pairs: y has two disjoint pairs but counts once
+    assert d["co_occurrence_rate"] == 2 / 3
+    assert "co_occurrence_count" not in d
+    assert "violation_rate" not in d
     assert d["truncated"] is False
     assert [s["entity"] for s in d["sample"]] == [str(EX.x), str(EX.y)]
     assert d["sample"][0]["classes"] == [str(EX.A), str(EX.B)]
@@ -113,7 +115,7 @@ def test_sample_truncated() -> None:
     onto = graph(*classes(EX.A, EX.B), (EX.A, OWL.disjointWith, EX.B))
     types: dict[Node, frozenset[URIRef]] = {EX[f"e{i:03d}"]: frozenset({EX.A, EX.B}) for i in range(150)}
     d = run(onto, types)["disjointness"]
-    assert d["co_occurrence_count"] == 150
+    assert d["co_occurrence_entity_count"] == 150
     assert len(d["sample"]) == 100
     assert d["truncated"] is True
 
@@ -130,7 +132,8 @@ def test_empty_data_rates_none() -> None:
     ):
         assert g[k] is None
     assert g["classes_per_entity"]["count"] == 0
-    assert out["disjointness"]["violation_rate"] is None
+    assert out["disjointness"]["co_occurrence_rate"] is None
+    assert out["disjointness"]["co_occurrence_entity_count"] == 0
 
 
 def test_deterministic_unmutated_no_score() -> None:

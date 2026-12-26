@@ -179,11 +179,11 @@ def _terms(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any
     ub = set(before.get("undeclared_classes", ())) | set(before.get("undeclared_predicates", ()))
     ua = set(after.get("undeclared_classes", ())) | set(after.get("undeclared_predicates", ()))
 
-    def declared_observed(records: Mapping[str, Mapping[str, Any]]) -> int:
-        return sum(1 for r in records.values() if r.get("declared") and _count(r) > 0)
-
-    declared_after = sum(1 for r in ra.values() if r.get("declared"))
-    obs_b, obs_a = declared_observed(rb), declared_observed(ra)
+    # The adoption.* set of the after profile (declared, and not deprecated, abstract or excluded), held fixed on
+    # both sides so that the two observed counts and the denominator describe the same terms.
+    eligible = {t for t, r in ra.items() if r.get("declared") and r.get("eligible")}
+    obs_b, obs_a = len(eligible & ob), len(eligible & oa)
+    eligible_after = len(eligible)
     gap = _inventory_gap(before, after)
     inventory_based: dict[str, Any] = {
         "new_terms": sorted(oa - set(rb)),
@@ -192,8 +192,8 @@ def _terms(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any
         "adoption_velocity": {
             "observed_declared_before": obs_b,
             "observed_declared_after": obs_a,
-            "declared_terms_after": declared_after,
-            "value": (obs_a - obs_b) / declared_after if declared_after else None,
+            "eligible_declared_after": eligible_after,
+            "value": (obs_a - obs_b) / eligible_after if eligible_after else None,
         },
     }
     if gap is not None:
@@ -268,7 +268,7 @@ def _source_drift(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[s
         "removed": sorted(set(sb) - set(sa)),
         "triple_share": share,
         "undeclared_class_delta": {
-            n: int(sa[n].get("undeclared_class_count") or 0) - int(sb[n].get("undeclared_class_count") or 0)
+            n: _rate(int(sb[n].get("undeclared_class_count") or 0), int(sa[n].get("undeclared_class_count") or 0))
             for n in common
         },
         "domain_violation_rate_delta": {
@@ -295,7 +295,9 @@ def _drift(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any
     if both and _get(sb, "domain_range") and _get(sa, "domain_range"):
         domain_range = {
             side: _rates(
-                _get(sb, "domain_range", side), _get(sa, "domain_range", side), ("violation_rate", "unknown_rate")
+                _get(sb, "domain_range", side),
+                _get(sa, "domain_range", side),
+                ("violation_rate", "unknown_rate", "compatible_rate"),
             )
             for side in ("domain", "range")
         }
@@ -346,7 +348,7 @@ def _semantic(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, 
         "mode": {"before": sb.get("mode"), "after": sa.get("mode")},
         "hierarchy": _rates(_get(sb, "hierarchy", "graph"), _get(sa, "hierarchy", "graph"), graph_rates),
         "disjointness": _rates(
-            _get(sb, "hierarchy", "disjointness"), _get(sa, "hierarchy", "disjointness"), ("violation_rate",)
+            _get(sb, "hierarchy", "disjointness"), _get(sa, "hierarchy", "disjointness"), ("co_occurrence_rate",)
         ),
     }
 

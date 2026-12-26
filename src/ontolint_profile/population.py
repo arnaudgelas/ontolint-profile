@@ -252,8 +252,10 @@ class _Scan:
             self.self_loops += 1
 
     def _add_type(self, subject: Node, obj: Node) -> None:
-        self.typed_subjects.add(subject)
+        # Only an IRI class makes a subject typed: it is the only type the type index, the class records and the
+        # hierarchy block can use, so every typed count and rate agrees on who is typed.
         if isinstance(obj, URIRef):
+            self.typed_subjects.add(subject)
             self.class_subjects[obj].add(subject)
             self.class_assertions[obj] += 1
 
@@ -290,7 +292,9 @@ def _graph_shape(scan: _Scan) -> dict[str, Any]:
         "in_degree": summarize(scan.in_degree.values()),
         "out_degree_tail": {
             "hub_threshold": threshold,
-            "entities_above_p99": sum(1 for value in out_values if threshold is not None and value > threshold),
+            "entities_above_hub_threshold": sum(
+                1 for value in out_values if threshold is not None and value > threshold
+            ),
         },
     }
 
