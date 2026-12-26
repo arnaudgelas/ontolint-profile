@@ -12,7 +12,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -57,7 +57,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
-          enable-cache: true
+          enable-cache: false # nothing restored from a cache may end up in a published file
       - run: uv build --out-dir dist
       - run: uv run --locked twine check --strict dist/*
       - name: The wheel installs cleanly and reports the expected version
@@ -98,7 +98,7 @@ jobs:
   publish-pypi:
     name: Publish to PyPI
     needs: build
-    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment:
@@ -116,7 +116,7 @@ jobs:
   github-release:
     name: Create the GitHub release
     needs: publish-pypi
-    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

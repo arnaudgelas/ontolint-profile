@@ -1,5 +1,6 @@
 """Security and structure of the CI and release workflows (parsed, not grepped)."""
 
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -146,7 +147,6 @@ def test_pypi_publishing_uses_trusted_publishing_with_a_protected_environment() 
     assert job["environment"]["name"] == "pypi"
     assert job["permissions"]["id-token"] == "write"
     assert "build" in job["needs"]
-    assert "refs/tags/v" in str(job.get("if", ""))
     publish = [s for s in _steps(job) if str(s.get("uses", "")).startswith("pypa/gh-action-pypi-publish@")]
     assert len(publish) == 1
     assert "password" not in publish[0].get("with", {})
@@ -160,9 +160,75 @@ def test_testpypi_is_manual_only_and_uses_its_own_environment() -> None:
     assert publish["with"]["repository-url"] == "https://test.pypi.org/legacy/"
 
 
-def test_pypi_is_never_published_from_a_manual_run() -> None:
-    assert "workflow_dispatch" not in str(RELEASE["jobs"]["publish-pypi"].get("if", "")).replace("!=", "")
-    assert "refs/tags/v" in str(RELEASE["jobs"]["publish-pypi"]["if"])
+def _runs(condition: str, event: str, ref: str) -> bool:
+    """Evaluate the small subset of the expression language the release conditions use: ``&&`` of comparisons."""
+    ref_type = "tag" if ref.startswith("refs/tags/") else "branch"
+    context = {"github.event_name": event, "github.ref_type": ref_type, "github.ref": ref}
+    for clause in (c.strip() for c in condition.split("&&")):
+        if match := re.fullmatch(r"([\w.]+) == '([^']*)'", clause):
+            holds = context[match.group(1)] == match.group(2)
+        elif match := re.fullmatch(r"startsWith\(([\w.]+), '([^']*)'\)", clause):
+            holds = context[match.group(1)].startswith(match.group(2))
+        else:
+            raise AssertionError(f"condition clause {clause!r} is outside the subset this test understands")
+        if not holds:
+            return False
+    return True
+
+
+TRIGGERS = [
+    ("push", "refs/tags/v1.2.3"),
+    ("push", "refs/tags/vx"),
+    ("workflow_dispatch", "refs/heads/main"),
+    ("workflow_dispatch", "refs/heads/feature"),
+    ("workflow_dispatch", "refs/tags/v1.2.3"),  # the Actions UI lets you run a workflow on a tag
+]
+
+
+@pytest.mark.parametrize(("event", "ref"), TRIGGERS)
+def test_pypi_and_the_github_release_run_for_a_pushed_version_tag_and_nothing_else(event: str, ref: str) -> None:
+    expected = event == "push" and ref.startswith("refs/tags/v")
+    for name in ("publish-pypi", "github-release"):
+        assert _runs(str(RELEASE["jobs"][name]["if"]), event, ref) is expected, f"{name} on {event} {ref}"
+
+
+@pytest.mark.parametrize(("event", "ref"), TRIGGERS)
+def test_testpypi_runs_for_a_manual_run_and_never_for_a_tag_push(event: str, ref: str) -> None:
+    assert _runs(str(RELEASE["jobs"]["publish-testpypi"]["if"]), event, ref) is (event == "workflow_dispatch")
+
+
+def test_a_run_never_reaches_both_indexes() -> None:
+    for event, ref in TRIGGERS:
+        both = [_runs(str(RELEASE["jobs"][name]["if"]), event, ref) for name in ("publish-pypi", "publish-testpypi")]
+        assert sum(both) <= 1, f"{event} {ref} would publish to both indexes"
+
+
+def test_only_the_pypi_job_uses_the_pypi_environment() -> None:
+    environments = {
+        name: job["environment"]["name"] if isinstance(job["environment"], dict) else job["environment"]
+        for name, job in RELEASE["jobs"].items()
+        if "environment" in job
+    }
+    assert environments == {"publish-testpypi": "testpypi", "publish-pypi": "pypi"}
+
+
+def test_every_job_that_can_publish_depends_on_the_build_and_so_on_verification_and_the_checks() -> None:
+    jobs = RELEASE["jobs"]
+
+    def ancestors(name: str) -> set[str]:
+        needs = jobs[name].get("needs", [])
+        direct = {needs} if isinstance(needs, str) else set(needs)
+        return direct.union(*(ancestors(n) for n in direct)) if direct else set()
+
+    for name in ("publish-pypi", "publish-testpypi", "github-release"):
+        assert {"build", "verify", "checks"} <= ancestors(name), name
+
+
+def test_release_builds_do_not_restore_a_dependency_cache() -> None:
+    for name, job in RELEASE["jobs"].items():
+        for step in _steps(job):
+            if str(step.get("uses", "")).startswith("astral-sh/setup-uv@"):
+                assert step["with"]["enable-cache"] is False, f"{name}: a cache could carry code into the artifacts"
 
 
 def test_artifacts_are_built_once_and_published_unchanged() -> None:
@@ -195,6 +261,11 @@ def test_concurrent_releases_of_the_same_ref_are_not_cancelled() -> None:
     assert concurrency["cancel-in-progress"] is False
 
 
+def test_a_rehearsal_cannot_displace_a_queued_release() -> None:
+    # A queued run is replaced by a newer run of the same group, so the group must tell refs apart.
+    assert "github.ref" in RELEASE["concurrency"]["group"]
+
+
 def test_dependabot_keeps_the_pinned_actions_current() -> None:
     config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
     ecosystems = {u["package-ecosystem"] for u in config["updates"]}
@@ -205,3 +276,50 @@ def test_release_documentation_covers_the_manual_setup() -> None:
     text = (ROOT / "docs" / "releasing.md").read_text(encoding="utf-8").lower()
     for required in ("trusted publisher", "pending publisher", "environment", "testpypi", "release.yml", "yank"):
         assert required in text, f"docs/releasing.md should mention {required!r}"
+
+
+DOC = (ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
+
+
+def _json_bodies() -> list[Any]:
+    """Every JSON request body in the admin procedure: a heredoc that follows ``--input -``."""
+    bodies = re.findall(r"--input - <<'?EOF'?\n(.*?)\nEOF", DOC, flags=re.DOTALL)
+    return [json.loads(b.replace("$ME", "1")) for b in bodies]
+
+
+def test_every_json_body_in_the_admin_procedure_parses() -> None:
+    assert len(_json_bodies()) == 4  # pypi environment, two tag rulesets, main ruleset
+
+
+def test_the_documented_required_checks_are_the_job_names_ci_reports() -> None:
+    reported: set[str] = set()
+    for job in CI["jobs"].values():
+        name = str(job["name"])
+        if "${{ matrix.os }}" in name:
+            reported |= {name.replace("${{ matrix.os }}", os) for os in job["strategy"]["matrix"]["os"]}
+        else:
+            reported.add(name)
+    main = next(b for b in _json_bodies() if b.get("name") == "main")
+    rule = next(r for r in main["rules"] if r["type"] == "required_status_checks")
+    required = {c["context"] for c in rule["parameters"]["required_status_checks"]}
+    assert required == reported
+
+
+def test_the_documented_environments_are_the_ones_the_workflow_uses() -> None:
+    used = {j["environment"]["name"] for j in RELEASE["jobs"].values() if "environment" in j}
+    for name in used:
+        assert f"environments/{name}" in DOC
+        assert f"`{name}`" in DOC
+
+
+def test_the_tag_rules_leave_no_bypass_on_the_rules_that_protect_published_tags() -> None:
+    protect = next(b for b in _json_bodies() if b.get("name") == "release-tags")
+    assert protect["bypass_actors"] == []
+    assert {r["type"] for r in protect["rules"]} == {"deletion", "update"}
+    assert protect["conditions"]["ref_name"]["include"] == ["refs/tags/v*"]
+
+
+def test_the_reviewer_cannot_be_locked_out_by_self_review_prevention() -> None:
+    env = next(b for b in _json_bodies() if "reviewers" in b)
+    assert env["prevent_self_review"] is False  # the owner is the only maintainer
+    assert env["deployment_branch_policy"] == {"protected_branches": False, "custom_branch_policies": True}

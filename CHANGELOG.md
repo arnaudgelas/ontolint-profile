@@ -30,10 +30,12 @@ output schema; the schema version is recorded in every profile as `context.schem
 - **Per-graph profiles no longer carry a made-up context.** `provenance.graphs.*.profile.context` was a default context (`observed_at` null, `single_graph`, `complete_input`, no tenant or versions) next to real data. It is now the dataset's context narrowed to the graph: same time, ontology, reasoning, completeness, tenant, source system and versions, with the graph id as `dataset.identifier`, no digest, and `named_graph_scope: single_named_graph`. `diff` therefore refuses to compare a per-graph profile with a whole-dataset one.
 - The per-graph context also keeps the dataset's base IRI, so `provenance.graphs.*.profile.graph.relative_iri_count` is now counted for each graph instead of being `null`. Its `dataset.format` is the container's format (`trig`, `nquads`, `trix`) and its `dataset.version` the dataset's version: both describe where the graph came from, not the graph itself.
 - A pipeline manifest is rejected when its partially mapped, accepted or rejected records exceed the records read, each checked on its own. Before, `partial_mapping_rate` could exceed 1, and `acceptance_rate` and `mapping_coverage_rate` could exceed 1 whenever `records_rejected` was omitted.
+- **A manual run of the release workflow on a tag could publish to PyPI.** The `publish-pypi` and `github-release` jobs were conditioned on the ref being a tag, which is also true when the workflow is run by hand on a tag from the Actions tab, contradicting the documented "a manual run never publishes to PyPI". They now also require the `push` event. The release build no longer restores a dependency cache, and its concurrency group is per ref, so a rehearsal cannot displace a queued release.
 
 ### Documentation
 
 - The provenance section applies the reasoning mode exactly as the main profile does: term presence and counts (`comparison`, per-source term counts) are asserted in every mode, and only domain and range follow the mode. `only_in` with a single source is documented.
+- `docs/releasing.md` gives the exact commands for the repository settings that protect a release (a required reviewer and a tag-only deployment policy on the `pypi` environment, a tag ruleset for `v*`, status checks on `main`), the state observed before they were applied, how to verify each, how to back out, and how to rehearse on TestPyPI. The settings themselves are applied by the owner.
 
 ## [0.2.0] - 2026-12-13
 
