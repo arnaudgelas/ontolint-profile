@@ -120,19 +120,40 @@ def test_end_to_end_a_punned_term_profiled_twice() -> None:
     assert (v["observed_declared_before"], v["observed_declared_after"], v["value"]) == (1, 1, 0.0)
 
 
-def test_resolved_undeclared_is_decided_per_role() -> None:
+def _resolved(before: dict, after: dict) -> tuple[list[str], list[str]]:
+    t = diff_profiles(before, after)["terms"]
+    return t["resolved_undeclared_classes"], t["resolved_undeclared_predicates"]
+
+
+def test_resolved_undeclared_says_which_role_was_resolved() -> None:
     both = make(terms=[], undeclared_classes=[P], undeclared_predicates=[P])
-    predicate_left = make(terms=[], undeclared_predicates=[P])
-    none_left = make(terms=[])
-    # the class role was resolved, the predicate role was not: the IRI is still undeclared as a predicate, but one
-    # finding was resolved
-    assert diff_profiles(both, predicate_left)["terms"]["resolved_undeclared"] == [P]
-    assert diff_profiles(predicate_left, predicate_left)["terms"]["resolved_undeclared"] == []
-    assert diff_profiles(predicate_left, both)["terms"]["resolved_undeclared"] == []
-    assert diff_profiles(both, none_left)["terms"]["resolved_undeclared"] == [P]
-    # a different role in each profile is a resolved finding and a new one, not "unchanged"
     only_class = make(terms=[], undeclared_classes=[P])
-    assert diff_profiles(only_class, predicate_left)["terms"]["resolved_undeclared"] == [P]
+    only_predicate = make(terms=[], undeclared_predicates=[P])
+    none_left = make(terms=[])
+    # both roles resolved, only the class role, only the predicate role: three different answers
+    assert _resolved(both, none_left) == ([P], [P])
+    assert _resolved(both, only_predicate) == ([P], [])
+    assert _resolved(both, only_class) == ([], [P])
+    # a single role undeclared before is resolved in that role only
+    assert _resolved(only_class, none_left) == ([P], [])
+    assert _resolved(only_predicate, none_left) == ([], [P])
+    # nothing resolved, or the other direction (a new finding, not a resolved one)
+    assert _resolved(only_predicate, only_predicate) == ([], [])
+    assert _resolved(only_predicate, both) == ([], [])
+    # a different role in each profile is a resolved finding and a new one, not "unchanged"
+    assert _resolved(only_class, only_predicate) == ([P], [])
+    t = diff_profiles(only_class, only_predicate)["terms"]
+    assert t["new_undeclared_predicates"] == [P]
+    assert t["new_undeclared_classes"] == []
+
+
+def test_the_undeclared_lists_are_symmetric_per_role() -> None:
+    before = make(terms=[], undeclared_classes=["C1", P], undeclared_predicates=["p1"])
+    after = make(terms=[], undeclared_classes=["C2"], undeclared_predicates=["p2", P])
+    t = diff_profiles(before, after)["terms"]
+    assert (t["new_undeclared_classes"], t["resolved_undeclared_classes"]) == (["C2"], ["C1", P])
+    assert (t["new_undeclared_predicates"], t["resolved_undeclared_predicates"]) == ([P, "p2"], ["p1"])
+    assert "resolved_undeclared" not in t
 
 
 def test_excluding_a_predicate_does_not_hide_the_unused_class_of_the_same_iri() -> None:

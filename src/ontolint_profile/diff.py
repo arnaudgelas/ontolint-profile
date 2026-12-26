@@ -182,46 +182,54 @@ def _growth(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, An
     return {"graph": graph, **out}
 
 
-def _undeclared(profile: Mapping[str, Any]) -> set[TermKey]:
-    """Undeclared classes and predicates as kind-tagged keys: an IRI undeclared in both roles is two findings."""
-    return {("class", str(t)) for t in profile.get("undeclared_classes", ())} | {
-        ("property", str(t)) for t in profile.get("undeclared_predicates", ())
+def _undeclared(profile: Mapping[str, Any], field: str) -> set[str]:
+    return {str(t) for t in profile.get(field, ())}
+
+
+def _adoption_velocity(after: Mapping[str, Any], ob: set[TermKey], oa: set[TermKey]) -> dict[str, Any]:
+    records = _records(after)
+    if any(r.get("declared") and not isinstance(r.get("eligible"), bool) for r in records.values()):
+        # Without the flag the eligible set is empty, and an empty set would read as "no declared term to adopt"
+        # (a null value) when the truth is that the profile does not say which terms count.
+        return {
+            "status": "not_evaluable",
+            "reason": "the after profile's term records lack the boolean `eligible` flag (an older or hand-built "
+            "profile), so the set of declared terms that count towards adoption is unknown",
+        }
+    # The adoption.* set of the after profile (declared, and not deprecated, abstract or excluded), held fixed on
+    # both sides so that the two observed counts and the denominator describe the same terms. A term that left the
+    # ontology or became ineligible after the baseline is outside both counts, including its before-side use.
+    eligible = {key for key, r in records.items() if r.get("declared") and r.get("eligible")}
+    obs_b, obs_a = len(eligible & ob), len(eligible & oa)
+    return {
+        "observed_declared_before": obs_b,
+        "observed_declared_after": obs_a,
+        "eligible_declared_after": len(eligible),
+        "value": (obs_a - obs_b) / len(eligible) if eligible else None,
     }
 
 
 def _terms(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
     rb, ra = _records(before), _records(after)
     ob, oa = _observed(rb), _observed(ra)
-    ub, ua = _undeclared(before), _undeclared(after)
-
-    # The adoption.* set of the after profile (declared, and not deprecated, abstract or excluded), held fixed on
-    # both sides so that the two observed counts and the denominator describe the same terms.
-    eligible = {key for key, r in ra.items() if r.get("declared") and r.get("eligible")}
-    obs_b, obs_a = len(eligible & ob), len(eligible & oa)
-    eligible_after = len(eligible)
+    ub_c, ua_c = _undeclared(before, "undeclared_classes"), _undeclared(after, "undeclared_classes")
+    ub_p, ua_p = _undeclared(before, "undeclared_predicates"), _undeclared(after, "undeclared_predicates")
     gap = _inventory_gap(before, after)
     inventory_based: dict[str, Any] = {
         "new_terms": _iris(oa - set(rb)),
         "became_unused": _iris(ob - oa),
         "became_used": _iris(key for key in oa & set(rb) if key not in ob),
-        "adoption_velocity": {
-            "observed_declared_before": obs_b,
-            "observed_declared_after": obs_a,
-            "eligible_declared_after": eligible_after,
-            "value": (obs_a - obs_b) / eligible_after if eligible_after else None,
-        },
+        "adoption_velocity": _adoption_velocity(after, ob, oa),
     }
     if gap is not None:
         inventory_based = {key: dict(gap) for key in inventory_based}
     return {
         **inventory_based,
-        "new_undeclared_classes": sorted(
-            set(after.get("undeclared_classes", ())) - set(before.get("undeclared_classes", ()))
-        ),
-        "new_undeclared_predicates": sorted(
-            set(after.get("undeclared_predicates", ())) - set(before.get("undeclared_predicates", ()))
-        ),
-        "resolved_undeclared": _iris(ub - ua),
+        # Per role: an IRI undeclared as both a class and a predicate is two findings, and each list says which.
+        "new_undeclared_classes": sorted(ua_c - ub_c),
+        "new_undeclared_predicates": sorted(ua_p - ub_p),
+        "resolved_undeclared_classes": sorted(ub_c - ua_c),
+        "resolved_undeclared_predicates": sorted(ub_p - ua_p),
     }
 
 

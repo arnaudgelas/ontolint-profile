@@ -96,7 +96,7 @@ def test_identical_profiles_have_no_changes() -> None:
     assert result["growth"]["graph"]["triples"]["delta"] == 0
     assert result["growth"]["classes"] == []
     assert result["growth"]["properties"] == []
-    for key in ("new_terms", "became_unused", "became_used", "new_undeclared_classes", "resolved_undeclared"):
+    for key in ("new_terms", "became_unused", "became_used", "new_undeclared_classes", "resolved_undeclared_classes"):
         assert result["terms"][key] == []
     assert result["churn"]["terms"]["churn_rate"] == 0.0
     assert result["churn"]["terms"]["added"] == 0
@@ -147,7 +147,8 @@ def test_new_unused_and_used_terms() -> None:
     assert t["became_used"] == ["B"]
     assert t["new_undeclared_classes"] == ["U3"]
     assert t["new_undeclared_predicates"] == ["up2"]
-    assert t["resolved_undeclared"] == ["U1"]
+    assert t["resolved_undeclared_classes"] == ["U1"]
+    assert t["resolved_undeclared_predicates"] == []
     # observed eligible declared terms among the 4 of the after profile: 2 -> 3
     assert t["adoption_velocity"] == {
         "observed_declared_before": 2,
@@ -452,3 +453,27 @@ def test_real_profiles() -> None:
     assert result["attribution"]["ontology"] == "unknown"
     json.dumps(result)
     assert typing.get_type_hints(diff_profiles)["force"] is bool
+
+
+def test_adoption_velocity_is_not_evaluable_without_the_eligibility_flag() -> None:
+    # an older or hand-built profile has no "eligible" on its term records: an empty eligible set would read as
+    # "no declared term to adopt" (a null value), which is a different statement from "cannot be told"
+    before = make(terms=[_term("A", "class", 1)])
+    after = make(terms=[_term("A", "class", 2), _term("B", "class", 0)])
+    for record in after["terms"]:
+        del record["eligible"]
+    terms = diff_profiles(before, after)["terms"]
+    velocity = terms["adoption_velocity"]
+    assert velocity["status"] == "not_evaluable"
+    assert "eligible" in velocity["reason"]
+    assert "value" not in velocity
+    # the other term lists do not depend on the flag
+    assert terms["new_terms"] == []
+    assert terms["became_used"] == []
+
+
+def test_adoption_velocity_with_no_declared_term_stays_a_null_value() -> None:
+    after = make(terms=[_term("U", "class", 1, declared=False)])
+    velocity = diff_profiles(make(terms=[]), after)["terms"]["adoption_velocity"]
+    assert velocity["value"] is None
+    assert "status" not in velocity
