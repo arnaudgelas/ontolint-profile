@@ -43,7 +43,6 @@ def make(
         "reasoning": "none",
         "input_inference": "none",
         "data_status": "asserted",
-        "imports_followed": False,
         "excluded_namespaces": [],
         "excluded_predicates": ["http://www.w3.org/1999/02/22-rdf-syntax-ns#type"],
         "named_graph_scope": "single_graph",

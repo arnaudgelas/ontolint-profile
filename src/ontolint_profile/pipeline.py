@@ -315,17 +315,17 @@ def text_report(profile: PopulationProfile) -> str:
     rate = shape["typed_entity_rate"]
     lines = [
         f"ontology triples: {profile.ontology_triples}",
-        f"data triples: {profile.data_triples}",
-        f"data subjects: {profile.data_subjects}",
-        f"data predicates: {profile.data_predicates}",
-        f"data objects: {profile.data_objects}",
+        f"data triples: {shape['triples']}",
+        f"data subjects: {shape['subjects']}",
+        f"data predicates: {shape['predicates']}",
+        f"data objects: {shape['objects']}",
         f"typed entity rate: {'n/a' if rate is None else f'{rate:.3f}'} "
         f"({shape['typed_subjects']}/{shape['subjects']})",
         f"unused classes: {len(profile.unused_classes)}",
         f"unused properties: {len(profile.unused_properties)}",
         f"undeclared classes: {len(profile.undeclared_classes)}",
         f"undeclared predicates: {len(profile.undeclared_predicates)}",
-        f"reasoning: {profile.context['reasoning']}; imports followed: {profile.context['imports_followed']}",
+        f"reasoning: {profile.context['reasoning']}",
         f"input inference (declared, not detected): {profile.context['input_inference']}; "
         f"data status: {profile.context['data_status']}",
         f"completeness: {profile.context['completeness']}; named graphs: {profile.context['named_graph_scope']}",

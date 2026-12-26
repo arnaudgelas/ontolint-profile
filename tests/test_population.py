@@ -21,7 +21,7 @@ def test_profile_separates_declared_unused_and_undeclared_terms() -> None:
 
     profile = profile_population(ontology, data)
 
-    assert profile.data_triples == 4
+    assert profile.graph["triples"] == 4
     assert profile.observed_classes == (str(EX.ExternalClass), str(EX.Person))
     assert profile.observed_predicates == (str(EX.name), str(EX.unknown))
     assert profile.unused_classes == (str(EX.Unused),)

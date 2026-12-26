@@ -50,7 +50,6 @@ def test_context_declares_scope_explicitly(tmp_path: Path) -> None:
     assert ctx["reasoning"] == "none"
     assert ctx["input_inference"] == "unknown"  # a file cannot say whether a reasoner wrote into it
     assert ctx["data_status"] == "unknown"
-    assert ctx["imports_followed"] is False
     assert ctx["named_graph_scope"] == "single_graph"
     assert ctx["sample"] is None
     assert ctx["completeness"] == "complete_input"
@@ -62,7 +61,6 @@ def test_imports_are_declared_but_never_silently_followed(tmp_path: Path) -> Non
     ontology = ONTOLOGY + imports
     o, d = _write(tmp_path, ontology=ontology)
     profile = profile_files(o, d, observed_at=FIXED)
-    assert profile["context"]["imports_followed"] is False
     assert profile["context"]["unresolved_imports"] == ["https://unreachable.invalid/x"]
 
 

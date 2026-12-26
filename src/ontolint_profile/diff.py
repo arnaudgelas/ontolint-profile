@@ -20,14 +20,8 @@ _REQUIRED_EQUAL = (
     "data_status",
     "completeness",
     "named_graph_scope",
-    "imports_followed",
     "excluded_namespaces",
     "excluded_predicates",
-)
-_INTERPRETATION = (
-    "Attribution reflects only differences in the recorded observation context (digests and versions); "
-    "a numeric change is not attributed to a cause beyond what those fields support, and 'unknown' means "
-    "a digest or version is missing on a side."
 )
 _MIN_HISTORY = 3
 _NO_ENTITY_SETS = "profiles carry aggregate counts, not entity sets or per-entity timestamps"
@@ -327,7 +321,6 @@ def _churn(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any
             "removed": removed,
             "union": len(union),
             "churn_rate": (added + removed) / len(union) if union else None,
-            "jaccard": len(ob & oa) / len(union) if union else None,
         },
         "entity_churn": dict(unavailable),
         "update_rate": dict(unavailable),
@@ -359,9 +352,7 @@ def _status(before: Any, after: Any) -> str:
 
 def _attribution(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
     cb, ca = _ctx(before), _ctx(after)
-    inference = [
-        tuple(c.get(k) for k in ("reasoning", "input_inference", "data_status", "imports_followed")) for c in (cb, ca)
-    ]
+    inference = [tuple(c.get(k) for k in ("reasoning", "input_inference", "data_status")) for c in (cb, ca)]
     return {
         "ontology": _status(_digest(before, "ontology"), _digest(after, "ontology")),
         "dataset": _status(_digest(before, "dataset"), _digest(after, "dataset")),
@@ -370,7 +361,6 @@ def _attribution(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[st
         "mapper": _status(cb.get("pipeline_version"), ca.get("pipeline_version")),
         "inference_config": "unchanged" if inference[0] == inference[1] else "changed",
         "sample": "unchanged" if cb.get("sample") == ca.get("sample") else "changed",
-        "interpretation": _INTERPRETATION,
     }
 
 

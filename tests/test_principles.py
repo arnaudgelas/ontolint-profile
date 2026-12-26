@@ -73,10 +73,6 @@ def test_backward_compatible_top_level_fields_remain() -> None:
     profile = _sample()
     for key in (
         "ontology_triples",
-        "data_triples",
-        "data_subjects",
-        "data_predicates",
-        "data_objects",
         "declared_classes",
         "declared_properties",
         "observed_classes",

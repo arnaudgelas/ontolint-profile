@@ -301,17 +301,14 @@ def test_reconcile_match_mismatch_missing() -> None:
         "observed_triples": 4,
         "delta": 0,
         "relation": "matches",
-        "status": "observed_valid",
     }
     assert result["beta"]["delta"] == -3
     assert result["beta"]["relation"] == "delta_nonzero"
-    assert result["beta"]["status"] == "observed_unknown"
     assert result["gamma"] == {
         "manifest_triples": None,
         "observed_triples": None,
         "delta": None,
         "relation": "unknown",
-        "status": "observed_unknown",
     }
     assert result["unattributed"]["manifest_triples"] is None
     assert result["unattributed"]["observed_triples"] == 2

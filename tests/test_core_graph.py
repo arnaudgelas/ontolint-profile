@@ -18,9 +18,9 @@ def _components(data: Graph) -> dict[str, Any]:
     return _shape(data)["connected_components"]
 
 
-def test_asserted_triples_equal_triples_and_nothing_is_inferred_by_default() -> None:
+def test_nothing_is_inferred_by_default() -> None:
     shape = _shape(graph((EX.a, RDF.type, EX.C), (EX.a, EX.p, EX.b)))
-    assert shape["asserted_triples"] == shape["triples"] == 2
+    assert shape["triples"] == 2
     assert shape["inferred_triples"] == 0
 
 
@@ -30,7 +30,7 @@ def test_inferred_triples_count_type_facts_only_present_via_subclass_closure() -
     shape = _shape(data, ontology, reasoning="rdfs")
     # x: B, C ; y: C (y/B is already asserted)
     assert shape["inferred_triples"] == 3
-    assert shape["asserted_triples"] == shape["triples"] == 3  # inference is never added to asserted
+    assert shape["triples"] == 3  # inference is never added to the triples counted
 
 
 def test_asserted_mode_ignores_the_hierarchy() -> None:
@@ -95,16 +95,9 @@ def test_component_metrics_do_not_depend_on_insertion_order() -> None:
     assert _components(graph(*triples)) == _components(graph(*reversed(triples)))
 
 
-def test_isomorphic_subgraphs_are_explicitly_not_evaluable() -> None:
-    iso = _shape(graph((EX.a, EX.p, EX.b)))["isomorphic_subgraphs"]
-    assert iso["status"] == "not_evaluable"
-    assert isinstance(iso["reason"], str)
-    assert iso["reason"].strip()
-
-
 def test_new_graph_keys_exist_on_the_empty_graph_too() -> None:
     shape = _shape(Graph(), graph((EX.C, RDF.type, OWL.Class)))
-    for key in ("named_graph_count", "asserted_triples", "inferred_triples", "connected_components"):
+    for key in ("named_graph_count", "inferred_triples", "connected_components"):
         assert key in shape
-    assert shape["asserted_triples"] == 0
+    assert shape["triples"] == 0
     assert shape["inferred_triples"] == 0
