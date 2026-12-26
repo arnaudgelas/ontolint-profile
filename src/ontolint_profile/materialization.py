@@ -4,10 +4,10 @@ This is **evidence, never detection**. A graph cannot prove that no reasoner wro
 ``context.input_inference`` or ``context.data_status``: those stay what the caller declared. The numbers answer one
 question: *how closed is the data under the ontology's hierarchy?*
 
-* Subclass: of the entities that have an asserted type with a proper superclass, the share whose asserted types
+* Subclass: of the entities that have an input type with a proper superclass, the share whose input types
   already include every one of those superclasses (a forward-chained store types an ``Employee`` as ``Person`` too).
 * Subproperty: of the assertions whose predicate has a proper superproperty, the share for which the same
-  subject and object are also asserted under every superproperty.
+  subject and object are also in the input under every superproperty.
 
 A share near 1 on a non-trivial hierarchy is what materialization looks like. A share near 0 is what asserted data
 looks like. Neither is proof: a careful author who types every entity with its whole class chain produces a high share

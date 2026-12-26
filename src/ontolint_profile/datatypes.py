@@ -1,6 +1,6 @@
 """Datatype and literal quality profiling (docs/population-metrics.md, section 6).
 
-Observation only: these metrics describe the asserted literals of one graph. They do not say
+Observation only: these metrics describe the literals of one input graph. They do not say
 that the ontology picked the right datatype, and they never produce a score. ``rdf:type``
 triples are excluded everywhere. Rates are ``None`` when their denominator is zero.
 """
@@ -232,7 +232,7 @@ def _metrics(items: list[tuple[str, str, Literal]], *, exact: bool) -> dict[str,
 def profile_literals(
     data: Graph, *, ontology: Graph | None = None, exact_lexical_forms: bool = False
 ) -> dict[str, Any]:
-    """Profile the asserted literals of ``data``: graph-level metrics, ``by_property`` and datatype mixing.
+    """Profile the literals of ``data``: graph-level metrics, ``by_property`` and datatype mixing.
 
     Invalid means the lexical form is outside the datatype's lexical space (``xsd.is_ill_typed``). Datatypes rdflib
     cannot validate are counted in ``unevaluable_datatype_count`` and never as invalid. Plain and language-tagged

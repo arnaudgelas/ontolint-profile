@@ -27,7 +27,7 @@ ontolint-profile --version
 # Profile a local snapshot (Turtle, RDF/XML, N-Triples, ...; TriG and N-Quads keep their named graphs)
 ontolint-profile population --ontology ontology.ttl --data graph.ttl
 
-# Add RDFS subclass reasoning (inferred facts are reported separately from asserted ones)
+# Add RDFS subclass reasoning (what the profiler infers is reported separately from what the input holds)
 ontolint-profile population --ontology ontology.ttl --data graph.ttl --reasoning rdfs
 
 # Declare that the file holds asserted triples only (undeclared, its status is reported as unknown)

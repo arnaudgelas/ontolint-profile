@@ -284,7 +284,7 @@ def _semantic_lines(profile: PopulationProfile) -> list[str]:
             if resolved:
                 lines.append(
                     f"{side} incompatible resolved by subclass reasoning: {resolved} "
-                    f"(of {sensitivity[side]['incompatible_asserted']} in asserted mode)"
+                    f"(of {sensitivity[side]['incompatible_asserted']} without subclass reasoning)"
                 )
     lines.append(f"invalid lexical forms: {profile.semantic['literals']['invalid_lexical_form_count']}")
     return lines

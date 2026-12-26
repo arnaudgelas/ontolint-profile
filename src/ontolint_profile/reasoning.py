@@ -21,6 +21,7 @@ from rdflib import RDF, RDFS, Graph, URIRef
 from rdflib.namespace import OWL
 from rdflib.term import Node
 
+# "asserted" means the profiler adds nothing (``--reasoning none``); the input itself may hold materialized triples.
 Mode = Literal["asserted", "rdfs"]
 # What the input already holds, as declared by the caller or the adapter: only asserted triples ("none"), triples a
 # reasoner materialized into it ("materialized"), or not known ("unknown"). The profiler cannot detect this itself.

@@ -239,4 +239,4 @@ def test_text_report_says_when_subclass_reasoning_would_resolve_violations(
     main(["population", "--ontology", str(tmp_path / "o.ttl"), "--data", str(tmp_path / "d.ttl"), "--format", "text"])
     out = capsys.readouterr().out
     assert "domain incompatible: 1" in out
-    assert "resolved by subclass reasoning" in out
+    assert "domain incompatible resolved by subclass reasoning: 1 (of 1 without subclass reasoning)" in out

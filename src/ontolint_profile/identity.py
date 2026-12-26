@@ -1,6 +1,6 @@
-"""Identity and linkage profile of asserted data (family 8 of ``docs/population-metrics.md``).
+"""Identity and linkage profile of the input data (family 8 of ``docs/population-metrics.md``).
 
-Only asserted triples are examined; ``rdf:type`` triples are excluded from link metrics. No
+Only the input's triples are examined; ``rdf:type`` triples are excluded from link metrics. No
 network access ever happens: broken external links are reported as ``not_evaluable`` because
 checking them needs dereferencing URLs. Output is JSON-compatible, sorted and deterministic,
 and there is deliberately no aggregate score. Rates are ``None`` when their denominator is 0.

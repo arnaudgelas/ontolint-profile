@@ -63,8 +63,7 @@ Without this context, a profile is an unqualified measurement and should not be 
 These metrics describe the observed graph without judging it:
 
 - total triples;
-- asserted triples;
-- inferred triples;
+- inferred type facts (from the profiler's `rdfs` closure; total triples count the input, which may be materialized);
 - unique subjects, predicates, and objects;
 - URI objects, literals, and blank nodes;
 - subjects without `rdf:type`;
@@ -90,7 +89,7 @@ For every eligible ontology term, report:
 - first and last observation;
 - source and tenant distribution;
 - time distribution;
-- asserted versus inferred usage;
+- input versus profiler-inferred usage;
 - whether the term is deprecated, abstract, annotation-only, imported, or optional.
 
 Useful summaries include:
@@ -406,7 +405,7 @@ Output schema version: `3`. Adding keys is compatible; removing or renaming a ke
 ### What a profile contains
 
 - `context`: ontology and dataset identifier, sha256 of the file bytes, format, version (the ontology's `owl:versionIRI` or `owl:versionInfo`; the dataset's as supplied), the base IRI used and whether it was supplied, profiler and schema version, observation time (injected, never read inside the profiler), source system, tenant, pipeline version and time window (each only as supplied, never invented), reasoning mode, the declared input inference (`--input-inference` for a file, the adapter's `inference` for a live store; `unknown` when undeclared, because the profiler cannot detect materialized inferences), data status (the input's status plus `_and_inferred` under `rdfs`; `asserted` only for an input declared free of inferences), lexical validation (`exact` or `lenient`, see the entry-point table under literals), unresolved `owl:imports` (listed, never fetched), sample, completeness, named-graph scope, whether blank nodes and provenance were retained, and for a live source the full snapshot declaration.
-- `graph`: triples, entities, object kinds, typed and untyped rates, degree distributions with a p99 hub threshold, self-loops, weakly connected components, asserted and inferred triple counts, named-graph count, and `relative_iri_count`. Isomorphic subgraph detection is reported as `not_evaluable`.
+- `graph`: triples, entities, object kinds, typed and untyped rates, degree distributions with a p99 hub threshold, self-loops, weakly connected components, the inferred type-fact count, named-graph count, and `relative_iri_count`. Isomorphic subgraph detection is reported as `not_evaluable`.
 - `terms`: one record per class and property: counts, usage rate and its denominator, status, eligibility, deprecated, abstract and annotation-only flags, declared types, the sources that observed it (when named graphs are attributed), and for properties cardinality tails, zero-value rate against a single declared domain, object uniqueness, object namespaces, self-loops, subject and object type distributions, inverse and reciprocal usage, datatypes and languages.
 - `adoption`, `top_terms`, `terms_page`: adoption by term and by volume over an explicit eligible set, never-observed terms, terms seen only in metadata; a top-k summary and paging of the inventory. These are computed from the full inventory, so they do not change when terms are paged or omitted.
 - `semantic`: domain and range, literals, hierarchy and `reasoning_sensitivity` (below).
@@ -447,7 +446,7 @@ Every input is parsed against an explicit base. rdflib would otherwise resolve a
 
 ### Semantic choices
 
-- Class records carry two instance counts. `distinct_entity_count` is direct: entities asserted to be of the class. `inherited_entity_count` adds the instances of every subclass in the ontology's `rdfs:subClassOf` closure. Both are computed the same way in every reasoning mode. Every summary that decides use (`status`, `unused_classes`, `adoption`, `top_terms`, `usage_rate`) uses the direct count, so "unused" keeps meaning "never instantiated directly". `inferred_count` (zero unless `rdfs`) and `semantic.hierarchy.classes.*.instance_entity_count` follow the requested mode.
+- Class records carry two instance counts. `distinct_entity_count` is direct: entities the input types as the class (in a materialized input, including types a reasoner added). `inherited_entity_count` adds the instances of every subclass in the ontology's `rdfs:subClassOf` closure. Both are computed the same way in every reasoning mode. Every summary that decides use (`status`, `unused_classes`, `adoption`, `top_terms`, `usage_rate`) uses the direct count, so "unused" keeps meaning "never instantiated directly". `inferred_count` (zero unless `rdfs`) and `semantic.hierarchy.classes.*.instance_entity_count` follow the requested mode.
 - Inferred data is never reported as asserted. A store that forward-chains, or a file exported with its inferences, looks like any other graph, so the input's status is a declaration. Undeclared, it is `unknown`, and `context.data_status` says `unknown` rather than `asserted`.
 
 - Unknown never merges into incompatible. A node with no `rdf:type` is absent from the type index, which means unknown, not empty.

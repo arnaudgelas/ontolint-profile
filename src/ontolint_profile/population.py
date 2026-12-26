@@ -3,7 +3,7 @@
 The functions in this module describe observed data. They intentionally do not
 assign a quality score or infer that an unused ontology term is a defect.
 
-Scope of this snapshot profiler (see docs/population-metrics.md, Phase 1): asserted
+Scope of this snapshot profiler (see docs/population-metrics.md, Phase 1): the input's
 triples of the provided graphs only. No reasoning, no import resolution, no
 domain/range evaluation. Statuses therefore never include ``observed_invalid``.
 """
@@ -522,7 +522,7 @@ def _reasoning_sensitivity(ontology: Graph, data: Graph, *, exact: bool) -> dict
     violation, but asserted mode cannot see the hierarchy. Reported whichever mode was run, so a reader never has
     to guess how much of a violation rate is an artifact of the reasoning regime.
 
-    Domain and range are evaluated twice, with asserted types and with the closure. ``unknown`` is reported once per
+    Domain and range are evaluated twice, with the input's types and with the closure. ``unknown`` is reported once per
     side: a node is unknown exactly when it has no type, the closure adds classes only to nodes that already have
     one, so both evaluations always agree (``tests/test_metric_fate.py`` checks it on random graphs).
     """
@@ -626,7 +626,7 @@ def _graph_extras(
 
 
 def _inherited_entity_counts(ontology: Graph, data: Graph) -> Counter[URIRef]:
-    """Per class, distinct entities asserted to be of the class or of any subclass (``rdfs:subClassOf`` closure).
+    """Per class, distinct entities the input types as the class or any subclass (``rdfs:subClassOf`` closure).
 
     Computed the same way in every reasoning mode, so a reader sees subclass instances without choosing one.
     """

@@ -233,7 +233,7 @@ def profile_named_graphs(  # noqa: PLR0913
     ``triples`` or in ``excluded_triple_count``.
 
     Reasoning follows the main profile's rule: presence and counts of terms (``comparison``,
-    ``observed_*`` and ``unused_*`` counts, ``typed_*``) are asserted in every mode, as
+    ``observed_*`` and ``unused_*`` counts, ``typed_*``) count the input in every mode, as
     ``terms[].assertion_count`` is; only semantic evaluations (``domain_range``) follow
     ``reasoning``. ``comparison.*.*.only_in`` names the single source asserting a term;
     with one source it is that source for every term.
