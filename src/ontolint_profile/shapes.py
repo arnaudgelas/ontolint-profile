@@ -32,6 +32,14 @@ Semantics:
   and its results are reported on the referencing shape. It is ``nested``, its status is
   ``not_applicable``, and it is left out of ``shape_count``, of the coverage rate and of
   ``shapes_without_targets``, because "no target" would wrongly suggest an inactive shape.
+* Deactivated shapes (SHACL 1.0, section 2.1.5): all nodes conform to a shape with ``sh:deactivated true``, so nothing
+  is checked by it. It, and every shape pyshacl reaches only through it, is ``excluded_by_scope``, listed in
+  ``excluded_shapes`` and left out of the shape counts, the coverage rate and the graph-level node counts; its targets
+  are not inherited by its property shapes. A shape that uses it (``sh:node``, ``sh:not``, ...) is evaluated as SHACL
+  says, with every node conforming to the deactivated one.
+* ``sh:deactivated`` must be an ``xsd:boolean``. pyshacl applies Python truthiness to any literal, so it silently skips
+  a shape whose value is the string ``"false"``. Such a shape, and what is reached only through it, is
+  ``not_evaluable`` and left out of the graph-level node counts.
 """
 
 from __future__ import annotations
@@ -40,12 +48,12 @@ import hashlib
 import logging
 import re
 from collections import Counter, defaultdict
-from collections.abc import Generator
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from typing import Any
 
 from pyshacl import validate
-from rdflib import RDF, RDFS, Graph, URIRef
+from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 from rdflib.collection import Collection
 from rdflib.namespace import OWL, SH
 from rdflib.term import BNode, Node
@@ -199,22 +207,34 @@ def _own_targets(shapes: Graph, data: Graph, ontology: Graph, shape: Node) -> se
     return targets
 
 
-def _all_targets(shapes: Graph, data: Graph, ontology: Graph, shape_nodes: set[Node]) -> dict[Node, set[Node]]:
-    own = {s: _own_targets(shapes, data, ontology, s) for s in shape_nodes}
-    memo: dict[Node, set[Node]] = {}
+def _all_targets(
+    shapes: Graph, data: Graph, ontology: Graph, states: dict[Node, str], not_run: set[Node]
+) -> dict[Node, set[Node]]:
+    """Targets per shape, inherited through ``sh:property``.
 
-    def resolve(s: Node, stack: frozenset[Node]) -> set[Node]:
+    A deactivated parent (``off``) hands down nothing. A shape pyshacl runs also inherits nothing from a parent it
+    does not run (``not_run``): those nodes were never checked against it.
+    """
+    own = {s: _own_targets(shapes, data, ontology, s) for s in states}
+    off = {s for s, state in states.items() if state == "off"}
+
+    def resolve(s: Node, stack: frozenset[Node], blocked: set[Node], memo: dict[Node, set[Node]]) -> set[Node]:
         if s in memo:
             return memo[s]
         out = set(own.get(s, ()))
         for parent in shapes.subjects(SH.property, s):
-            if parent not in stack:
-                out |= resolve(parent, stack | {s})
+            if parent not in stack and parent not in blocked:
+                out |= resolve(parent, stack | {s}, blocked, memo)
         if not stack:
             memo[s] = out
         return out
 
-    return {s: resolve(s, frozenset()) for s in shape_nodes}
+    declared: dict[Node, set[Node]] = {}
+    checked: dict[Node, set[Node]] = {}
+    return {
+        s: resolve(s, frozenset(), off, declared) if s in not_run else resolve(s, frozenset(), off | not_run, checked)
+        for s in states
+    }
 
 
 def _list_members(shapes: Graph, head: Node) -> list[Node]:
@@ -241,6 +261,73 @@ def _referenced(shapes: Graph) -> set[Node]:
     return {s for s in found if _is_shape_node(s)}
 
 
+def _deactivation(shapes: Graph, shape: Node) -> str:
+    """``on`` (pyshacl evaluates the shape), ``off`` (deactivated) or ``invalid`` (skipped for an ill-formed value)."""
+    values = set(shapes.objects(shape, SH.deactivated))
+    if not values:
+        return "on"
+    value = next(iter(values))
+    if len(values) > 1 or not isinstance(value, Literal):
+        return "invalid"
+    if value.datatype == XSD.boolean and not value.ill_typed:
+        return "off" if value.value else "on"
+    # pyshacl tests bool(value.value): whatever it skips must not be reported as evaluated
+    return "invalid" if value.value else "on"
+
+
+def _references(shapes: Graph, shape_nodes: set[Node]) -> dict[Node, set[Node]]:
+    """The shapes pyshacl consults while it evaluates each shape."""
+    out: dict[Node, set[Node]] = {}
+    for shape in shape_nodes:
+        refs: set[Node] = set()
+        for predicate in (SH.property, *_SHAPE_VALUED, SH["not"]):
+            refs.update(shapes.objects(shape, predicate))
+        for predicate in _SHAPE_LISTS:
+            for head in shapes.objects(shape, predicate):
+                refs.update(_list_members(shapes, head))
+        # a disjoint qualified shape also consults its siblings' value shapes, even those of deactivated siblings
+        if any(getattr(v, "value", None) for v in shapes.objects(shape, SH.qualifiedValueShapesDisjoint)):
+            for parent in shapes.subjects(SH.property, shape):
+                for sibling in shapes.objects(parent, SH.property):
+                    if sibling != shape:
+                        refs.update(shapes.objects(sibling, SH.qualifiedValueShape))
+        out[shape] = refs & shape_nodes
+    return out
+
+
+def _reach(refs: dict[Node, set[Node]], starts: Iterable[Node], expand: Callable[[Node], bool]) -> set[Node]:
+    """``starts`` and everything referenced from them, following the references of the nodes ``expand`` accepts."""
+    seen = set(starts)
+    stack = list(seen)
+    while stack:
+        current = stack.pop()
+        if expand(current):
+            new = refs[current] - seen
+            seen |= new
+            stack.extend(new)
+    return seen
+
+
+def _not_run(shapes: Graph, states: dict[Node, str]) -> tuple[set[Node], set[Node]]:
+    """Shapes pyshacl never evaluates, as (excluded because deactivated, not evaluable because ill-formed).
+
+    A shape is live when it is active and either a root (it declares a target, or nothing references it) or referenced
+    by a live shape. It is not run when its own state says so, or when it is reached from such a shape and not live.
+    """
+    refs = _references(shapes, set(states))
+    referenced: set[Node] = set().union(*refs.values())
+    roots = [n for n, state in states.items() if state == "on" and (_declares_target(shapes, n) or n not in referenced)]
+    live = _reach(refs, roots, lambda n: states[n] == "on")
+
+    def dead_from(state: str) -> set[Node]:
+        own = {n for n in states if states[n] == state}
+        return own | (_reach(refs, own, lambda n: n in own or n not in live) - live)
+
+    off = {n for n, state in states.items() if state == "off"}
+    broken = dead_from("invalid") - off
+    return dead_from("off") - broken, broken
+
+
 def _declares_target(shapes: Graph, shape: Node) -> bool:
     """Whether the shape names a target itself (whether or not any data node matches it)."""
     if any((shape, p, None) in shapes for p in (*_TARGET_PREDS, *_UNEVALUABLE_TARGETS)):
@@ -248,12 +335,13 @@ def _declares_target(shapes: Graph, shape: Node) -> bool:
     return any((shape, RDF.type, c) in shapes for c in (RDFS.Class, OWL.Class))
 
 
-def _nested(shapes: Graph, shape_nodes: set[Node]) -> set[Node]:
+def _nested(shapes: Graph, shape_nodes: set[Node], excluded: set[Node]) -> set[Node]:
     """Shapes evaluated only through a referencing shape (see the module docstring).
 
-    A shape is nested when it declares no target of its own, and either it is referenced by a shape-expecting
-    parameter or it is a ``sh:property`` of shapes, and every shape that holds it through ``sh:property`` is nested
-    too. A shape with a declared target that matches no data is never nested: it stays in ``shapes_without_targets``.
+    Excluded shapes evaluate nothing, so they do not count as holders. A shape is nested when it declares no target of
+    its own, and either it is referenced by a shape-expecting parameter or it is a ``sh:property`` of shapes, and every
+    shape that holds it through ``sh:property`` is nested too. A shape with a declared target that matches no data is
+    never nested: it stays in ``shapes_without_targets``.
     """
     referenced = _referenced(shapes) & shape_nodes
     candidates = {s for s in shape_nodes if not _declares_target(shapes, s)}
@@ -262,7 +350,7 @@ def _nested(shapes: Graph, shape_nodes: set[Node]) -> set[Node]:
     while changed:
         changed = False
         for shape in sorted(candidates - nested, key=str):
-            parents = set(shapes.subjects(SH.property, shape))
+            parents = set(shapes.subjects(SH.property, shape)) - excluded
             if (parents or shape in referenced) and parents <= nested:
                 nested.add(shape)
                 changed = True
@@ -301,22 +389,22 @@ def _read_results(report: Graph, label: _Labels, report_label: _Labels) -> list[
     return results
 
 
-def _ancestors(shapes: Graph, shape: Node) -> set[Node]:
+def _ancestors(shapes: Graph, shape: Node, not_run: set[Node]) -> set[Node]:
     out: set[Node] = set()
     stack = [shape]
     while stack:
         for parent in shapes.subjects(SH.property, stack.pop()):
-            if parent not in out:
+            if parent not in out and parent not in not_run:
                 out.add(parent)
                 stack.append(parent)
     return out
 
 
 def _attribute(
-    shapes: Graph, label: _Labels, results: list[dict[str, Any]], shape_nodes: set[Node]
+    shapes: Graph, label: _Labels, results: list[dict[str, Any]], shape_nodes: set[Node], not_run: set[Node]
 ) -> dict[str, list[dict[str, Any]]]:
     """Group results by source shape and roll them up to ancestor node shapes (via sh:property)."""
-    ancestors = {label(s): [label(a) for a in _ancestors(shapes, s)] for s in shape_nodes}
+    ancestors = {label(s): [label(a) for a in _ancestors(shapes, s, not_run)] for s in shape_nodes}
     by_shape: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in results:
         for sid in (r["shape"], *ancestors.get(r["shape"], [])):
@@ -369,6 +457,7 @@ def _empty_graph_summary() -> dict[str, Any]:
         **_bucket_stats([], set(), evaluated=False),
         "shapes_without_targets": [],
         "nested_shapes": [],
+        "excluded_shapes": [],
         "unevaluable_shapes": [],
         "skipped_constraints": [],
     }
@@ -397,12 +486,16 @@ def _shape_entry(  # noqa: PLR0913
     *,
     kind: str,
     nested: bool,
+    deactivated: bool,
+    excluded: bool,
     unevaluable: bool,
     failed: bool,
 ) -> dict[str, Any]:
     violating = {r["_focus"] for r in results if r["_focus"] in targets}
     sev = Counter(r["severity"] for r in results)
-    if unevaluable or failed:
+    if excluded:
+        status = "excluded_by_scope"
+    elif unevaluable or failed:
         status = "not_evaluable"
     elif nested:
         status = "not_applicable"
@@ -412,10 +505,11 @@ def _shape_entry(  # noqa: PLR0913
         status = "observed_invalid"
     else:
         status = "observed_valid"
-    evaluated = status not in ("not_evaluable", "not_applicable")
+    evaluated = status not in ("not_evaluable", "not_applicable", "excluded_by_scope")
     return {
         "kind": kind,
         "nested": nested,
+        "deactivated": deactivated,
         "target_node_count": len(targets),
         "conforming_node_count": len(targets) - len(violating) if evaluated else None,
         "violation_result_count": len(results),
@@ -430,8 +524,8 @@ def _shape_entry(  # noqa: PLR0913
 def _graph_summary(
     entries: dict[str, dict[str, Any]], results: list[dict[str, Any]], targets: set[Node], *, failed: bool
 ) -> dict[str, Any]:
-    """Graph-level numbers. Shape counts leave nested shapes out; result and node counts are kept apart."""
-    own = {k: e for k, e in entries.items() if not e["nested"]}
+    """Graph-level numbers. Shape counts leave nested and excluded shapes out; result and node counts are apart."""
+    own = {k: e for k, e in entries.items() if not e["nested"] and e["status"] != "excluded_by_scope"}
     violating = {r["_focus"] for r in results if r["_focus"] in targets}
     comp = Counter(r["component"] for r in results)
     sev = Counter(r["severity"] for r in results)
@@ -454,6 +548,7 @@ def _graph_summary(
         "excess_value_count": sum(n for c, n in comp.items() if c in _EXCESS),
         "shapes_without_targets": sorted(k for k, e in own.items() if e["target_node_count"] == 0),
         "nested_shapes": sorted(k for k, e in entries.items() if e["nested"]),
+        "excluded_shapes": sorted(k for k, e in entries.items() if e["status"] == "excluded_by_scope"),
         "unevaluable_shapes": sorted(k for k, e in entries.items() if e["status"] == "not_evaluable"),
         **_bucket_stats(results, targets, evaluated=not failed),
     }
@@ -467,37 +562,45 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
 
     label = _Labels(shapes)
     ont = ontology if ontology is not None else Graph()
-    targets = _all_targets(shapes, data, ont, shape_nodes)
+    states = {s: _deactivation(shapes, s) for s in shape_nodes}
+    deactivated = {s for s, state in states.items() if state == "off"}
+    excluded, broken = _not_run(shapes, states)
+    targets = _all_targets(shapes, data, ont, states, excluded | broken)
     report, error = _run_pyshacl(data, shapes, ontology)
 
     results: list[dict[str, Any]] = []
     if report is not None:
         results = _read_results(report, label, _Labels(report))
         # pyshacl may re-mint blank nodes: map result focus nodes back by label
-    by_shape = _attribute(shapes, label, results, shape_nodes)
+    by_shape = _attribute(shapes, label, results, shape_nodes, excluded | broken)
 
     skipped: list[dict[str, str]] = []
     unevaluable: set[str] = set()
-    for s in shape_nodes:
+    for s in shape_nodes - excluded:
         for p in _UNEVALUABLE_PREDS:
             if (s, p, None) in shapes:
                 skipped.append({"shape": label(s), "construct": _component(p)})
                 unevaluable.add(label(s))
+        if states[s] == "invalid":
+            skipped.append({"shape": label(s), "construct": _component(SH.deactivated)})
+    unevaluable.update(label(s) for s in broken)
 
-    nested = _nested(shapes, shape_nodes)
+    nested = _nested(shapes, shape_nodes, excluded) - excluded
     entries = {
         label(s): _shape_entry(
             targets[s],
             by_shape.get(label(s), []),
             kind="property" if (s, SH.path, None) in shapes else "node",
             nested=s in nested,
+            deactivated=s in deactivated,
+            excluded=s in excluded,
             unevaluable=label(s) in unevaluable,
             failed=error is not None,
         )
         for s in shape_nodes
     }
     ordered = dict(sorted(entries.items()))
-    all_targets: set[Node] = set().union(*targets.values())
+    all_targets: set[Node] = set().union(*(t for s, t in targets.items() if s not in excluded | broken))
     graph_summary = {
         **_graph_summary(ordered, results, all_targets, failed=error is not None),
         "skipped_constraints": sorted(skipped, key=lambda d: (d["shape"], d["construct"])),
