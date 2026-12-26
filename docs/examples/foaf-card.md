@@ -47,9 +47,9 @@ own URL. Without it the profile still runs and counts them (`graph.relative_iri_
 | Range, asserted mode | 23 applicable: 6 compatible, **8 incompatible**, 9 unknown | See below. |
 | Domain and range, `rdfs` mode | **0 incompatible**, 2 and 9 unknown | Every incompatible result disappears once subclass reasoning is applied. |
 | Literals | 34, none invalid, one normalization collision, no language tags | Clean. A language coverage of 0.0 means no string carries a tag; it does not mean the tags are missing where they should be. |
-| External links | 9 of 40 resource-object triples (0.225) | About a fifth of the links leave the card's own site. |
+| External links | 9 of 40 IRI-object triples (0.225) | About a fifth of the links leave the card's own site. |
 | Dangling local references | 11 of 14 distinct local objects | Most local IRIs the card points at are not described in the card. Normal for a card that links to other pages. |
-| Orphans, `owl:sameAs` | 0 of 39 nodes, 0 | Nothing is disconnected; the card makes no identity claims. |
+| Isolated nodes, `owl:sameAs` | 0 of 39 nodes, 0 | Nothing is disconnected; the card makes no identity claims. |
 
 The line to read twice is domain and range. In asserted mode the profile reports a 43% domain violation rate and
 a 35% range violation rate for a document nobody would call broken. The cause: the card's subject is typed

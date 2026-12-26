@@ -222,7 +222,7 @@ Measure separately from ordinary vocabulary usage:
 - `owl:sameAs` count and reciprocal rate;
 - external-link rate;
 - broken external-link rate;
-- orphan-node rate;
+- isolated-node rate (no link to another resource);
 - dangling references;
 - namespace migration;
 - URI normalization collisions;
@@ -428,7 +428,7 @@ Snapshot description and semantic profiling, as in the phase list above. `semant
 
 ### Identity and linkage
 
-`--identity` adds `owl:sameAs` count and reciprocity, the external-link rate against an explicit list of local authorities (reported in `links.local_authorities`), orphan nodes, dangling local references, URI normalization collisions, namespace-migration candidates, blank-node reuse and functional-property conflicts. Duplicate identifiers and fingerprint duplicates need `--identifier-property` and `--fingerprint-property` and are `not_evaluable` without them. Authorities are normalized before they are compared, and credentials in an IRI never reach the report. **Broken external links are `not_evaluable` and will stay so**: finding them means dereferencing URLs taken from untrusted data, and the profiler never opens a connection for that; a test asserts it.
+`--identity` adds `owl:sameAs` count and reciprocity, the external-link rate against an explicit list of local authorities (reported in `links.local_authorities`), isolated nodes (no link to another resource, in either direction; a record with only literals is isolated without being defective), dangling local references, URI normalization collisions, namespace-migration candidates, blank-node reuse and functional-property conflicts. Functional-property conflicts come from the ontology's `owl:FunctionalProperty` only (configured identifier properties are not assumed functional) and are `not_evaluable` without an ontology. Duplicate identifiers and fingerprint duplicates need `--identifier-property` and `--fingerprint-property` and are `not_evaluable` without them. These three checks use the status model above: `observed_valid` or `observed_invalid`, `not_applicable`, `not_observed` (nothing in the data uses the declared or configured properties, so a clean result would say nothing) or `not_evaluable`. Authorities are normalized before they are compared, and credentials in an IRI never reach the report. **Broken external links are `not_evaluable` and will stay so**: finding them means dereferencing URLs taken from untrusted data, and the profiler never opens a connection for that; a test asserts it.
 
 ### Relative IRIs
 
