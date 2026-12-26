@@ -1,12 +1,12 @@
 """Class hierarchy, typing and disjointness observations for a local snapshot.
 
 Descriptive only: no score is produced. The caller supplies ``types`` (entity ->
-URI classes), choosing asserted-only or RDFS-closed typing; this module is
+URI classes), choosing input-only or RDFS-closed typing; this module is
 mode-neutral. An entity absent from ``types`` is untyped and excluded from every
 denominator.
 
 Disjointness co-occurrence is evaluated on the supplied types only. With
-asserted-only types it is therefore a lower bound: violations that would appear
+input-only types it is therefore a lower bound: violations that would appear
 after subclass closure are not seen.
 
 Semantic choices: ``rdfs:subClassOf`` self-loops are ignored; a class is

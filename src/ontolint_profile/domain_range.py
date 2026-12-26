@@ -12,7 +12,7 @@ Semantics:
 * Multiple domains/ranges form a conjunction (RDFS). Precedence over constraints:
   any definite violation => ``incompatible``; else any unevaluable constraint =>
   ``not_evaluable``; else untyped node => ``unknown``; else ``compatible``.
-* Type sets are used as given: callers choose asserted-only or RDFS-closed. This
+* Type sets are used as given: callers choose input-only or RDFS-closed. This
   module only tests membership and never reasons.
 * ``rdfs:Resource`` is satisfied by any resource; ``owl:Thing`` likewise.
 * Datatype ranges (XSD namespace, ``rdf:langString``, ``rdfs:Literal``) follow
