@@ -45,5 +45,22 @@ def test_readme_does_not_contradict_the_implementation() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8").lower()
     for stale in ("out of scope until", "early prototype. the first capability"):
         assert stale not in readme
-    for command in ("population", "diff", "regression", "--sparql", "--shapes", "--manifest", "--reasoning"):
+    for command in (
+        "population",
+        "diff",
+        "regression",
+        "--sparql",
+        "--shapes",
+        "--manifest",
+        "--reasoning",
+        "--identity",
+    ):
         assert command in readme
+
+
+def test_readme_links_resolve_outside_the_repository() -> None:
+    # The README is the PyPI project page, where a relative link or image is broken.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    targets = re.findall(r'\]\(([^)]+)\)|(?:src|href)="([^"]+)"', readme)
+    assert targets
+    assert [a or b for a, b in targets if not (a or b).startswith(("https://", "#"))] == []

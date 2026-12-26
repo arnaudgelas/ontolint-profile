@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="logo.png" alt="ontolint-profile logo" width="200">
+  <img src="https://raw.githubusercontent.com/arnaudgelas/ontolint-profile/main/logo.png" alt="ontolint-profile logo" width="200">
 </p>
 
 # ontolint-profile
@@ -37,6 +37,10 @@ ontolint-profile population --ontology ontology.ttl --data graph.ttl --input-inf
 ontolint-profile population --ontology ontology.ttl --data graph.trig \
     --shapes shapes.ttl --manifest manifest.json --source-map https://example.org/g/crm=crm
 
+# Add identity and linkage metrics (duplicate identifiers are only checked for the properties you name)
+ontolint-profile population --ontology ontology.ttl --data graph.ttl \
+    --identity --identifier-property https://example.org/ns#code
+
 # Profile a live SPARQL 1.1 endpoint (GraphDB and RDF4J repositories included)
 ontolint-profile population --ontology ontology.ttl --sparql https://example.org/repositories/main --sparql-limit 100000
 
@@ -61,24 +65,36 @@ profiles not comparable.
 - **`graph`** - triples, entities, object kinds, typed and untyped rates, degree distributions with tails.
 - **`terms`** - one record per class and property: counts, status, deprecation, cardinality tails, datatypes.
 - **`semantic`** - domain and range conformance, literal and datatype quality, class hierarchy and disjointness.
-- **`shapes`**, **`provenance`**, **`manifest`** - present only when requested, otherwise `null`.
+- **`shapes`**, **`provenance`**, **`manifest`**, **`identity`** - `null` unless there is something to report them
+  from: `--shapes`, a named-graph input, `--manifest` and `--identity`.
 
 Every rate states its denominator and is `null` when that denominator is empty, never `0`. Terms and assertions land
 in a status model that separates `observed_valid`, `observed_unknown`, `not_observed`, `not_applicable`,
 `not_evaluable` and `excluded_by_scope`; unknown is never reported as invalid, unused is never reported as defective,
 and inferred is never reported as asserted. The full definitions, semantic choices and limitations are in
-[`docs/population-metrics.md`](docs/population-metrics.md).
+[`docs/population-metrics.md`](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/population-metrics.md); every output key is described in
+[`docs/metric-catalog.md`](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/metric-catalog.md).
 
 ## Status
 
-Version 0.1.0 is an early release. The output schema (version `1`) should be treated as provisional until each
-metric has a real-data example and a stability assessment, as the metrics document requires. Known gaps:
+Early releases, below 1.0.0: a minor release may change the output schema. Every profile records its schema in
+`context.schema_version`, `diff` refuses to compare different ones, and the
+[changelog](https://github.com/arnaudgelas/ontolint-profile/blob/main/CHANGELOG.md) gives the migration. This README describes the `main` branch, which can be ahead of
+the latest release on PyPI: check `ontolint-profile population --help` for the options your version has.
 
-- identity and linkage metrics, and operational query metrics, are not implemented;
-- the whole graph is held in memory;
+Treat the schema as provisional: the metrics have been checked against only one real dataset. Known gaps:
+
+- the whole graph is held in memory, including for live sources;
 - paged reads of a live store that is being written to carry no consistency guarantee (the report says so);
-- a literal's value is tested against a datatype range through XSD derivation and, for numbers, the value space;
-  other value-based tests (for example a plain string against `xsd:token`) are not made.
+- operational metrics (query latency, index usage, storage cost), isomorphic-subgraph counts and broken external
+  links are not measured;
+- `rdfs:subPropertyOf` is not applied to property counts or to domain and range;
+- outside the decimal family, a literal satisfies a datatype range only through XSD derivation (a plain string
+  does not satisfy `xsd:token`).
+
+See the [limitations](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/population-metrics.md#known-limitations) and the
+[open bugs](https://github.com/arnaudgelas/ontolint-profile/issues?q=is%3Aissue+is%3Aopen+label%3Abug), some of
+which affect reported numbers.
 
 Neo4j and other non-SPARQL stores are intentionally not bundled. They plug in by implementing the
 `SnapshotAdapter` protocol in `ontolint_profile.adapters`.
@@ -95,4 +111,4 @@ Keep the core dependency set small; database-specific adapters should be separat
 
 ## License
 
-Apache-2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+Apache-2.0. See [`LICENSE`](https://github.com/arnaudgelas/ontolint-profile/blob/main/LICENSE) and [`NOTICE`](https://github.com/arnaudgelas/ontolint-profile/blob/main/NOTICE).
