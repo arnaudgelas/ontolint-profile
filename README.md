@@ -56,7 +56,7 @@ profiles not comparable.
 
 - **`context`** - what was observed: ontology and dataset identifiers and sha256 digests, profiler and schema
   version, observation time, reasoning mode, whether the input already holds inferred triples (as declared),
-  whether imports were followed (they never are), named-graph scope,
+  the `owl:imports` left unresolved (they are never followed), named-graph scope,
   sampling and completeness, and, for live sources, how the snapshot was fetched.
 - **`graph`** - triples, entities, object kinds, typed and untyped rates, degree distributions with tails.
 - **`terms`** - one record per class and property: counts, status, deprecation, cardinality tails, datatypes.
