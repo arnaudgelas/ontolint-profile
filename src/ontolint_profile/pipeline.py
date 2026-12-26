@@ -152,7 +152,9 @@ def _assemble(
         )
     manifest = None
     if options.manifest_path is not None:
-        summary = summarize_manifest(load_manifest(options.manifest_path))
+        summary = summarize_manifest(
+            load_manifest(options.manifest_path), distribution_limit=options.distribution_limit
+        )
         reconciliation = reconcile_manifest(summary, provenance) if provenance is not None else None
         manifest = {"summary": summary, "reconciliation": reconciliation}
     identity = None

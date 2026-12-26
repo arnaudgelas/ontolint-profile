@@ -42,6 +42,7 @@ from .population import (
     profile_population,
 )
 from .reasoning import Mode, type_index, unresolved_imports
+from .stats import DEFAULT_DISTRIBUTION_LIMIT
 
 UNATTRIBUTED = "unattributed"
 DEFAULT_GRAPH_ID = "default"
@@ -68,7 +69,6 @@ _NUMBER_FIELDS = ("latency_ms_p95", "throughput_per_s")
 _VERSION_FIELDS = ("pipeline_version", "mapping_version", "schema_version")
 _SOURCE_KEYS = {"name", "rejection_reasons", "extra", *_COUNT_FIELDS, *_NUMBER_FIELDS}
 _TOP_KEYS = {"sources", "extra", *_VERSION_FIELDS}
-_TOP_REASONS = 5
 
 
 class ManifestError(ValueError):
@@ -455,9 +455,13 @@ def load_manifest(path: Path) -> dict[str, Any]:
     return _validate(raw)  # pyright: ignore[reportUnknownArgumentType]
 
 
-def _top_reasons(reasons: Mapping[str, int] | None) -> list[dict[str, Any]]:
+def _top_reasons(reasons: Mapping[str, int] | None, limit: int) -> dict[str, Any]:
     ranked = sorted((reasons or {}).items(), key=lambda item: (-item[1], item[0]))
-    return [{"reason": reason, "count": count} for reason, count in ranked[:_TOP_REASONS]]
+    return {
+        "top_rejection_reasons": [{"reason": reason, "count": count} for reason, count in ranked[:limit]],
+        "top_rejection_reasons_other": sum(count for _, count in ranked[limit:]),
+        "top_rejection_reasons_truncated": len(ranked) > limit,
+    }
 
 
 def _rates(entry: dict[str, Any]) -> dict[str, Any]:
@@ -480,7 +484,7 @@ def _coverage(entry: Mapping[str, Any]) -> float | None:
     return None if None in (read, accepted, zero) else _ratio(accepted - zero, read)
 
 
-def _pooled(sources: list[dict[str, Any]]) -> dict[str, Any]:
+def _pooled(sources: list[dict[str, Any]], distribution_limit: int) -> dict[str, Any]:
     pooled: dict[str, Any] = {}
     for key in _COUNT_FIELDS:
         values = [s[key] for s in sources]
@@ -492,24 +496,28 @@ def _pooled(sources: list[dict[str, Any]]) -> dict[str, Any]:
         **pooled,
         **_rates(pooled),
         "mapping_coverage_rate": _coverage(pooled),
-        "top_rejection_reasons": _top_reasons(reasons),
+        **_top_reasons(reasons, distribution_limit),
     }
 
 
-def summarize_manifest(manifest: Mapping[str, Any]) -> dict[str, Any]:
+def summarize_manifest(
+    manifest: Mapping[str, Any], *, distribution_limit: int = DEFAULT_DISTRIBUTION_LIMIT
+) -> dict[str, Any]:
     """Validate ``manifest`` and derive per-source and pooled rates from telemetry only."""
+    if distribution_limit < 0:
+        raise ValueError("distribution_limit must not be negative")
     checked = _validate(manifest)
     sources: dict[str, Any] = {}
     for entry in checked["sources"]:
         summary = {k: v for k, v in entry.items() if k not in ("name", "rejection_reasons")}
         summary.update(_rates(entry))
         summary["mapping_coverage_rate"] = _coverage(entry)
-        summary["top_rejection_reasons"] = _top_reasons(entry["rejection_reasons"])
+        summary.update(_top_reasons(entry["rejection_reasons"], distribution_limit))
         sources[entry["name"]] = dict(sorted(summary.items()))
     return {
         **{key: checked[key] for key in _VERSION_FIELDS},
         "sources": dict(sorted(sources.items())),
-        "pooled": _pooled(checked["sources"]),
+        "pooled": _pooled(checked["sources"], distribution_limit),
         "extra": checked["extra"],
     }
 

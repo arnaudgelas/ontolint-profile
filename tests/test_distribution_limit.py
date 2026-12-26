@@ -12,21 +12,24 @@ from rdflib import OWL, RDF, Graph, Literal, Namespace
 from ontolint_profile import profile_population
 from ontolint_profile.cli import main
 from ontolint_profile.diff import diff_profiles
-from ontolint_profile.identity import profile_identity
+from ontolint_profile.identity import IdentityConfig, profile_identity
 from ontolint_profile.population import ProfileOptions
+from ontolint_profile.provenance import summarize_manifest
 
 EX = Namespace("https://example.test/")
 CLASSES = 12
 
 
 def _graphs() -> tuple[Graph, Graph]:
-    """One property used by CLASSES classes, towards CLASSES namespaces and authorities."""
+    """One property used by CLASSES classes, towards typed nodes in CLASSES namespaces and authorities."""
     ontology, data = Graph(), Graph()
     for index in range(CLASSES):
         ontology.add((EX[f"C{index:02}"], RDF.type, OWL.Class))
         subject = EX[f"s{index}"]
         data.add((subject, RDF.type, EX[f"C{index:02}"]))
-        data.add((subject, EX.p, Namespace(f"https://h{index:02}.test/")["x"]))
+        target = Namespace(f"https://h{index:02}.test/")["x"]
+        data.add((subject, EX.p, target))
+        data.add((target, RDF.type, EX[f"C{index:02}"]))
     return ontology, data
 
 
@@ -36,7 +39,8 @@ def _lists(limit: int) -> list[tuple[list[dict[str, Any]], int, bool]]:
     result = profile_population(ontology, data, options=ProfileOptions(distribution_limit=limit)).as_dict()
     assert result["context"]["distribution_limit"] == limit
     term = next(t for t in result["terms"] if t["term"] == str(EX.p))
-    links = profile_identity(data, distribution_limit=limit)["links"]
+    local = IdentityConfig(local_authorities=frozenset({str(EX)}))
+    links = profile_identity(data, config=local, distribution_limit=limit)["links"]
     subjects, objects = term["subject_types"], term["object_types"]
     return [
         (subjects["classes"], subjects["other"], subjects["truncated"]),
@@ -48,10 +52,7 @@ def _lists(limit: int) -> list[tuple[list[dict[str, Any]], int, bool]]:
 
 @pytest.mark.parametrize("limit", [0, 1, CLASSES - 1, CLASSES, CLASSES + 1])
 def test_every_capped_distribution_follows_the_limit(limit: int) -> None:
-    subjects, objects, *others = _lists(limit)
-    # The objects of `p` are untyped, so their class list is empty and nothing is cut.
-    assert (objects[0], objects[1], objects[2]) == ([], 0, False)
-    for entries, other, truncated in (subjects, *others):
+    for entries, other, truncated in _lists(limit):
         assert len(entries) == min(limit, CLASSES)
         assert other == CLASSES - len(entries)
         assert truncated is (other > 0)
@@ -76,7 +77,8 @@ def test_the_command_line_option_reaches_terms_and_identity(tmp_path: Path, caps
     paths = [tmp_path / "o.ttl", tmp_path / "d.ttl"]
     ontology.serialize(paths[0], format="turtle")
     data.serialize(paths[1], format="turtle")
-    arguments = ["population", "--ontology", str(paths[0]), "--data", str(paths[1]), "--identity"]
+    arguments = ["population", "--ontology", str(paths[0]), "--data", str(paths[1])]
+    arguments += ["--local-authority", str(EX)]
     assert main([*arguments, "--distribution-limit", "2"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["context"]["distribution_limit"] == 2
@@ -104,3 +106,26 @@ def test_diff_warns_only_when_the_limits_really_differ() -> None:
     # A 0.3.0 profile has no such key, and cut at 10.
     assert _warnings(None, 10) == []
     assert _warnings(None, 3) == ["distribution limit differs: 10 vs 3"]
+
+
+@pytest.mark.parametrize("limit", [0, 3, CLASSES, CLASSES + 1])
+def test_manifest_rejection_reasons_follow_the_limit(limit: int) -> None:
+    reasons = {f"r{index:02}": 1 for index in range(CLASSES)}
+    source = {"name": "a", "records_read": 100, "records_rejected": CLASSES, "rejection_reasons": reasons}
+    summary = summarize_manifest({"sources": [source]}, distribution_limit=limit)
+    for entry in (summary["sources"]["a"], summary["pooled"]):
+        kept = [row["reason"] for row in entry["top_rejection_reasons"]]
+        assert kept == sorted(reasons)[:limit]
+        assert entry["top_rejection_reasons_other"] == CLASSES - len(kept)
+        assert entry["top_rejection_reasons_truncated"] is (len(kept) < CLASSES)
+
+
+def test_the_command_line_limit_reaches_the_manifest(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "g.ttl").write_text("<urn:a> <urn:p> <urn:b> .\n", encoding="utf-8")
+    source = {"name": "a", "records_read": 5, "rejection_reasons": {"x": 2, "y": 1}}
+    (tmp_path / "m.json").write_text(json.dumps({"sources": [source]}), encoding="utf-8")
+    graph = str(tmp_path / "g.ttl")
+    arguments = ["population", "--ontology", graph, "--data", graph, "--manifest", str(tmp_path / "m.json")]
+    assert main([*arguments, "--distribution-limit", "1"]) == 0
+    entry = json.loads(capsys.readouterr().out)["manifest"]["summary"]["sources"]["a"]
+    assert (len(entry["top_rejection_reasons"]), entry["top_rejection_reasons_other"]) == (1, 1)
