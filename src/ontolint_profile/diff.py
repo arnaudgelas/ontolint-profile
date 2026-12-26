@@ -18,6 +18,7 @@ _REQUIRED_EQUAL = (
     "reasoning",
     "input_inference",
     "data_status",
+    "lexical_validation",
     "completeness",
     "named_graph_scope",
     "excluded_namespaces",

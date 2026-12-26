@@ -42,6 +42,7 @@ def make(
         "dataset": {"identifier": "d", "digest": "sha256:d1", "format": "turtle"},
         "reasoning": "none",
         "input_inference": "none",
+        "lexical_validation": "exact",
         "data_status": "asserted",
         "excluded_namespaces": [],
         "excluded_predicates": ["http://www.w3.org/1999/02/22-rdf-syntax-ns#type"],

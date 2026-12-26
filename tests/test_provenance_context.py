@@ -59,6 +59,7 @@ def test_each_graph_profile_carries_the_dataset_context_narrowed_to_the_graph(ou
             "reasoning",
             "input_inference",
             "data_status",
+            "lexical_validation",
             "completeness",
             "tenant",
         ):

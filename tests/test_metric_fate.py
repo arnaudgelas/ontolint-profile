@@ -326,6 +326,7 @@ def test_diff_has_no_import_handling_gate_and_ignores_a_stale_field() -> None:
 # How `diff` treats every key of `context`. A new key must be placed here, so that adding one (for example the
 # outcome of a future import resolver) forces a decision about comparability instead of silently skipping it.
 _GATED = {"reasoning", "input_inference", "data_status", "completeness", "named_graph_scope"} | {
+    "lexical_validation",
     "excluded_namespaces",
     "excluded_predicates",
     "sample",

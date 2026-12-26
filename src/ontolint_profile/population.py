@@ -425,7 +425,9 @@ def _term_inventory(env: _TermEnv) -> tuple[dict[str, Any], ...]:
     return tuple(sorted(records, key=lambda r: (r["kind"], r["term"])))
 
 
-def _context_dict(ontology: Graph, data: Graph, context: ObservationContext, mode: Mode) -> dict[str, Any]:
+def _context_dict(
+    ontology: Graph, data: Graph, context: ObservationContext, mode: Mode, *, exact: bool
+) -> dict[str, Any]:
     observed_at = context.observed_at
     return {
         "schema_version": SCHEMA_VERSION,
@@ -439,6 +441,7 @@ def _context_dict(ontology: Graph, data: Graph, context: ObservationContext, mod
         "reasoning": "none" if mode == "asserted" else mode,
         "input_inference": context.input_inference,
         "data_status": data_status(context.input_inference, mode),
+        "lexical_validation": "exact" if exact else "lenient",
         "materialization_evidence": materialization_evidence(ontology, data),
         "unresolved_imports": unresolved_imports(ontology),
         "named_graph_scope": context.named_graph_scope,
@@ -703,7 +706,7 @@ def profile_population(  # noqa: PLR0913
         unused_properties=_sorted_terms(declared_properties - observed_predicates - skipped_properties),
         undeclared_classes=_sorted_terms(observed_classes - declared_classes),
         undeclared_predicates=_sorted_terms(observed_predicates - declared_properties),
-        context=_context_dict(ontology, full_data, ctx, mode),
+        context=_context_dict(ontology, full_data, ctx, mode, exact=opts.exact_lexical_forms),
         graph={**_graph_shape(scan), **_graph_extras(data, ctx, inferred, excluded_triples)},
         terms=page if opts.include_terms else (),
         semantic=_semantic(ontology, data, mode, exact=opts.exact_lexical_forms),

@@ -346,6 +346,7 @@ def text_report(profile: PopulationProfile) -> str:
         f"reasoning: {profile.context['reasoning']}",
         f"input inference (declared, not detected): {profile.context['input_inference']}; "
         f"data status: {profile.context['data_status']}",
+        f"lexical validation: {profile.context['lexical_validation']}",
         f"completeness: {profile.context['completeness']}; named graphs: {profile.context['named_graph_scope']}",
         f"unresolved imports: {len(profile.context['unresolved_imports'])}",
         *_materialization_lines(profile),
