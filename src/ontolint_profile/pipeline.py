@@ -139,12 +139,8 @@ def _assemble(
         profile_named_graphs(
             ontology_graph,
             dataset,
-            source_of=options.source_map,
-            reasoning=options.reasoning,
             context=scoped,
-            abstract_terms=options.abstract_terms,
-            include_deprecated=options.include_deprecated,
-            exact_lexical_forms=options.exact_lexical_forms,
+            options=options,
         )
         if dataset is not None
         else None

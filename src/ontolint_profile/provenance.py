@@ -34,7 +34,13 @@ from rdflib import RDF, Dataset, Graph, URIRef
 
 from .datatypes import profile_literals
 from .domain_range import evaluate_domain_range
-from .population import InputInfo, ObservationContext, ProfileOptions, profile_population
+from .population import (
+    InputInfo,
+    ObservationContext,
+    ProfileOptions,
+    effective_exclusions,
+    profile_population,
+)
 from .reasoning import Mode, type_index, unresolved_imports
 
 UNATTRIBUTED = "unattributed"
@@ -101,6 +107,24 @@ def _public_profile(
     profile = profile_population(ontology, data, context=context, options=options).as_dict()
     profile.pop("terms", None)
     return profile
+
+
+def _scoped_options(options: ProfileOptions) -> ProfileOptions:
+    """The caller's options for a profile of one part of the dataset (a graph, a source union, the pooled graphs).
+
+    Everything is inherited, so an option added to :class:`ProfileOptions` later reaches these profiles too. Only what
+    describes the report of the whole dataset is reset: its term records and their page, and the optional sections.
+    """
+    return dataclasses.replace(
+        options,
+        include_terms=False,
+        terms_offset=0,
+        terms_limit=None,
+        shapes_path=None,
+        manifest_path=None,
+        identity=None,
+        source_map=None,
+    )
 
 
 def _graph_context(parent: ObservationContext, graph_id: str) -> ObservationContext:
@@ -213,9 +237,8 @@ def profile_named_graphs(  # noqa: PLR0913
     source_of: Mapping[str, str] | None = None,
     reasoning: Mode = "asserted",
     context: ObservationContext | None = None,
-    abstract_terms: frozenset[str] = frozenset(),
-    include_deprecated: bool = False,
     exact_lexical_forms: bool = False,
+    options: ProfileOptions | None = None,
 ) -> dict[str, Any]:
     """Profile every graph of ``data`` and compare the sources that produced them.
 
@@ -241,20 +264,23 @@ def profile_named_graphs(  # noqa: PLR0913
 
     ``exact_lexical_forms`` is true when ``data`` was parsed inside ``xsd.exact_lexical_forms`` (see
     :class:`ProfileOptions`); the default is for a dataset the caller parsed.
+
+    ``options`` are the options of the main profile: every per-graph, per-source and pooled profile is computed with
+    them (abstract and deprecated terms, ``top_k``, ...; see :func:`_scoped_options`). As in ``profile_population``,
+    ``options`` takes precedence over the ``reasoning`` and ``exact_lexical_forms`` keywords. ``source_of``, when
+    given, takes precedence over ``options.source_map``, and the options' exclusions are added to the context's.
     """
-    options = ProfileOptions(
-        include_terms=False,
-        reasoning=reasoning,
-        abstract_terms=abstract_terms,
-        include_deprecated=include_deprecated,
-        exact_lexical_forms=exact_lexical_forms,
-    )
-    mapping = dict(source_of or {})
+    options_source_map = options.source_map if options else None
+    options = _scoped_options(options or ProfileOptions(reasoning=reasoning, exact_lexical_forms=exact_lexical_forms))
+    reasoning, exact_lexical_forms = options.reasoning, options.exact_lexical_forms
+    mapping = dict((options_source_map if source_of is None else source_of) or {})
     entries = _graph_entries(data)
     by_source: dict[str, list[str]] = {}
     graphs: dict[str, Any] = {}
     parent = context or ObservationContext()
-    excluded = parent.exclusions
+    # One set of exclusions for the profiles and for the statistics computed here (triples, domain/range, literals).
+    excluded = effective_exclusions(parent, options)
+    parent = dataclasses.replace(parent, exclusions=excluded)
     scoped = ObservationContext(exclusions=excluded)
     for graph_id, graph in entries.items():
         source = mapping.get(graph_id, UNATTRIBUTED)
