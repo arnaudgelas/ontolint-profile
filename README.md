@@ -6,7 +6,7 @@
 
 Profile how real RDF data populates an ontology.
 
-This project is intentionally separate from `ontolint`. `ontolint` checks ontology artifacts and lint rules;
+This project is intentionally separate from [`ontolint`](https://github.com/arnaudgelas/ontolint). `ontolint` checks ontology artifacts and lint rules;
 `ontolint-profile` describes observed population data and compares it with the declared model. It does **not**
 produce a single "ontology quality score": a graph can be sparse because its source is small, contain unknown terms
 because it integrates external vocabularies, or leave classes unused because they are abstract. The profile reports
