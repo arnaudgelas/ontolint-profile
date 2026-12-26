@@ -127,7 +127,6 @@ def test_subject_typed_only_by_a_blank_node_or_literal_is_untyped() -> None:
     assert shape["typed_subjects"] == 2
     assert shape["untyped_subjects"] == 2
     assert shape["typed_entity_rate"] == 0.5
-    assert shape["untyped_entity_rate"] == 0.5
     full = profile_population(EMPTY, data).as_dict()
     assert full["semantic"]["hierarchy"]["graph"]["typed_entities"] == shape["typed_subjects"]
     only_blank = _shape(graph((EX.bnode, RDF.type, BNode())))

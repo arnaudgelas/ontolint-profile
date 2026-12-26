@@ -87,7 +87,7 @@ def test_language_drift_survives_a_class_record_with_the_same_iri() -> None:
 
 def test_churn_counts_the_class_and_the_property_as_two_terms() -> None:
     c = diff_profiles(punned("property"), punned("class"))["churn"]["terms"]
-    assert (c["added"], c["removed"], c["union"], c["jaccard"]) == (1, 1, 2, 0.0)
+    assert (c["added"], c["removed"], c["union"], c["churn_rate"]) == (1, 1, 2, 1.0)
 
 
 def test_term_history_keeps_the_two_kinds_of_a_punned_iri_apart() -> None:
