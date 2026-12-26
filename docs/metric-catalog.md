@@ -618,7 +618,7 @@ Items 1, 3, 4 to 8, 13, 16, 19 and 25 were found by this audit and have since be
 24. **Fixed in schema 3 (renamed `graph.out_degree_tail.entities_above_hub_threshold`).** `graph.out_degree_tail.entities_above_p99` was `0` on any graph small enough that p99 equals the maximum, and its name suggested a fixed top 1 percent. The meaning is unchanged: subjects strictly above `hub_threshold`.
 25. **Mitigated (`identity.links.local_authorities` now lists what counted as local).** Relative IRIs are resolved against the placeholder `http://base.invalid/` unless `--base-iri` is given. Identity metrics then treat `http://base.invalid` as a local authority (it is the authority of most subjects), so link and dangling rates for such files describe a fake namespace. Only `graph.relative_iri_count` reveals it, and not when a base was supplied.
 
-The row-by-row review found further defects in the code, filed as issues #64 to #69; the rows they affect name them. Rows about later findings name #56, #71 and #75.
+The row-by-row review found further defects in the code, filed as issues #64 to #69; #64 is fixed, and the rows the others affect name them. Rows about later findings name #56, #71 and #75.
 
 ## What the catalog test checks, and what it cannot
 
