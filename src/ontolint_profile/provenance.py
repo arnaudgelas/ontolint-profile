@@ -96,9 +96,8 @@ def _graph_entries(data: Dataset) -> dict[str, Graph]:
 
 
 def _public_profile(
-    ontology: Graph, data: Graph, reasoning: Mode, context: ObservationContext | None, *, exact: bool
+    ontology: Graph, data: Graph, options: ProfileOptions, context: ObservationContext
 ) -> dict[str, Any]:
-    options = ProfileOptions(include_terms=False, reasoning=reasoning, exact_lexical_forms=exact)
     profile = profile_population(ontology, data, context=context, options=options).as_dict()
     profile.pop("terms", None)
     return profile
@@ -214,6 +213,8 @@ def profile_named_graphs(  # noqa: PLR0913
     source_of: Mapping[str, str] | None = None,
     reasoning: Mode = "asserted",
     context: ObservationContext | None = None,
+    abstract_terms: frozenset[str] = frozenset(),
+    include_deprecated: bool = False,
     exact_lexical_forms: bool = False,
 ) -> dict[str, Any]:
     """Profile every graph of ``data`` and compare the sources that produced them.
@@ -241,6 +242,13 @@ def profile_named_graphs(  # noqa: PLR0913
     ``exact_lexical_forms`` is true when ``data`` was parsed inside ``xsd.exact_lexical_forms`` (see
     :class:`ProfileOptions`); the default is for a dataset the caller parsed.
     """
+    options = ProfileOptions(
+        include_terms=False,
+        reasoning=reasoning,
+        abstract_terms=abstract_terms,
+        include_deprecated=include_deprecated,
+        exact_lexical_forms=exact_lexical_forms,
+    )
     mapping = dict(source_of or {})
     entries = _graph_entries(data)
     by_source: dict[str, list[str]] = {}
@@ -254,9 +262,7 @@ def profile_named_graphs(  # noqa: PLR0913
         graphs[graph_id] = {
             "source": source,
             "triples": len(graph),
-            "profile": _public_profile(
-                ontology, _copy(graph), reasoning, _graph_context(parent, graph_id), exact=exact_lexical_forms
-            ),
+            "profile": _public_profile(ontology, _copy(graph), options, _graph_context(parent, graph_id)),
         }
 
     sources: dict[str, Any] = {}
@@ -271,9 +277,7 @@ def profile_named_graphs(  # noqa: PLR0913
             for triple in entries[graph_id]:
                 union.add(triple)
                 pooled.add(triple)
-        sources[source] = _source_summary(
-            _public_profile(ontology, union, reasoning, scoped, exact=exact_lexical_forms), ids
-        )
+        sources[source] = _source_summary(_public_profile(ontology, union, options, scoped), ids)
         profiled, _ = excluded.apply(union)
         sources[source]["domain_range"] = _source_domain_range(ontology, profiled, reasoning, exact=exact_lexical_forms)
         literals = profile_literals(profiled, exact_lexical_forms=exact_lexical_forms)
@@ -283,11 +287,7 @@ def profile_named_graphs(  # noqa: PLR0913
         class_counts[source], predicate_counts[source] = _assertion_counts(profiled)
 
     names = sorted(sources)
-    pooled_rate = (
-        _public_profile(ontology, pooled, reasoning, scoped, exact=exact_lexical_forms)["graph"]["typed_entity_rate"]
-        if entries
-        else None
-    )
+    pooled_rate = _public_profile(ontology, pooled, options, scoped)["graph"]["typed_entity_rate"] if entries else None
     rates = {
         name: {
             "rate": sources[name]["typed_entity_rate"],

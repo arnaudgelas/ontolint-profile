@@ -142,6 +142,8 @@ def _assemble(
             source_of=options.source_map,
             reasoning=options.reasoning,
             context=scoped,
+            abstract_terms=options.abstract_terms,
+            include_deprecated=options.include_deprecated,
             exact_lexical_forms=options.exact_lexical_forms,
         )
         if dataset is not None

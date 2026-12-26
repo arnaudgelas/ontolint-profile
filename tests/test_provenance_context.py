@@ -48,6 +48,29 @@ def out(tmp_path: Path) -> dict[str, Any]:
     return profile_files(onto, data, observed_at=FIXED, options=options)
 
 
+def test_term_selection_applies_to_graphs_and_sources(tmp_path: Path) -> None:
+    onto, data = tmp_path / "o.ttl", tmp_path / "d.trig"
+    onto.write_text(
+        ONTOLOGY
+        + "<https://example.test/Retired> a owl:Class ; owl:deprecated true .\n"
+        + "<https://example.test/label> a owl:DatatypeProperty .\n"
+    )
+    data.write_text(TRIG)
+    options = ProfileOptions(
+        source_map={G1: "crm"},
+        abstract_terms=frozenset({str(EX.Person), str(EX.label)}),
+        include_deprecated=True,
+    )
+    profile = profile_files(onto, data, options=options)
+    provenance = profile["provenance"]
+    graph = provenance["graphs"][G1]["profile"]
+    assert list(graph["unused_classes"]) == [str(EX.Retired)]
+    assert not graph["unused_properties"]
+    source = provenance["sources"]["crm"]
+    assert source["unused_property_count"] == 0
+    assert provenance["sources"]["unattributed"]["unused_class_count"] == 2
+
+
 def test_each_graph_profile_carries_the_dataset_context_narrowed_to_the_graph(out: dict[str, Any]) -> None:
     top = out["context"]
     for graph_id, entry in out["provenance"]["graphs"].items():
