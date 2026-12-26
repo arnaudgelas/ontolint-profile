@@ -43,9 +43,8 @@ from typing import Any
 from rdflib import RDF, BNode, Graph, URIRef
 from rdflib.namespace import OWL
 
-from ontolint_profile.stats import summarize
+from ontolint_profile.stats import DEFAULT_DISTRIBUTION_LIMIT, summarize
 
-_TOP_AUTHORITIES = 10
 _DEFAULT_PORTS = {"http": "80", "https": "443"}
 _URI_RE = re.compile(r"^([^:/?#]+):(?://([^/?#]*))?([^?#]*)(\?[^#]*)?(#.*)?$", re.DOTALL)
 _PCT_RE = re.compile(r"%([0-9A-Fa-f]{2})")
@@ -185,7 +184,7 @@ def _local_authorities(cfg: IdentityConfig, subjects: set[Any]) -> set[str]:
     return {_authority(str(s)) for s in subjects if isinstance(s, URIRef)}
 
 
-def _links(iri_obj: Triples, local: set[str]) -> dict[str, Any]:
+def _links(iri_obj: Triples, local: set[str], distribution_limit: int) -> dict[str, Any]:
     ext_counts: dict[str, int] = defaultdict(int)
     for _, _, o in iri_obj:
         auth = _authority(str(o))
@@ -198,8 +197,9 @@ def _links(iri_obj: Triples, local: set[str]) -> dict[str, Any]:
         "iri_object_triples": len(iri_obj),
         "external_link_count": ext_total,
         "external_link_rate": _rate(ext_total, len(iri_obj)),
-        "external_authorities": [{"authority": a, "count": c} for a, c in ranked[:_TOP_AUTHORITIES]],
-        "external_authorities_other": sum(c for _, c in ranked[_TOP_AUTHORITIES:]),
+        "external_authorities": [{"authority": a, "count": c} for a, c in ranked[:distribution_limit]],
+        "external_authorities_other": sum(c for _, c in ranked[distribution_limit:]),
+        "external_authorities_truncated": len(ranked) > distribution_limit,
         "broken_external_links": _not_evaluable(
             "checking external links requires dereferencing URLs, which the profiler never does"
         ),
@@ -371,7 +371,10 @@ def profile_identity(
     ontology: Graph | None = None,
     *,
     config: IdentityConfig | None = None,
+    distribution_limit: int = DEFAULT_DISTRIBUTION_LIMIT,
 ) -> dict[str, Any]:
+    if distribution_limit < 0:
+        raise ValueError("distribution_limit must not be negative")
     cfg = config or IdentityConfig()
     limit = max(0, cfg.sample_limit)
     triples: Triples = list(data)
@@ -384,7 +387,7 @@ def profile_identity(
     iris = _all_iris(triples)
     return {
         "same_as": _same_as(triples, data),
-        "links": _links(iri_obj, local),
+        "links": _links(iri_obj, local, distribution_limit),
         "isolated_nodes": {
             "node_count": len(nodes),
             "isolated_count": isolated_count,

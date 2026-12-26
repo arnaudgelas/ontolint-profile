@@ -25,6 +25,8 @@ _REQUIRED_EQUAL = (
     "excluded_predicates",
 )
 _MIN_HISTORY = 3
+# Profiles made before `context.distribution_limit` existed (0.3.0) all cut their distributions here.
+_UNRECORDED_DISTRIBUTION_LIMIT = 10
 _NO_ENTITY_SETS = "profiles carry aggregate counts, not entity sets or per-entity timestamps"
 
 
@@ -79,10 +81,10 @@ def _warnings(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
         warnings.append("time window differs")
     if cb.get("profiler_version") != ca.get("profiler_version"):
         warnings.append(f"profiler_version changed: {cb.get('profiler_version')!r} vs {ca.get('profiler_version')!r}")
-    if cb.get("distribution_limit") != ca.get("distribution_limit"):
-        warnings.append(
-            f"distribution limit differs: {cb.get('distribution_limit')!r} vs {ca.get('distribution_limit')!r}"
-        )
+    limit_before = cb.get("distribution_limit", _UNRECORDED_DISTRIBUTION_LIMIT)
+    limit_after = ca.get("distribution_limit", _UNRECORDED_DISTRIBUTION_LIMIT)
+    if limit_before != limit_after:
+        warnings.append(f"distribution limit differs: {limit_before!r} vs {limit_after!r}")
     return warnings
 
 

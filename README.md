@@ -52,7 +52,8 @@ ontolint-profile regression p1.json p2.json p3.json
 ```
 
 Other useful options: `--format text` for a short summary, `--no-terms` to omit the per-term inventory while
-keeping aggregates, `--include-deprecated` to count deprecated terms among the unused ones.
+keeping aggregates,
+`--distribution-limit N` to keep more or fewer entries in the per-property and authority distributions, `--include-deprecated` to count deprecated terms among the unused ones.
 
 Exit codes: `0` success, `2` usage or input error (printed as `error: ...` on stderr), `3` `diff` found the two
 profiles not comparable.

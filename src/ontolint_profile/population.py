@@ -32,7 +32,7 @@ from .hierarchy import analyze_hierarchy
 from .identity import IdentityConfig
 from .materialization import materialization_evidence
 from .reasoning import INPUT_INFERENCE, InputInference, Mode, inferred_type_counts, type_index, unresolved_imports
-from .stats import percentile, summarize
+from .stats import DEFAULT_DISTRIBUTION_LIMIT, percentile, summarize
 
 _PROPERTY_TYPES = frozenset(
     {
@@ -102,7 +102,7 @@ class ProfileOptions:
     source_map: Mapping[str, str] | None = None
     abstract_terms: frozenset[str] = frozenset()
     top_k: int = 10
-    distribution_limit: int = 10
+    distribution_limit: int = DEFAULT_DISTRIBUTION_LIMIT
     terms_offset: int = 0
     terms_limit: int | None = None
     data_base_iri: str | None = None

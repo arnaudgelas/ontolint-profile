@@ -6,6 +6,9 @@ import math
 from collections.abc import Iterable
 from typing import Any
 
+# How many entries a capped distribution keeps unless the caller says otherwise.
+DEFAULT_DISTRIBUTION_LIMIT = 10
+
 
 def percentile(values: Iterable[int | float], p: float) -> int | float | None:
     """Nearest-rank percentile: always an observed value; ``None`` for empty input."""

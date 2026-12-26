@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/). While the version is below 1.0.0, a minor release may change the
 output schema; the schema version is recorded in every profile as `context.schema_version`.
 
+## [Unreleased]
+
+### Added
+
+- **`--distribution-limit N`** (`ProfileOptions.distribution_limit`, default 10, #25) sets how many entries `terms.[].subject_types`, `object_types`, `object_namespaces` and `identity.links.external_authorities` keep. Each says whether it was cut (`truncated`, `object_namespaces_truncated`, `external_authorities_truncated`), and `context.distribution_limit` records the value. `diff` warns when two profiles used different limits; a 0.3.0 profile counts as 10. Keys are only added, so the schema stays `3`.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

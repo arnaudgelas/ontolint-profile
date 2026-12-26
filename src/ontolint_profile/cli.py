@@ -23,6 +23,7 @@ from .diff import diff_profiles, regression_report
 from .identity import IdentityConfig
 from .pipeline import profile_files_as_profile, profile_snapshot, text_report
 from .population import ProfileOptions
+from .stats import DEFAULT_DISTRIBUTION_LIMIT
 
 EXIT_USAGE = 2
 EXIT_NOT_COMPARABLE = 3
@@ -109,7 +110,12 @@ def _add_base_arguments(population: argparse.ArgumentParser) -> None:
 def _add_output_arguments(population: argparse.ArgumentParser) -> None:
     group = population.add_argument_group("report size")
     group.add_argument("--top-k", type=int, default=10, help="size of the top_terms summaries")
-    group.add_argument("--distribution-limit", type=int, default=10, help="maximum entries in each capped distribution")
+    group.add_argument(
+        "--distribution-limit",
+        type=int,
+        default=DEFAULT_DISTRIBUTION_LIMIT,
+        help="entries kept in each capped distribution (types, namespaces, external authorities)",
+    )
     group.add_argument(
         "--terms-offset", type=int, default=0, help="skip this many terms of the stable-ordered inventory"
     )

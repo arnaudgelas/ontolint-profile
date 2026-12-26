@@ -178,7 +178,6 @@ def test_subject_and_object_types_split_typed_untyped_and_literal() -> None:
         "classes": [{"class": str(EX.A), "count": 2}],
         "untyped": 1,
         "other": 0,
-        "limit": 10,
         "truncated": False,
     }
     assert prop["object_types"] == {
@@ -186,7 +185,6 @@ def test_subject_and_object_types_split_typed_untyped_and_literal() -> None:
         "untyped": 1,
         "other": 0,
         "literal": 1,
-        "limit": 10,
         "truncated": False,
     }
 

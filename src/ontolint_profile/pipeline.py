@@ -157,7 +157,9 @@ def _assemble(
         manifest = {"summary": summary, "reconciliation": reconciliation}
     identity = None
     if options.identity is not None:
-        identity = profile_identity(data_graph, ontology_graph, config=options.identity)
+        identity = profile_identity(
+            data_graph, ontology_graph, config=options.identity, distribution_limit=options.distribution_limit
+        )
     terms = _with_sources(profile.terms, provenance)
     return dataclasses.replace(
         profile, terms=terms, provenance=provenance, shapes=shapes, manifest=manifest, identity=identity

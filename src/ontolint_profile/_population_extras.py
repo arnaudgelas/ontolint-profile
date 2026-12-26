@@ -14,9 +14,8 @@ from rdflib import RDF, RDFS, Graph, Literal, URIRef
 from rdflib.namespace import OWL
 from rdflib.term import Node
 
-from .stats import summarize
+from .stats import DEFAULT_DISTRIBUTION_LIMIT, summarize
 
-TOP_N = 10
 NEVER_OBSERVED_CAP = 100
 
 
@@ -80,7 +79,11 @@ def _top(counter: Counter[str], key: str, limit: int) -> tuple[list[dict[str, An
 
 
 def type_distribution(
-    nodes: Iterable[Node], types: Mapping[Node, frozenset[URIRef]], *, count_literals: bool, limit: int = TOP_N
+    nodes: Iterable[Node],
+    types: Mapping[Node, frozenset[URIRef]],
+    *,
+    count_literals: bool,
+    limit: int = DEFAULT_DISTRIBUTION_LIMIT,
 ) -> dict[str, Any]:
     """Per-assertion type distribution; a multi-typed node adds one count to each of its classes."""
     classes: Counter[str] = Counter()
@@ -97,7 +100,6 @@ def type_distribution(
         "classes": top,
         "untyped": untyped,
         "other": other,
-        "limit": limit,
         "truncated": len(classes) > limit,
     }
     if count_literals:
@@ -109,7 +111,11 @@ class PropertyAnalyzer:
     """Per-property metrics that need the type index, the ontology axioms or reciprocal lookups."""
 
     def __init__(
-        self, ontology: Graph, data: Graph, types: Mapping[Node, frozenset[URIRef]], distribution_limit: int = TOP_N
+        self,
+        ontology: Graph,
+        data: Graph,
+        types: Mapping[Node, frozenset[URIRef]],
+        distribution_limit: int = DEFAULT_DISTRIBUTION_LIMIT,
     ) -> None:
         self._ontology = ontology
         self._data = data
@@ -169,7 +175,6 @@ class PropertyAnalyzer:
         return {
             "object_namespaces": top,
             "object_namespaces_other": other,
-            "object_namespaces_limit": self._distribution_limit,
             "object_namespaces_truncated": len(counts) > self._distribution_limit,
         }
 
