@@ -360,6 +360,7 @@ _ATTRIBUTED_OR_WARNED = {
     "pipeline_version",
     "time_window",
     "profiler_version",
+    "distribution_limit",
 }
 _DESCRIPTIVE = {
     "observed_at",

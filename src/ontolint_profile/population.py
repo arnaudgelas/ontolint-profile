@@ -426,7 +426,7 @@ def _term_inventory(env: _TermEnv) -> tuple[dict[str, Any], ...]:
     return tuple(sorted(records, key=lambda r: (r["kind"], r["term"])))
 
 
-def _context_dict(
+def _context_dict(  # noqa: PLR0913
     ontology: Graph,
     data: Graph,
     context: ObservationContext,
