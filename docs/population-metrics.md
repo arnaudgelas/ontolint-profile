@@ -129,7 +129,7 @@ Graph-level summaries:
 - multi-typing rate;
 - generic-type rate;
 - class hierarchy coverage;
-- disjointness violation rate.
+- disjointness co-occurrence rate.
 
 An unused class is an observation, not automatically a defect.
 
@@ -257,7 +257,7 @@ For repeated profiles, calculate:
 
 - growth in triples and entities;
 - growth by class and property;
-- term adoption velocity;
+- term adoption velocity (the change in the share of eligible declared terms that are used);
 - terms becoming unused;
 - new undeclared classes and predicates;
 - schema and datatype drift;
@@ -390,7 +390,7 @@ Exit codes: `0` success, `2` usage or input error (reported on stderr as `error:
 
 ### Schema version
 
-Output schema version: `3`. Adding keys is compatible; removing or renaming a key, or changing its meaning, bumps the version. Version 3 tests literals against datatype ranges by value (XSD derivation, integer bounds, ill-typed literals incompatible), splits `declared_range_conformance` into four disjoint outcomes, and renames `datatype_drift` to `datatype_mixing` and `datatype_drift_by_source` to `datatype_disagreement_by_source`. It also changed `context.data_status`: it now composes the declared `input_inference` with the reasoning mode, and an undeclared input is `unknown` instead of `asserted`. It also renames the shapes `violation_count` to `violation_result_count`, adds `violating_node_count`, and leaves nested shapes out of `shape_count`, the coverage rate and `shapes_without_targets`. Version 2 changed one meaning: when the ontology has unresolved `owl:imports`, an assertion whose predicate has no declared domain or range used to be `not_applicable` and is now `not_evaluable_unresolved_imports`, because the constraint may live in an import that was not followed. `diff` refuses to compare profiles of different schema versions.
+Output schema version: `3`. Adding keys is compatible; removing or renaming a key, or changing its meaning, bumps the version. Version 3 tests literals against datatype ranges by value (XSD derivation, integer bounds, ill-typed literals incompatible), splits `declared_range_conformance` into four disjoint outcomes, and renames `datatype_drift` to `datatype_mixing` and `datatype_drift_by_source` to `datatype_disagreement_by_source`. It also changed `context.data_status`: it now composes the declared `input_inference` with the reasoning mode, and an undeclared input is `unknown` instead of `asserted`. It also renames the shapes `violation_count` to `violation_result_count`, adds `violating_node_count`, and leaves nested shapes out of `shape_count`, the coverage rate and `shapes_without_targets`. It also makes sibling metrics consistent: `graph.typed_subjects` counts only subjects with an IRI class, `disjointness.co_occurrence_count` and `violation_rate` become `co_occurrence_entity_count` and `co_occurrence_rate`, `graph.out_degree_tail.entities_above_p99` becomes `entities_above_hub_threshold`, `diff` `adoption_velocity` uses the eligible set, `undeclared_class_delta` is a `{before, after, delta}` object and `drift.domain_range` reports `compatible_rate`. Version 2 changed one meaning: when the ontology has unresolved `owl:imports`, an assertion whose predicate has no declared domain or range used to be `not_applicable` and is now `not_evaluable_unresolved_imports`, because the constraint may live in an import that was not followed. `diff` refuses to compare profiles of different schema versions.
 
 ### What a profile contains
 
@@ -450,7 +450,7 @@ Every input is parsed against an explicit base. rdflib would otherwise resolve a
 - A literal with an unknown datatype is unevaluable, never invalid. Well-formedness of numbers and date-times is decided by the profiler's own checks, not by rdflib.
 - `rdf:type` triples are excluded from property and literal statistics.
 - `--exclude-namespace IRI` and `--exclude-predicate IRI` (repeatable) leave predicates out of the statistics: every number of the population profile, and of the per-graph and per-source profiles, is computed on the data without those triples, and `graph.excluded_triple_count` says how many were left out. A namespace is a plain string prefix of the predicate IRI (end it with `/` or `#`), and only the *predicate* is looked at, so a class or a subject in an excluded namespace is still counted. An entity described only by excluded predicates is not a subject. A declared property that is excluded is `excluded_by_scope`, not unused, and leaves the adoption denominators. `rdf:type` cannot be excluded. Both lists are in the context, and `diff` refuses profiles whose exclusions differ. Shapes and identity are not scoped: a SHACL constraint or an `owl:sameAs` link is about the data, not about which vocabularies the statistics show. A manifest is reconciled with the distinct triples of each source (the union of its graphs), excluded ones included, so exclusions never change a reconciliation. `context.materialization_evidence` is computed on the whole input, like shapes and identity.
-- Deprecated terms (`owl:deprecated true`) and terms passed with `--abstract-term` are excluded from the `unused_*` lists and from the eligible set; `--include-deprecated` puts deprecated ones back. `adoption_rate_by_volume` counts all usage of declared terms, because volume measures usage and eligibility governs only the unused lists.
+- Deprecated terms (`owl:deprecated true`) and terms passed with `--abstract-term` are excluded from the `unused_*` lists and from the eligible set; `--include-deprecated` puts deprecated ones back. `adoption_rate_by_volume` counts all usage of declared terms, excluded ones included, and is over all usage, undeclared terms included, because volume measures usage and eligibility governs only the unused lists and `adoption_rate_by_term`.
 - Rates whose denominator is zero are `null`, never `0`.
 
 ### Known limitations

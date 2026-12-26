@@ -252,8 +252,10 @@ class _Scan:
             self.self_loops += 1
 
     def _add_type(self, subject: Node, obj: Node) -> None:
-        self.typed_subjects.add(subject)
+        # Only an IRI class makes a subject typed: it is the only type the type index, the class records and the
+        # hierarchy block can use, so every typed count and rate agrees on who is typed.
         if isinstance(obj, URIRef):
+            self.typed_subjects.add(subject)
             self.class_subjects[obj].add(subject)
             self.class_assertions[obj] += 1
 
@@ -290,7 +292,9 @@ def _graph_shape(scan: _Scan) -> dict[str, Any]:
         "in_degree": summarize(scan.in_degree.values()),
         "out_degree_tail": {
             "hub_threshold": threshold,
-            "entities_above_p99": sum(1 for value in out_values if threshold is not None and value > threshold),
+            "entities_above_hub_threshold": sum(
+                1 for value in out_values if threshold is not None and value > threshold
+            ),
         },
     }
 
@@ -667,8 +671,9 @@ def profile_population(  # noqa: PLR0913
     scan = _scan(data)
     observed_classes = set(scan.class_assertions)
     observed_predicates = set(scan.properties)
-    skipped = (set() if opts.include_deprecated else deprecated) | abstract
-    skipped |= {term for term in declared_properties if ctx.exclusions.excludes(term)}
+    skipped_classes = (set() if opts.include_deprecated else deprecated) | abstract
+    # Excluding a predicate is a scope decision about the property only; the class of a punned IRI stays listed.
+    skipped_properties = skipped_classes | {term for term in declared_properties if ctx.exclusions.excludes(term)}
     inferred = inferred_type_counts(ontology, data) if mode == "rdfs" else {}
     env = _TermEnv(
         scan=scan,
@@ -697,8 +702,8 @@ def profile_population(  # noqa: PLR0913
         declared_properties=_sorted_terms(declared_properties),
         observed_classes=_sorted_terms(observed_classes),
         observed_predicates=_sorted_terms(observed_predicates),
-        unused_classes=_sorted_terms(declared_classes - observed_classes - skipped),
-        unused_properties=_sorted_terms(declared_properties - observed_predicates - skipped),
+        unused_classes=_sorted_terms(declared_classes - observed_classes - skipped_classes),
+        unused_properties=_sorted_terms(declared_properties - observed_predicates - skipped_properties),
         undeclared_classes=_sorted_terms(observed_classes - declared_classes),
         undeclared_predicates=_sorted_terms(observed_predicates - declared_properties),
         context=_context_dict(ontology, full_data, ctx, mode),

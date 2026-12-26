@@ -85,7 +85,55 @@ def test_degree_distribution_exposes_a_hub_the_mean_hides() -> None:
     assert out["mean"] == pytest.approx(299 / 100)
     assert shape["in_degree"]["max"] == 100  # t0: from hub and 99 leaves
     assert shape["out_degree_tail"]["hub_threshold"] >= 1
-    assert shape["out_degree_tail"]["entities_above_p99"] >= 1
+    assert shape["out_degree_tail"]["entities_above_hub_threshold"] == 1  # only the hub is strictly above p99
+    assert "entities_above_p99" not in shape["out_degree_tail"]
+
+
+def test_hub_count_is_strictly_above_the_threshold_and_zero_when_p99_is_the_maximum() -> None:
+    # A small graph: the nearest-rank p99 is the maximum, so no subject is above it. The key does not claim to be a
+    # fixed top 1 percent.
+    shape = _shape(graph((EX.a, EX.p, EX.x), (EX.a, EX.q, EX.y), (EX.b, EX.p, EX.x)))
+    assert shape["out_degree_tail"] == {"hub_threshold": 2, "entities_above_hub_threshold": 0}
+    assert _shape(Graph())["out_degree_tail"] == {"hub_threshold": None, "entities_above_hub_threshold": 0}
+
+
+def test_blank_node_ratio_is_over_all_triples_and_the_three_object_kinds_add_up() -> None:
+    # Documented as intended: the denominator is every triple (rdf:type included), the one for which the IRI, literal
+    # and blank object counts partition the triples. literal_to_resource_ratio is a ratio of two kinds instead.
+    shape = _shape(
+        graph(
+            (EX.a, RDF.type, EX.C),
+            (EX.a, EX.p, Literal("x")),
+            (EX.a, EX.q, BNode()),
+            (EX.a, EX.r, EX.b),
+        )
+    )
+    assert shape["triples"] == 4
+    assert shape["blank_node_object_ratio"] == 0.25
+    assert shape["literal_to_resource_ratio"] == pytest.approx(1 / 3)
+    assert shape["predicates"] == 3  # p, q, r: rdf:type is the class channel, not a property
+
+
+def test_subject_typed_only_by_a_blank_node_or_literal_is_untyped() -> None:
+    # typed_subjects counts the subjects with an IRI class, the same set the type index, the class records and the
+    # hierarchy block use, so typed_entity_rate and semantic.hierarchy.graph.typed_entities agree.
+    data = graph(
+        (EX.iri, RDF.type, EX.C),
+        (EX.both, RDF.type, EX.C),
+        (EX.both, RDF.type, BNode()),
+        (EX.bnode, RDF.type, BNode()),
+        (EX.lit, RDF.type, Literal("C")),
+    )
+    shape = _shape(data)
+    assert shape["subjects"] == 4
+    assert shape["typed_subjects"] == 2
+    assert shape["untyped_subjects"] == 2
+    assert shape["typed_entity_rate"] == 0.5
+    assert shape["untyped_entity_rate"] == 0.5
+    full = profile_population(EMPTY, data).as_dict()
+    assert full["semantic"]["hierarchy"]["graph"]["typed_entities"] == shape["typed_subjects"]
+    only_blank = _shape(graph((EX.bnode, RDF.type, BNode())))
+    assert (only_blank["typed_subjects"], only_blank["typed_entity_rate"]) == (0, 0.0)
 
 
 def test_literals_do_not_receive_in_degree() -> None:
