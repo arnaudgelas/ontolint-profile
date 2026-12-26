@@ -128,6 +128,24 @@ def snapshot_profile(tmp: Path, endpoint: str) -> dict[str, Any]:
     return profile_snapshot(tmp / "o.ttl", adapter, observed_at=FIXED).as_dict()
 
 
+def flat_profile(tmp: Path) -> dict[str, Any]:
+    """A plain Turtle run with no hierarchy and no optional section: the paths the rich sample never takes."""
+    (tmp / "flat-o.ttl").write_text(PREFIXES + "e:Person a owl:Class . e:name a owl:DatatypeProperty .")
+    (tmp / "flat-d.ttl").write_text(PREFIXES + 'e:a a e:Person ; e:name "A" .')
+    (tmp / "flat-m.json").write_text(json.dumps(MANIFEST))
+    options = ProfileOptions(identity=IdentityConfig(), manifest_path=tmp / "flat-m.json")
+    return profile_files(tmp / "flat-o.ttl", tmp / "flat-d.ttl", observed_at=FIXED, options=options)
+
+
+def broken_shapes_profile(tmp: Path) -> dict[str, Any]:
+    """A shapes graph pyshacl rejects, so validation fails."""
+    data = _write(tmp, TRIG)
+    (tmp / "broken.ttl").write_text(
+        PREFIXES + 'e:S a sh:NodeShape ; sh:targetClass e:Person ; sh:property [ sh:path e:name ; sh:minCount "x" ] .'
+    )
+    return profile_files(tmp / "o.ttl", data, observed_at=FIXED, options=_options(tmp, shapes_path=tmp / "broken.ttl"))
+
+
 def rich_outputs(tmp: Path, endpoint: str) -> dict[str, Any]:
     """Every kind of output the tool produces, keyed by the command it comes from."""
     before = rich_profile(tmp)
@@ -139,12 +157,20 @@ def rich_outputs(tmp: Path, endpoint: str) -> dict[str, Any]:
     )
     asserted = rich_profile(tmp, reasoning="asserted")
     refused = diff_profiles(copy.deepcopy(before), copy.deepcopy(asserted))
+    paged = rich_profile(tmp, terms_limit=2)
+    flat = flat_profile(tmp)
     return {
         "population": before,
         "population_live": snapshot_profile(tmp, endpoint),
         "diff": diff_profiles(copy.deepcopy(before), copy.deepcopy(after)),
         "diff_refused": refused,
         "regression": regression_report([copy.deepcopy(p) for p in (before, after, asserted)]),
+        "population_flat": flat,
+        "population_broken_shapes": broken_shapes_profile(tmp),
+        "diff_paged": diff_profiles(copy.deepcopy(before), copy.deepcopy(paged)),
+        "diff_without_provenance": diff_profiles(copy.deepcopy(flat), copy.deepcopy(flat)),
+        "diff_without_semantic": diff_profiles({"context": flat["context"]}, {"context": flat["context"]}),
+        "regression_paged": regression_report([copy.deepcopy(p) for p in (before, paged)]),
     }
 
 
