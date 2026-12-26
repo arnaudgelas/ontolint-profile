@@ -164,8 +164,8 @@ def analyze_hierarchy(
         "disjointness": {
             "axiom_count": axioms,
             "not_evaluable_axioms": not_evaluable,
-            "co_occurrence_count": len(violations),
-            "violation_rate": _rate(len(violations), typed),
+            "co_occurrence_entity_count": len(violations),
+            "co_occurrence_rate": _rate(len(violations), typed),
             "sample": violations[:_SAMPLE_LIMIT],
             "truncated": len(violations) > _SAMPLE_LIMIT,
         },
