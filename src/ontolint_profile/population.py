@@ -444,7 +444,6 @@ def _context_dict(ontology: Graph, data: Graph, context: ObservationContext, mod
         "tenant": context.tenant,
         "pipeline_version": context.pipeline_version,
         "time_window": _time_window(context.time_window),
-        "provenance_retained": context.named_graph_scope == "named_graphs",
         "excluded_namespaces": context.exclusions.context_namespaces(),
     }
 

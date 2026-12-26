@@ -101,13 +101,19 @@ def test_sources_are_null_when_there_is_no_attribution_to_report(files: dict[str
     assert all(t["sources"] is None for t in out["terms"])
 
 
-def test_named_graph_count_and_provenance_retention(files: dict[str, Path]) -> None:
+def test_named_graph_count_scope_and_provenance_section(files: dict[str, Path]) -> None:
     quads = profile_files(files["onto"], files["trig"])
     assert quads["graph"]["named_graph_count"] == 2
-    assert quads["context"]["provenance_retained"] is True
+    assert quads["context"]["named_graph_scope"] == "named_graphs"
+    assert quads["provenance"] is not None
+    # a per-graph profile is one graph of a kept dataset, with no provenance section of its own
+    for entry in quads["provenance"]["graphs"].values():
+        assert entry["profile"]["context"]["named_graph_scope"] == "single_named_graph"
+        assert entry["profile"]["provenance"] is None
     plain = profile_files(files["onto"], files["ttl"])
     assert plain["graph"]["named_graph_count"] == 1
-    assert plain["context"]["provenance_retained"] is False
+    assert plain["context"]["named_graph_scope"] == "single_graph"
+    assert plain["provenance"] is None
 
 
 def test_identity_section_is_absent_unless_requested(files: dict[str, Path]) -> None:

@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
 from rdflib import RDF, Graph, Literal
 from rdflib.namespace import OWL
 
@@ -27,17 +28,17 @@ def test_nothing_is_invented_when_the_caller_supplies_nothing() -> None:
     assert ctx["time_window"] is None
 
 
-def test_retention_flags_default_to_the_honest_values() -> None:
+def test_scope_and_exclusions_default_to_the_honest_values() -> None:
     ctx = _ctx()
-    assert ctx["provenance_retained"] is False
+    assert ctx["named_graph_scope"] == "single_graph"
     assert ctx["excluded_namespaces"] == []
 
 
-def test_provenance_is_retained_only_for_named_graph_scope() -> None:
-    named = _ctx(context=ObservationContext(named_graph_scope="named_graphs"))
-    single = _ctx(context=ObservationContext(named_graph_scope="single_graph"))
-    assert named["provenance_retained"] is True
-    assert single["provenance_retained"] is False
+@pytest.mark.parametrize("scope", ["single_graph", "named_graphs", "single_named_graph"])
+def test_the_scope_is_reported_verbatim_and_not_copied_into_a_flag(scope: str) -> None:
+    ctx = _ctx(context=ObservationContext(named_graph_scope=scope))
+    assert ctx["named_graph_scope"] == scope
+    assert "provenance_retained" not in ctx
 
 
 def test_caller_supplied_identity_fields_are_reported_verbatim() -> None:

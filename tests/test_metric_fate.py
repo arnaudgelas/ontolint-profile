@@ -1,4 +1,4 @@
-"""Issue 2: the keys that carried no information are gone, and what replaces or outlives them is still there.
+"""Issues 2 and 53: the keys that carried no information are gone, and what replaces or outlives them is still there.
 
 Each removal in the schema-3 changelog is pinned twice: the key is absent from every output the tool produces (the
 rich samples of the metric catalog test), and the information it carried is still reachable somewhere.
@@ -50,6 +50,7 @@ REMOVED = (
     "churn.terms.jaccard",
     "manifest.reconciliation.*.status",
     "**.manifest.reconciliation.*.status",
+    "**.provenance_retained",
 )
 KEPT = (
     "graph.triples",
@@ -61,6 +62,7 @@ KEPT = (
     "graph.inferred_triples",
     "context.excluded_namespaces",
     "context.unresolved_imports.**",
+    "context.named_graph_scope",
     "semantic.literals.string_like_count",
     "semantic.literals.language_coverage_rate",
     "semantic.reasoning_sensitivity.domain.unknown",
@@ -118,6 +120,7 @@ def test_the_sample_does_exercise_the_places_the_removed_keys_lived(observed: di
         "graph.triples",
         "provenance.graphs.*.profile.graph.triples",
         "provenance.graphs.*.profile.context.reasoning",
+        "provenance.graphs.*.profile.context.named_graph_scope",
         "provenance.sources.*.triples",
         "provenance.graphs.*.profile.semantic.literals.string_like_count",
         "semantic.literals.by_property.*.string_like_count",
@@ -149,7 +152,14 @@ def test_the_catalog_no_longer_lists_a_removed_key_as_kept() -> None:
     text = (Path(__file__).resolve().parent.parent / "docs" / "metric-catalog.md").read_text(encoding="utf-8")
     section = text.split("## Metrics with no direct decision", 1)[1].split("### Removed in schema 3", 1)[0]
     assert "broken_external_links" in section and "churn.*.status" in section
-    for name in ("imports_followed", "blank_nodes_retained", "isomorphic_subgraphs", "data_subjects", "jaccard"):
+    for name in (
+        "imports_followed",
+        "blank_nodes_retained",
+        "isomorphic_subgraphs",
+        "data_subjects",
+        "jaccard",
+        "provenance_retained",
+    ):
         assert name not in section, name
 
 
@@ -323,6 +333,16 @@ def test_diff_has_no_import_handling_gate_and_ignores_a_stale_field() -> None:
     assert result["attribution"]["inference_config"] == "unchanged"
 
 
+def test_diff_ignores_a_stale_provenance_flag_and_still_gates_on_the_scope_it_copied() -> None:
+    stale = make(provenance_retained=False)  # written by a build that still carried the copy
+    result = diff_profiles(make(), stale)
+    assert result["comparable"] is True
+    assert result["forced"] is False
+    reasons = check_comparable(stale, make(named_graph_scope="named_graphs", provenance_retained=True))["reasons"]
+    assert [r for r in reasons if "provenance_retained" in r] == []
+    assert any(r.startswith("named_graph_scope differs") for r in reasons)
+
+
 # How `diff` treats every key of `context`. A new key must be placed here, so that adding one (for example the
 # outcome of a future import resolver) forces a decision about comparability instead of silently skipping it.
 _GATED = {"reasoning", "input_inference", "data_status", "completeness", "named_graph_scope"} | {
@@ -344,7 +364,6 @@ _DESCRIPTIVE = {
     "observed_at",
     "snapshot",
     "materialization_evidence",
-    "provenance_retained",
     "unresolved_imports",
 }
 
