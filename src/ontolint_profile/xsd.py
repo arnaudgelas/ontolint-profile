@@ -25,8 +25,12 @@ An ill-typed literal (a lexical form outside its datatype's lexical space, such 
 from __future__ import annotations
 
 import re
+import threading
+from collections.abc import Generator
+from contextlib import contextmanager
 from decimal import Decimal
 
+import rdflib
 from rdflib import RDF, RDFS, XSD, Literal, URIRef
 
 XSD_NS = str(XSD)
@@ -119,6 +123,42 @@ _INTEGER = XSD_NS + "integer"
 # ("NaN", "1e3", "1_000", non-ASCII digits), and rdflib inherits that leniency, so it is checked here.
 _DECIMAL_LEXICAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
 _INTEGER_LEXICAL = re.compile(r"[+-]?[0-9]+")
+# xsd:float and xsd:double: a decimal with an optional exponent, or one of INF, -INF, NaN (``+INF`` is allowed).
+# Python's float() also takes "1_0", "Inf" and "Infinity", which rdflib inherits. The lower-case "inf" and "nan" are
+# let through on purpose: they are what rdflib itself writes for INF and NaN (and for an overflowing "1e400") in a graph
+# that was normalized while parsing, so refusing them would flag valid data in a graph the caller parsed.
+_FLOAT_LEXICAL = re.compile(r"(?:[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|[+-]?(?:INF|inf)|NaN|nan)")
+_FLOAT_TYPES = frozenset({XSD_NS + "float", XSD_NS + "double"})
+
+
+# ``rdflib.NORMALIZE_LITERALS`` is process-global and read each time a Literal is built, so it is switched under a lock
+# and restored on exit. The lock serializes this package's own parses; it cannot stop other threads of the host program
+# from building literals un-normalized while a parse is running (see :func:`exact_lexical_forms`).
+_NORMALIZE_LOCK = threading.RLock()
+
+
+@contextmanager
+def exact_lexical_forms() -> Generator[None]:
+    """Keep the lexical form of every literal built inside the block exactly as the source wrote it.
+
+    By default rdflib rewrites a typed literal to the canonical form of its value while parsing: ``"1e3"^^xsd:decimal``
+    becomes ``"1000"``, ``"1_000"`` and non-ASCII digits become ASCII ones, ``"TRUE"^^xsd:boolean`` becomes ``"true"``.
+    The invalid original never reaches the profiler, so an invalid-lexical-form count would be a lower bound. Inside
+    this block rdflib keeps the original. Two consequences, both closer to RDF: ``"01"^^xsd:integer`` and
+    ``"1"^^xsd:integer`` are two different terms (so two triples), and a literal is judged on the text that was written.
+
+    The switch is process-global (``rdflib.NORMALIZE_LITERALS``). Parses done through this package are serialized by a
+    lock and the previous value is always restored, but code in other threads that builds literals during a parse
+    sees the un-normalized mode. Graphs the caller parsed themselves are already normalized: pass them to the profiler
+    knowing that those forms cannot be seen.
+    """
+    with _NORMALIZE_LOCK:
+        previous = rdflib.NORMALIZE_LITERALS
+        rdflib.NORMALIZE_LITERALS = False
+        try:
+            yield
+        finally:
+            rdflib.NORMALIZE_LITERALS = previous
 
 
 def literal_datatype(lit: Literal) -> str:
@@ -143,18 +183,23 @@ def is_ill_typed(lit: Literal) -> bool:
 
     rdflib checks the integer family's bounds too (``"300"^^xsd:unsignedByte`` is ill-typed). For the decimal family
     the XSD lexical space is also checked here, because rdflib accepts what Python's number parsers accept
-    (``"NaN"``, ``"1e3"``, ``"1_000"``, non-ASCII digits), none of which is a valid ``xsd:decimal``. A datatype
-    rdflib cannot check (``ill_typed`` is ``None``) is not called ill-typed: unknown is not invalid.
+    (``"NaN"``, ``"1e3"``, ``"1_000"``, non-ASCII digits), none of which is a valid ``xsd:decimal``. The same goes for
+    ``xsd:float`` and ``xsd:double``, where Python also takes ``"1_0"``, ``"Inf"`` and ``"Infinity"`` (the XSD
+    spellings are ``INF``, ``-INF`` and ``NaN``; lower-case ``inf`` and ``nan`` are tolerated, see
+    ``_FLOAT_LEXICAL``). A datatype rdflib cannot check (``ill_typed`` is ``None``) is not called ill-typed: unknown is
+    not invalid.
 
-    Limitation: rdflib normalizes many numeric lexical forms while parsing (``"1e3"^^xsd:decimal`` becomes ``"1000"``,
-    ``"1_000"`` and non-ASCII digits likewise), so those invalid originals are never seen. ``"NaN"`` and ``"INF"``
-    survive normalization and are caught.
+    Only as good as the lexical form the literal still holds: rdflib rewrites many forms while parsing
+    (``"1e3"^^xsd:decimal`` becomes ``"1000"``), which is why this package parses inside :func:`exact_lexical_forms`.
+    A literal built by the caller, or a graph the caller parsed without it, may already have lost its original text.
     """
     if lit.language is not None:
         return False
     if lit.ill_typed is True:
         return True
     datatype = literal_datatype(lit)
+    if datatype in _FLOAT_TYPES:
+        return _FLOAT_LEXICAL.fullmatch(str(lit).strip(" \t\n\r")) is None
     if not derives_from(datatype, _DECIMAL):
         return False
     pattern = _INTEGER_LEXICAL if derives_from(datatype, _INTEGER) else _DECIMAL_LEXICAL

@@ -20,6 +20,8 @@ from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
 from rdflib import BNode, Graph
 
+from ontolint_profile.xsd import exact_lexical_forms
+
 from .base import AdapterError, Completeness, Consistency, Inference, SnapshotDeclaration
 
 _ACCEPT = "text/turtle, application/n-triples;q=0.9"
@@ -133,7 +135,8 @@ class SparqlAdapter:
                 payload = response.read()
             result = Graph()
             fmt = "nt" if "n-triples" in content_type else "turtle"
-            result.parse(data=payload, format=fmt)
+            with exact_lexical_forms():
+                result.parse(data=payload, format=fmt)
         except Exception as exc:  # noqa: BLE001 - every failure mode is reported uniformly
             if isinstance(exc, urllib.error.HTTPError):
                 exc.close()

@@ -36,6 +36,7 @@ from .population import (
 from .provenance import load_manifest, profile_named_graphs, reconcile_manifest, summarize_manifest
 from .reasoning import InputInference
 from .shapes import profile_shapes
+from .xsd import exact_lexical_forms
 
 _QUAD_FORMATS = frozenset({"trig", "nquads", "trix"})
 # The adapter's declaration, in the vocabulary of the context: a store that answers with its inferred triples hands
@@ -67,7 +68,7 @@ def _parsing() -> Generator[None]:
     rdflib's N3, TriG and N-Quads parsers still build ``ConjunctiveGraph``/``Dataset`` internally; nothing of ours is
     deprecated, and a caller running with warnings as errors must not fail on a format they chose.
     """
-    with quiet_rdflib(), warnings.catch_warnings():
+    with quiet_rdflib(), exact_lexical_forms(), warnings.catch_warnings():
         warnings.filterwarnings(
             "ignore", message=r"(Dataset\..*|ConjunctiveGraph) is deprecated", category=DeprecationWarning
         )

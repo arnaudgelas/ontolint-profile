@@ -95,7 +95,12 @@ def _check_one(
 
 def _render(node: Node) -> str:
     """URIs as bare strings; literals and blank nodes in N3 form (unambiguous)."""
-    return str(node) if isinstance(node, URIRef) else node.n3()
+    if isinstance(node, URIRef):
+        return str(node)
+    if isinstance(node, Literal) and node.ill_typed and node.datatype is not None:
+        # rdflib's n3() warns when it cannot cast an ill-typed xsd:float or xsd:double; the form is the same without it.
+        return f"{Literal(str(node)).n3()}^^<{node.datatype}>"
+    return node.n3()
 
 
 def _classify(
