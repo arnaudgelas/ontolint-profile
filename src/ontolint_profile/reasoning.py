@@ -60,7 +60,13 @@ def superproperties(ontology: Graph) -> dict[URIRef, frozenset[URIRef]]:
 
 
 def type_index(ontology: Graph, data: Graph, *, mode: Mode) -> dict[Node, frozenset[URIRef]]:
-    """Map each typed subject to its URI classes; untyped subjects are absent."""
+    """Map each typed subject to its URI classes; untyped subjects are absent.
+
+    Both modes hold exactly the same subjects: the closure only adds classes to subjects that already have a type.
+    ``reasoning_sensitivity`` relies on it to report one ``unknown`` count for both modes, so a change that lets
+    reasoning type a new subject (``rdfs:domain`` or ``rdfs:range`` entailment, for example) must restore the
+    ``unknown_asserted`` and ``unknown_rdfs`` pair (``tests/test_metric_fate.py`` fails then).
+    """
     if mode not in ("asserted", "rdfs"):
         raise ValueError(f"unknown mode: {mode!r}")
     asserted: dict[Node, set[URIRef]] = defaultdict(set)

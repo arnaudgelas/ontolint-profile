@@ -122,10 +122,6 @@ class PopulationProfile:
     """A descriptive profile of one ontology and one RDF data snapshot."""
 
     ontology_triples: int
-    data_triples: int
-    data_subjects: int
-    data_predicates: int
-    data_objects: int
     declared_classes: tuple[str, ...]
     declared_properties: tuple[str, ...]
     observed_classes: tuple[str, ...]
@@ -279,7 +275,6 @@ def _graph_shape(scan: _Scan) -> dict[str, Any]:
         "typed_subjects": typed,
         "untyped_subjects": subjects - typed,
         "typed_entity_rate": _ratio(typed, subjects),
-        "untyped_entity_rate": _ratio(subjects - typed, subjects),
         "uri_object_triples": scan.uri_objects,
         "literal_object_triples": scan.literal_objects,
         "blank_object_triples": scan.blank_objects,
@@ -435,7 +430,6 @@ def _context_dict(ontology: Graph, data: Graph, context: ObservationContext, mod
         "input_inference": context.input_inference,
         "data_status": data_status(context.input_inference, mode),
         "materialization_evidence": materialization_evidence(ontology, data),
-        "imports_followed": False,
         "unresolved_imports": unresolved_imports(ontology),
         "named_graph_scope": context.named_graph_scope,
         "sample": context.sample,
@@ -446,7 +440,6 @@ def _context_dict(ontology: Graph, data: Graph, context: ObservationContext, mod
         "tenant": context.tenant,
         "pipeline_version": context.pipeline_version,
         "time_window": _time_window(context.time_window),
-        "blank_nodes_retained": True,
         "provenance_retained": context.named_graph_scope == "named_graphs",
         "excluded_namespaces": context.exclusions.context_namespaces(),
     }
@@ -504,8 +497,7 @@ def _sensitivity_side(asserted: dict[str, Any], inferred: dict[str, Any]) -> dic
     return {
         "incompatible_asserted": before,
         "incompatible_rdfs": after,
-        "unknown_asserted": asserted["unknown"],
-        "unknown_rdfs": inferred["unknown"],
+        "unknown": asserted["unknown"],  # the same in both modes: see _reasoning_sensitivity
         "resolved_by_subclass_reasoning": resolved,
         "resolved_share": resolved / before if before else None,
     }
@@ -517,6 +509,10 @@ def _reasoning_sensitivity(ontology: Graph, data: Graph) -> dict[str, Any]:
     Found on real data: a node typed ``foaf:Person`` using a property whose domain is ``foaf:Agent`` is not a
     violation, but asserted mode cannot see the hierarchy. Reported whichever mode was run, so a reader never has
     to guess how much of a violation rate is an artifact of the reasoning regime.
+
+    Domain and range are evaluated twice, with asserted types and with the closure. ``unknown`` is reported once per
+    side: a node is unknown exactly when it has no type, the closure adds classes only to nodes that already have
+    one, so both evaluations always agree (``tests/test_metric_fate.py`` checks it on random graphs).
     """
     if not _has_hierarchy(ontology):
         return {
@@ -531,8 +527,6 @@ def _reasoning_sensitivity(ontology: Graph, data: Graph) -> dict[str, Any]:
     )
     return {
         "status": "evaluated",
-        "basis": "domain and range evaluated twice on the same data: with asserted types only, and with the "
-        "rdfs:subClassOf closure applied",
         "domain": _sensitivity_side(asserted["domain"], inferred["domain"]),
         "range": _sensitivity_side(asserted["range"], inferred["range"]),
     }
@@ -602,19 +596,14 @@ def _relative_iri_count(data: Graph, context: ObservationContext) -> int | None:
 
 
 def _graph_extras(
-    scan: _Scan, data: Graph, context: ObservationContext, inferred: dict[URIRef, int], excluded_triples: int
+    data: Graph, context: ObservationContext, inferred: dict[URIRef, int], excluded_triples: int
 ) -> dict[str, Any]:
     return {
         "named_graph_count": context.named_graph_count,
         "excluded_triple_count": excluded_triples,
         "relative_iri_count": _relative_iri_count(data, context),
-        "asserted_triples": scan.triples,
         "inferred_triples": sum(inferred.values()),
         "connected_components": extras.connected_components(data),
-        "isomorphic_subgraphs": {
-            "status": "not_evaluable",
-            "reason": "isomorphic subgraph detection is not implemented",
-        },
     }
 
 
@@ -689,10 +678,6 @@ def profile_population(  # noqa: PLR0913
 
     return PopulationProfile(
         ontology_triples=len(ontology),
-        data_triples=len(data),
-        data_subjects=len(scan.out_degree),
-        data_predicates=len(observed_predicates),
-        data_objects=len(scan.objects),
         declared_classes=_sorted_terms(declared_classes),
         declared_properties=_sorted_terms(declared_properties),
         observed_classes=_sorted_terms(observed_classes),
@@ -702,7 +687,7 @@ def profile_population(  # noqa: PLR0913
         undeclared_classes=_sorted_terms(observed_classes - declared_classes),
         undeclared_predicates=_sorted_terms(observed_predicates - declared_properties),
         context=_context_dict(ontology, full_data, ctx, mode),
-        graph={**_graph_shape(scan), **_graph_extras(scan, data, ctx, inferred, excluded_triples)},
+        graph={**_graph_shape(scan), **_graph_extras(data, ctx, inferred, excluded_triples)},
         terms=page if opts.include_terms else (),
         semantic=_semantic(ontology, data, mode),
         adoption={

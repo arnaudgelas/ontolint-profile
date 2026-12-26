@@ -114,7 +114,7 @@ def test_without_exclusions_nothing_changes_and_the_context_says_so(tmp_path: Pa
     assert profile["context"]["excluded_namespaces"] == []
     assert profile["context"]["excluded_predicates"] == [str(RDF.type)]
     assert profile["graph"]["excluded_triple_count"] == 0
-    assert profile["data_triples"] == profile["graph"]["triples"] == INPUT_TRIPLES
+    assert profile["graph"]["triples"] == INPUT_TRIPLES
 
 
 def test_an_excluded_predicate_leaves_every_statistic(tmp_path: Path) -> None:
@@ -122,7 +122,7 @@ def test_an_excluded_predicate_leaves_every_statistic(tmp_path: Path) -> None:
     profile = _profile(tmp_path, excluded_predicates=frozenset({E_P}))
     assert profile["graph"]["excluded_triple_count"] == 3
     assert profile["graph"]["triples"] + profile["graph"]["excluded_triple_count"] == INPUT_TRIPLES
-    assert profile["data_triples"] == profile["graph"]["triples"] == base["data_triples"] - 3
+    assert profile["graph"]["triples"] == base["graph"]["triples"] - 3
     assert E_P not in profile["observed_predicates"]
     assert E_P not in profile["undeclared_predicates"]
     assert profile["graph"]["predicates"] == base["graph"]["predicates"] - 1

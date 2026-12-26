@@ -216,7 +216,6 @@ def _metrics(items: list[tuple[str, str, Literal]]) -> dict[str, Any]:
         "string_like_count": string_like,
         "language_tagged_count": tagged,
         "language_tag_invalid_count": bad_tags,
-        "language_coverage_denominator": string_like,
         "language_coverage_rate": _rate(tagged, string_like),
         "empty_string_count": empty,
         "empty_string_rate": _rate(empty, string_like),

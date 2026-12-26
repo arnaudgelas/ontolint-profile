@@ -126,9 +126,9 @@ def _source_summary(profile: dict[str, Any], graph_ids: list[str]) -> dict[str, 
     shape = profile["graph"]
     return {
         "graph_ids": graph_ids,
-        "triples": profile["data_triples"],
+        "triples": shape["triples"],
         "excluded_triple_count": shape["excluded_triple_count"],
-        "subjects": profile["data_subjects"],
+        "subjects": shape["subjects"],
         "typed_subjects": shape["typed_subjects"],
         "typed_entity_rate": shape["typed_entity_rate"],
         "observed_class_count": len(profile["observed_classes"]),
@@ -483,8 +483,7 @@ def reconcile_manifest(summary: Mapping[str, Any], named_graph_profile: Mapping[
     """Relate manifest ``triples_generated`` to observed triples per source.
 
     ``delta`` is observed minus manifest. ``relation`` is ``matches``, ``delta_nonzero`` or
-    ``unknown`` (either side missing). ``status`` is ``observed_valid`` on a match and
-    ``observed_unknown`` otherwise: the graph alone cannot say why counts differ
+    ``unknown`` (either side missing). The graph alone cannot say why counts differ
     (deduplication, graph merging, late data), so a delta is never reported as invalid.
     """
     manifest_sources: Mapping[str, Any] = summary.get("sources", {})
@@ -506,6 +505,5 @@ def reconcile_manifest(summary: Mapping[str, Any], named_graph_profile: Mapping[
             "observed_triples": observed,
             "delta": delta,
             "relation": relation,
-            "status": "observed_valid" if relation == "matches" else "observed_unknown",
         }
     return result

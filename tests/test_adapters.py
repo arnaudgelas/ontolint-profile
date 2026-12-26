@@ -199,7 +199,7 @@ def test_graph_feeds_profile_and_declaration_is_json(fake: Fake) -> None:
     onto = Graph()
     onto.add((EX.Person, RDF.type, OWL.Class))
     profile = profile_population(onto, g)
-    assert profile.data_triples == 2
+    assert profile.graph["triples"] == 2
     payload = d.as_dict()
     json.dumps(payload)
     assert "score" not in payload

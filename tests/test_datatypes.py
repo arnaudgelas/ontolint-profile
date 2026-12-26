@@ -55,7 +55,7 @@ def test_language_tags() -> None:
     r = profile_literals(g)
     assert r["language_tagged_count"] == 3
     assert r["language_tag_invalid_count"] == 0
-    assert r["language_coverage_denominator"] == 4
+    assert r["string_like_count"] == 4
     assert r["language_coverage_rate"] == 0.75
     assert r["datatype_distribution"][RDF_LANGSTRING] == 3
     assert r["datatype_distribution"][str(XSD.string)] == 1

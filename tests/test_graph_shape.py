@@ -44,7 +44,6 @@ def test_empty_graph_has_counts_but_no_rates() -> None:
     assert shape["triples"] == 0
     assert shape["subjects"] == 0
     assert shape["typed_entity_rate"] is None
-    assert shape["untyped_entity_rate"] is None
     assert shape["literal_to_resource_ratio"] is None
     assert shape["blank_node_object_ratio"] is None
     assert shape["out_degree"]["max"] is None
@@ -63,8 +62,7 @@ def test_unique_counts_and_typing_rates() -> None:
     assert shape["typed_subjects"] == 1
     assert shape["untyped_subjects"] == 2
     assert shape["typed_entity_rate"] == pytest.approx(1 / 3)
-    assert shape["untyped_entity_rate"] == pytest.approx(2 / 3)
-    assert shape["predicates"] == 1  # rdf:type is excluded, consistent with data_predicates
+    assert shape["predicates"] == 1  # rdf:type is not counted as a predicate
     assert shape["objects"] == 3  # C, b, a
 
 

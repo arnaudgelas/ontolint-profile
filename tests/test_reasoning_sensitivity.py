@@ -64,15 +64,14 @@ def test_a_genuine_violation_is_never_resolved_away() -> None:
     assert domain["resolved_by_subclass_reasoning"] < domain["incompatible_asserted"]
 
 
-def test_unknown_does_not_change_with_reasoning() -> None:
+def test_unknown_is_one_count_because_it_does_not_change_with_reasoning() -> None:
     domain = _sensitivity()["domain"]
-    assert domain["unknown_asserted"] == domain["unknown_rdfs"] == 1  # ghost is untyped either way
+    assert domain["unknown"] == 1  # ghost is untyped either way
 
 
 def test_status_and_evaluation_are_labelled() -> None:
     result = _sensitivity()
     assert result["status"] == "evaluated"
-    assert "rdfs:subClassOf" in result["basis"]
 
 
 def test_the_main_results_still_follow_the_requested_mode() -> None:

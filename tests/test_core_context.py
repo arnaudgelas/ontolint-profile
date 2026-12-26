@@ -29,7 +29,6 @@ def test_nothing_is_invented_when_the_caller_supplies_nothing() -> None:
 
 def test_retention_flags_default_to_the_honest_values() -> None:
     ctx = _ctx()
-    assert ctx["blank_nodes_retained"] is True
     assert ctx["provenance_retained"] is False
     assert ctx["excluded_namespaces"] == []
 

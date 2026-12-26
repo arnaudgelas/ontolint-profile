@@ -46,7 +46,6 @@ def make(
         "reasoning": "none",
         "input_inference": "none",
         "data_status": "asserted",
-        "imports_followed": False,
         "excluded_namespaces": [],
         "excluded_predicates": ["http://www.w3.org/1999/02/22-rdf-syntax-ns#type"],
         "named_graph_scope": "single_graph",
@@ -93,7 +92,7 @@ def test_identical_profiles_have_no_changes() -> None:
     assert result["growth"]["properties"] == []
     for key in ("new_terms", "became_unused", "became_used", "new_undeclared_classes", "resolved_undeclared"):
         assert result["terms"][key] == []
-    assert result["churn"]["terms"]["jaccard"] == 1.0
+    assert result["churn"]["terms"]["churn_rate"] == 0.0
     assert result["churn"]["terms"]["added"] == 0
     assert result["drift"]["datatypes"]["changed"] == {}
 
@@ -152,12 +151,11 @@ def test_adoption_velocity_none_without_declared_terms() -> None:
     assert diff_profiles(p, p)["terms"]["adoption_velocity"]["value"] is None
 
 
-def test_term_churn_and_jaccard() -> None:
+def test_term_churn() -> None:
     before = make(terms=[_term("A", "class", 1), _term("B", "class", 1)])
     after = make(terms=[_term("B", "class", 1), _term("C", "class", 1)])
     churn = diff_profiles(before, after)["churn"]["terms"]
     assert (churn["added"], churn["removed"], churn["union"]) == (1, 1, 3)
-    assert churn["jaccard"] == pytest.approx(1 / 3)
     assert churn["churn_rate"] == pytest.approx(2 / 3)
 
 
@@ -177,7 +175,6 @@ def test_entity_churn_not_evaluable() -> None:
         ({"input_inference": "materialized"}, "input_inference"),
         ({"completeness": "partial"}, "completeness"),
         ({"named_graph_scope": "union"}, "named_graph_scope"),
-        ({"imports_followed": True}, "imports_followed"),
         ({"excluded_namespaces": ["http://e.test/"]}, "excluded_namespaces"),
         ({"excluded_predicates": []}, "excluded_predicates"),
         ({"sample": {"size": 10}}, "sample"),
@@ -234,7 +231,6 @@ def test_attribution() -> None:
     assert a["mapper"] == "unknown"  # absent on both sides
     assert a["inference_config"] == "unchanged"
     assert a["sample"] == "unchanged"
-    assert "context" in a["interpretation"]
 
 
 def test_attribution_unknown_when_digests_missing() -> None:
