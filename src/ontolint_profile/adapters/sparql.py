@@ -67,7 +67,14 @@ def _request_url(endpoint: str) -> str:
 
 
 class SparqlAdapter:
-    """Fetch a SPARQL endpoint into a local snapshot graph with a declaration."""
+    """Fetch a SPARQL endpoint into a local snapshot graph with a declaration.
+
+    Every page is parsed inside ``xsd.exact_lexical_forms``, so the literals keep the text the store
+    sent and ``profile_snapshot`` judges them on it. ``exact_lexical_forms`` says so; an adapter of your own sets it the
+    same way, only if it parses like this, and otherwise its graph is read as one the caller parsed.
+    """
+
+    exact_lexical_forms = True
 
     def __init__(  # noqa: PLR0913
         self,

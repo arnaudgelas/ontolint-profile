@@ -195,6 +195,17 @@ Useful metrics include:
 
 These metrics concern observed data quality. They do not prove that the ontology selected the right datatype.
 
+Invalid lexical forms are judged on the text the author wrote, which only holds where this package did the parsing. rdflib otherwise rewrites typed literals while parsing (`"1e3"^^xsd:decimal` becomes `"1000"`, `"TRUE"^^xsd:boolean` becomes `"true"`, `INF` and `NaN` become `inf` and `nan`), so an invalid original would be reported clean.
+
+| Entry point | Lexical forms |
+|---|---|
+| `profile_files`, `profile_files_as_profile`, the `population` command (`--data`, `--ontology`, `--shapes`) | Exact: parsed with the text kept. Lower-case `inf`/`nan` on `xsd:float`/`xsd:double` are invalid. |
+| `profile_snapshot` with the bundled SPARQL adapter (`--sparql`) | Exact, as above. |
+| `profile_snapshot` with another adapter | Exact only if the adapter sets `exact_lexical_forms = True`; otherwise as below. |
+| `profile_population`, `profile_named_graphs` on a graph you parsed | Not exact: the original text may be gone, so `inf`/`nan` (what rdflib writes for `INF`, `NaN`, `1e400`) are accepted. Pass `exact_lexical_forms=True` only for a graph parsed inside `ontolint_profile.xsd.exact_lexical_forms()`. |
+
+The switch behind this, `rdflib.NORMALIZE_LITERALS`, is process-global: this package serializes its own parses, but a host thread building literals during a parse sees them un-normalized. And because `"01"^^xsd:integer` and `"1"^^xsd:integer` are different literals, a file that spells one value several ways has more triples than it would have under rdflib's defaults.
+
 ### 7. Cardinality and shape conformance
 
 When SHACL or another constraint system is provided, report:

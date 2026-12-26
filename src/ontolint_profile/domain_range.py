@@ -64,25 +64,27 @@ def _is_datatype(uri: URIRef) -> bool:
     return str(uri).startswith(_XSD) or uri in (RDF.langString, RDF.XMLLiteral, RDF.HTML, RDF.JSON, RDFS.Literal)
 
 
-def _check_literal(constraint: URIRef, lit: Literal, is_range: bool, is_datatype: bool) -> str:
+def _check_literal(constraint: URIRef, lit: Literal, is_range: bool, is_datatype: bool, *, exact: bool) -> str:
     if not is_range:
         return "incompatible"
     # In RDFS every literal value is a resource; owl:Thing holds individuals only.
-    if constraint == RDFS.Resource or (is_datatype and satisfies_range(lit, constraint)):
+    if constraint == RDFS.Resource or (is_datatype and satisfies_range(lit, constraint, exact=exact)):
         return "compatible"
     return "incompatible"
 
 
-def _check_one(
+def _check_one(  # noqa: PLR0913
     constraint: URIRef,
     node: Node,
     types: Mapping[Node, frozenset[URIRef]],
     is_range: bool,
     datatypes: frozenset[URIRef] = frozenset(),
+    *,
+    exact: bool,
 ) -> str:
     is_datatype = _is_datatype(constraint) or constraint in datatypes
     if isinstance(node, Literal):
-        return _check_literal(constraint, node, is_range, is_datatype)
+        return _check_literal(constraint, node, is_range, is_datatype, exact=exact)
     if is_range and is_datatype:
         return "incompatible"
     if constraint in _ANY_RESOURCE:
@@ -103,16 +105,18 @@ def _render(node: Node) -> str:
     return node.n3()
 
 
-def _classify(
+def _classify(  # noqa: PLR0913
     constraints: list[Node],
     node: Node,
     types: Mapping[Node, frozenset[URIRef]],
     is_range: bool,
     datatypes: frozenset[URIRef] = frozenset(),
+    *,
+    exact: bool,
 ) -> str:
     """The state of a node against a non-empty list of constraints."""
     results = {
-        _check_one(c, node, types, is_range, datatypes) if isinstance(c, URIRef) else "not_evaluable"
+        _check_one(c, node, types, is_range, datatypes, exact=exact) if isinstance(c, URIRef) else "not_evaluable"
         for c in constraints
     }
     for state in ("incompatible", "not_evaluable", "unknown"):
@@ -145,12 +149,17 @@ def evaluate_domain_range(
     types: Mapping[Node, frozenset[URIRef]],
     *,
     imports_unresolved: bool = False,
+    exact_lexical_forms: bool = False,
 ) -> dict[str, Any]:
     """Evaluate rdfs:domain / rdfs:range conformance of ``data`` against ``ontology``.
 
     With ``imports_unresolved`` an assertion whose predicate has no declared constraint is
     counted as ``not_evaluable_unresolved_imports`` (excluded from ``applicable``) instead of
     ``not_applicable``, and ``import_caveat`` explains the limited coverage.
+
+    ``exact_lexical_forms`` is true when ``data`` was parsed inside :func:`ontolint_profile.xsd.exact_lexical_forms`, so
+    a literal's text is the author's own and lower-case ``inf``/``nan`` are not valid ``xsd:float`` spellings; the
+    default reads a graph the caller parsed, where rdflib wrote those spellings itself.
     """
     domains: dict[Node, list[Node]] = defaultdict(list)
     ranges: dict[Node, list[Node]] = defaultdict(list)
@@ -173,7 +182,7 @@ def evaluate_domain_range(
             if not constraints:
                 state = _UNRESOLVED if imports_unresolved else "not_applicable"
             else:
-                state = _classify(constraints, node, types, side == "range", datatypes)
+                state = _classify(constraints, node, types, side == "range", datatypes, exact=exact_lexical_forms)
             totals[side][state] += 1
             props[side][state] += 1
             if state == "incompatible":

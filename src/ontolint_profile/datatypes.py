@@ -129,19 +129,19 @@ def _is_plain_or_tagged(lit: Literal) -> bool:
 _RANGE_OUTCOMES = ("conforming", "ill_formed", "omitted", "other_datatype")
 
 
-def _range_outcome(declared: str, lit: Literal) -> str:
+def _range_outcome(declared: str, lit: Literal, *, exact: bool) -> str:
     """Exactly one of ``_RANGE_OUTCOMES``, so the four counts partition the literals."""
     if derives_from(_datatype(lit), declared):
-        return "ill_formed" if is_ill_typed(lit) else "conforming"
+        return "ill_formed" if is_ill_typed(lit, exact=exact) else "conforming"
     if declared != _XSD_STRING and _is_plain_or_tagged(lit):
         return "omitted"
     return "other_datatype"
 
 
-def _range_block(declared: str, lits: list[Literal]) -> dict[str, Any]:
+def _range_block(declared: str, lits: list[Literal], *, exact: bool) -> dict[str, Any]:
     counts: dict[str, int] = dict.fromkeys(_RANGE_OUTCOMES, 0)
     for lit in lits:
-        counts[_range_outcome(declared, lit)] += 1
+        counts[_range_outcome(declared, lit, exact=exact)] += 1
     return _range_counts(declared, len(lits), counts)
 
 
@@ -171,7 +171,7 @@ def _declared_ranges(ontology: Graph) -> dict[str, str]:
     }
 
 
-def _metrics(items: list[tuple[str, str, Literal]]) -> dict[str, Any]:
+def _metrics(items: list[tuple[str, str, Literal]], *, exact: bool) -> dict[str, Any]:
     distribution: dict[str, int] = defaultdict(int)
     evaluable = invalid = unevaluable = 0
     samples: list[dict[str, str]] = []
@@ -201,7 +201,7 @@ def _metrics(items: list[tuple[str, str, Literal]]) -> dict[str, Any]:
             unevaluable += 1
             continue
         evaluable += 1
-        if is_ill_typed(lit):
+        if is_ill_typed(lit, exact=exact):
             invalid += 1
             samples.append({"subject": subject, "property": prop, "lexical": str(lit), "datatype": dt})
     samples.sort(key=lambda s: (s["property"], s["subject"], s["lexical"], s["datatype"]))
@@ -229,12 +229,14 @@ def _metrics(items: list[tuple[str, str, Literal]]) -> dict[str, Any]:
     }
 
 
-def profile_literals(data: Graph, *, ontology: Graph | None = None) -> dict[str, Any]:
+def profile_literals(
+    data: Graph, *, ontology: Graph | None = None, exact_lexical_forms: bool = False
+) -> dict[str, Any]:
     """Profile the asserted literals of ``data``: graph-level metrics, ``by_property`` and datatype mixing.
 
-    Invalid means ``Literal.ill_typed is True``. Datatypes rdflib cannot validate are counted
-    in ``unevaluable_datatype_count`` and never as invalid. Plain and language-tagged literals
-    are string-like and always evaluable. Language tag checks are shape-only, not registry
+    Invalid means the lexical form is outside the datatype's lexical space (``xsd.is_ill_typed``). Datatypes rdflib
+    cannot validate are counted in ``unevaluable_datatype_count`` and never as invalid. Plain and language-tagged
+    literals are string-like and always evaluable. Language tag checks are shape-only, not registry
     validation. ``language_coverage_rate`` = tagged / string-like (denominator reported).
 
     Additive metrics: ``numeric_range`` (XSD integer-family value-space violations, lexical
@@ -250,6 +252,11 @@ def profile_literals(data: Graph, *, ontology: Graph | None = None) -> dict[str,
 
     ``datatype_mixing`` says, per property, whether this one snapshot holds more than one datatype.
     It is not a change over time (``diff`` reports that as ``drift.datatypes``).
+
+    ``exact_lexical_forms`` is true when ``data`` was parsed inside ``xsd.exact_lexical_forms``: the
+    text is then the author's own, and lower-case ``inf`` and ``nan`` are invalid ``xsd:float``/``xsd:double``
+    spellings. The default is for a graph the caller parsed, where rdflib wrote them itself for ``INF``, ``NaN`` and an
+    overflowing ``1e400`` and they cannot be told from the author's own.
     """
     items: list[tuple[str, str, Literal]] = []
     for subj, pred, obj in data:
@@ -259,15 +266,15 @@ def profile_literals(data: Graph, *, ontology: Graph | None = None) -> dict[str,
     for item in items:
         by_prop[item[1]].append(item)
 
-    result = _metrics(items)
-    result["by_property"] = {p: _metrics(by_prop[p]) for p in sorted(by_prop)}
+    result = _metrics(items, exact=exact_lexical_forms)
+    result["by_property"] = {p: _metrics(by_prop[p], exact=exact_lexical_forms) for p in sorted(by_prop)}
     if ontology is not None:
         declared = _declared_ranges(ontology)
         evaluated = total = 0
         agg: dict[str, int] = dict.fromkeys(_RANGE_OUTCOMES, 0)
         for p in sorted(by_prop):
             if p in declared:
-                block = _range_block(declared[p], [lit for _, _, lit in by_prop[p]])
+                block = _range_block(declared[p], [lit for _, _, lit in by_prop[p]], exact=exact_lexical_forms)
                 result["by_property"][p]["declared_range_conformance"] = block
                 evaluated += 1
                 total += block["literal_count"]

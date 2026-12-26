@@ -6,6 +6,7 @@ before this the invalid original was reported clean.
 
 from __future__ import annotations
 
+import json
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,10 +16,13 @@ import pytest
 import rdflib
 from rdflib import XSD, Graph, Literal
 
-from ontolint_profile import profile_files
+from ontolint_profile import ProfileOptions, datatypes, profile_files, profile_population, profile_snapshot
+from ontolint_profile.adapters.base import SnapshotDeclaration
 from ontolint_profile.adapters.sparql import SparqlAdapter
+from ontolint_profile.cli import main
 from ontolint_profile.domain_range import _render
-from ontolint_profile.pipeline import _load
+from ontolint_profile.pipeline import _load, _load_data
+from ontolint_profile.provenance import profile_named_graphs
 from ontolint_profile.xsd import exact_lexical_forms, is_ill_typed
 from tests.conftest import Fake
 
@@ -164,8 +168,201 @@ def test_an_ill_typed_literal_renders_like_rdflib_would_without_its_cast_warning
     assert _render(Literal("5", datatype=XSD.integer)) == Literal("5", datatype=XSD.integer).n3()
 
 
-def test_float_spellings_rdflib_writes_for_normalized_graphs_are_not_flagged() -> None:
-    # A graph the caller parsed is normalized: INF, NaN and an overflowing "1e400" read "inf" and "nan" there.
-    for lexical in ("inf", "-inf", "nan"):
-        assert not is_ill_typed(Literal(lexical, datatype=XSD.double))
-    assert is_ill_typed(Literal("Infinity", datatype=XSD.double, normalize=False))
+# Lower-case "inf" and "nan" are what rdflib WRITES for INF, NaN and an overflowing "1e400" when it normalizes a graph
+# the caller parsed. They are not XSD spellings, so on a parse this package did itself, where the text is the author's
+# own, they are invalid. Provenance decides: ``exact`` is true only where the package kept the original text.
+LOWER = ("inf", "-inf", "nan")
+FLOAT_DATA = "".join(f'e:a e:f "{v}"^^xsd:{t} .\n' for t in ("float", "double") for v in LOWER)
+FLOAT_ONTOLOGY = PREFIXES + "e:A a owl:Class .\ne:f a owl:DatatypeProperty ; rdfs:range xsd:double .\n"
+XSD_NT = "<http://www.w3.org/2001/XMLSchema#"
+LOWER_NT = "".join(NT.format("a", f'"{v}"^^{XSD_NT}{t}>') for t in ("float", "double") for v in LOWER)
+WRONG = sorted(LOWER * 2)
+
+
+def _wrong(literals: dict[str, Any]) -> list[str]:
+    assert literals["invalid_lexical_form_count"] == len(WRONG)
+    return sorted(s["lexical"] for s in literals["invalid_lexical_form_samples"])
+
+
+@pytest.mark.parametrize("name", ["d.ttl", "d.nt"])
+def test_lower_case_inf_and_nan_in_a_file_are_counted_invalid(tmp_path: Path, name: str) -> None:
+    (tmp_path / "o.ttl").write_text(FLOAT_ONTOLOGY, encoding="utf-8")
+    body = PREFIXES + "e:a a e:A .\n" + FLOAT_DATA if name.endswith("ttl") else LOWER_NT
+    (tmp_path / name).write_text(body, encoding="utf-8")
+    profile = profile_files(tmp_path / "o.ttl", tmp_path / name, observed_at=FIXED)
+    assert _wrong(profile["semantic"]["literals"]) == WRONG
+    if name.endswith("ttl"):  # the range is declared on e:f, and only the three xsd:double ones carry its datatype
+        by_property = profile["semantic"]["literals"]["by_property"]["https://e.test/f"]
+        assert by_property["declared_range_conformance"]["ill_formed"] == len(LOWER)
+
+
+def test_the_xsd_spellings_of_the_same_values_are_clean_in_a_file(tmp_path: Path) -> None:
+    data = PREFIXES + "".join(f'e:a e:f "{v}"^^xsd:double .\n' for v in ("INF", "-INF", "NaN", "1e400"))
+    assert _profile(tmp_path, FLOAT_ONTOLOGY, data)["semantic"]["literals"]["invalid_lexical_form_count"] == 0
+
+
+@pytest.mark.parametrize("name", ["d.trig", "d.nq"])
+def test_lower_case_inf_and_nan_in_named_graphs_are_counted_invalid(tmp_path: Path, name: str) -> None:
+    (tmp_path / "o.ttl").write_text(FLOAT_ONTOLOGY, encoding="utf-8")
+    if name == "d.trig":
+        body = PREFIXES + "e:g1 { " + FLOAT_DATA.replace("\n", " ") + '}\ne:g2 { e:b e:f "inf"^^xsd:double . }\n'
+    else:
+        body = "".join(line.rstrip(" .\n") + " <https://e.test/g1> .\n" for line in LOWER_NT.splitlines())
+        body += NT.format("b", f'"inf"^^{XSD_NT}double>').rstrip(" .\n") + " <https://e.test/g2> .\n"
+    (tmp_path / name).write_text(body, encoding="utf-8")
+    profile = profile_files(tmp_path / "o.ttl", tmp_path / name, observed_at=FIXED)
+    literals = profile["semantic"]["literals"]
+    assert literals["invalid_lexical_form_count"] == len(WRONG) + 1
+    graphs = profile["provenance"]["graphs"]
+    # each per-graph profile and each per-source summary is judged on the text as written, too
+    assert graphs["https://e.test/g1"]["profile"]["semantic"]["literals"]["invalid_lexical_form_count"] == len(WRONG)
+    assert graphs["https://e.test/g2"]["profile"]["semantic"]["literals"]["invalid_lexical_form_count"] == 1
+    assert profile["provenance"]["sources"]["unattributed"]["literals"]["invalid_lexical_form_count"] == len(WRONG) + 1
+
+
+def test_lower_case_inf_and_nan_in_a_sparql_page_are_counted_invalid(tmp_path: Path, fake: Fake) -> None:
+    fake.state.raw_body = LOWER_NT.encode()
+    (tmp_path / "o.ttl").write_text(FLOAT_ONTOLOGY, encoding="utf-8")
+    profile = profile_snapshot(tmp_path / "o.ttl", SparqlAdapter(endpoint=fake.url), observed_at=FIXED).as_dict()
+    assert _wrong(profile["semantic"]["literals"]) == WRONG
+
+
+def test_the_cli_counts_lower_case_inf_and_nan_invalid_for_a_file_and_for_a_store(
+    tmp_path: Path, fake: Fake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "o.ttl").write_text(FLOAT_ONTOLOGY, encoding="utf-8")
+    (tmp_path / "d.ttl").write_text(PREFIXES + "e:a a e:A .\n" + FLOAT_DATA, encoding="utf-8")
+    fake.state.raw_body = LOWER_NT.encode()
+    for source in (["--data", str(tmp_path / "d.ttl")], ["--sparql", fake.url]):
+        assert main(["population", "--ontology", str(tmp_path / "o.ttl"), *source, "--no-terms"]) == 0
+        out = json.loads(capsys.readouterr().out)
+        assert _wrong(out["semantic"]["literals"]) == WRONG
+
+
+def test_lower_case_inf_and_nan_in_the_ontology_do_not_change_what_the_data_is_judged_on(tmp_path: Path) -> None:
+    onto = FLOAT_ONTOLOGY + 'e:x e:note "inf"^^xsd:double .\n'
+    assert _wrong(_profile(tmp_path, onto, PREFIXES + "e:a a e:A .\n" + FLOAT_DATA)["semantic"]["literals"]) == WRONG
+
+
+def _caller_graph() -> tuple[Graph, Graph]:
+    ontology = Graph().parse(data=FLOAT_ONTOLOGY, format="turtle")
+    # What rdflib itself writes for INF, -INF, NaN and an overflowing 1e400 when it normalizes.
+    data = Graph().parse(
+        data=PREFIXES
+        + 'e:a a e:A ; e:f "INF"^^xsd:double, "-INF"^^xsd:double, "NaN"^^xsd:double, "1e400"^^xsd:double .\n',
+        format="turtle",
+    )
+    assert {str(o) for _, p, o in data if str(p).endswith("/f")} == {"inf", "-inf", "nan"}
+    return ontology, data
+
+
+def test_a_graph_the_caller_parsed_keeps_the_lenient_reading() -> None:
+    # Documented limit: the original text is gone, and rdflib's own spelling of INF/NaN must not be called invalid.
+    ontology, data = _caller_graph()
+    assert profile_population(ontology, data).as_dict()["semantic"]["literals"]["invalid_lexical_form_count"] == 0
+    options = ProfileOptions(exact_lexical_forms=False)
+    assert (
+        profile_population(ontology, data, options=options).as_dict()["semantic"]["literals"][
+            "invalid_lexical_form_count"
+        ]
+        == 0
+    )
+
+
+def test_a_caller_who_parsed_exactly_can_ask_for_the_strict_reading() -> None:
+    ontology = Graph().parse(data=FLOAT_ONTOLOGY, format="turtle")
+    with exact_lexical_forms():
+        data = Graph().parse(data=PREFIXES + "e:a a e:A .\n" + FLOAT_DATA, format="turtle")
+    options = ProfileOptions(exact_lexical_forms=True)
+    literals = profile_population(ontology, data, options=options).as_dict()["semantic"]["literals"]
+    assert _wrong(literals) == WRONG
+
+
+def test_named_graph_profiling_is_lenient_by_default_and_strict_on_request(tmp_path: Path) -> None:
+    (tmp_path / "d.trig").write_text(PREFIXES + "e:g { " + FLOAT_DATA.replace("\n", " ") + "}\n", encoding="utf-8")
+    _, dataset, _ = _load_data(tmp_path / "d.trig")  # parsed by the package, so the text is kept
+    assert dataset is not None
+    ontology = Graph().parse(data=FLOAT_ONTOLOGY, format="turtle")
+    lenient = profile_named_graphs(ontology, dataset)
+    strict = profile_named_graphs(ontology, dataset, exact_lexical_forms=True)
+    assert lenient["sources"]["unattributed"]["literals"]["invalid_lexical_form_count"] == 0
+    assert strict["sources"]["unattributed"]["literals"]["invalid_lexical_form_count"] == len(WRONG)
+
+
+def test_every_package_owned_parse_reaches_the_lexical_check_as_exact(
+    tmp_path: Path, fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing the package parsed may be judged leniently: record every call of the lexical check."""
+    seen: list[bool] = []
+    real = datatypes.is_ill_typed
+
+    def spy(lit: Literal, *, exact: bool) -> bool:
+        seen.append(exact)
+        return real(lit, exact=exact)
+
+    monkeypatch.setattr(datatypes, "is_ill_typed", spy)
+    (tmp_path / "o.ttl").write_text(FLOAT_ONTOLOGY, encoding="utf-8")
+    flat = tmp_path / "d.ttl"
+    flat.write_text(PREFIXES + "e:a a e:A .\n" + FLOAT_DATA, encoding="utf-8")
+    quads = tmp_path / "d.trig"
+    quads.write_text(PREFIXES + 'e:g { e:a a e:A . e:a e:f "inf"^^xsd:double . }\n', encoding="utf-8")
+    fake.state.raw_body = LOWER_NT.encode()
+    for data in (flat, quads):
+        profile_files(tmp_path / "o.ttl", data, observed_at=FIXED)
+        assert seen
+        assert all(seen)
+        seen.clear()
+    profile_snapshot(tmp_path / "o.ttl", SparqlAdapter(endpoint=fake.url), observed_at=FIXED)
+    assert seen
+    assert all(seen)
+
+
+def test_the_lexical_check_has_no_default_so_a_new_call_site_must_choose() -> None:
+    with pytest.raises(TypeError):
+        is_ill_typed(Literal("inf", datatype=XSD.double))  # type: ignore[call-arg]
+
+
+def test_the_two_readings_of_the_float_check() -> None:
+    for lexical in LOWER:
+        literal = Literal(lexical, datatype=XSD.double, normalize=False)
+        assert not is_ill_typed(literal, exact=False)
+        assert is_ill_typed(literal, exact=True)
+    for lexical in ("INF", "-INF", "+INF", "NaN", "1e400"):
+        assert not is_ill_typed(Literal(lexical, datatype=XSD.double, normalize=False), exact=True)
+    assert is_ill_typed(Literal("Infinity", datatype=XSD.double, normalize=False), exact=False)
+
+
+class _CallerParsedAdapter:
+    """An adapter of someone else: its graph was parsed or built elsewhere, so nothing is known about its text."""
+
+    def __init__(self, inner: SparqlAdapter) -> None:
+        self._inner = inner
+
+    def fetch(self) -> tuple[Graph, SnapshotDeclaration]:
+        return self._inner.fetch()
+
+
+class _ExactAdapter(_CallerParsedAdapter):
+    exact_lexical_forms = True
+
+
+def test_a_custom_adapter_is_read_as_caller_parsed_unless_it_says_it_kept_the_text(tmp_path: Path, fake: Fake) -> None:
+    fake.state.raw_body = LOWER_NT.encode()
+    (tmp_path / "o.ttl").write_text(FLOAT_ONTOLOGY, encoding="utf-8")
+    inner = SparqlAdapter(endpoint=fake.url)
+    unknown = profile_snapshot(tmp_path / "o.ttl", _CallerParsedAdapter(inner), observed_at=FIXED).as_dict()
+    assert unknown["semantic"]["literals"]["invalid_lexical_form_count"] == 0
+    exact = profile_snapshot(tmp_path / "o.ttl", _ExactAdapter(inner), observed_at=FIXED).as_dict()
+    assert _wrong(exact["semantic"]["literals"]) == WRONG
+
+
+def test_the_range_check_reads_the_same_way_as_the_lexical_check(tmp_path: Path) -> None:
+    # A lower-case "inf" is not in the lexical space of xsd:double, so its value cannot satisfy rdfs:range xsd:double.
+    onto = FLOAT_ONTOLOGY + "e:f rdfs:domain e:A .\n"
+    data = PREFIXES + "e:a a e:A ; e:f " + ", ".join(f'"{v}"^^xsd:double' for v in (*LOWER, "INF", "NaN")) + " .\n"
+    exact = _profile(tmp_path, onto, data)["semantic"]["domain_range"]["range"]
+    assert (exact["compatible"], exact["incompatible"]) == (2, 3)
+    ontology = Graph().parse(data=onto, format="turtle")
+    caller = Graph().parse(data=data, format="turtle")  # normalized: INF and NaN are "inf" and "nan" here
+    lenient = profile_population(ontology, caller).as_dict()["semantic"]["domain_range"]["range"]
+    assert (lenient["compatible"], lenient["incompatible"]) == (3, 0)  # the five literals collapse into three terms

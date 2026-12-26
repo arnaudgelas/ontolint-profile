@@ -74,11 +74,11 @@ def test_literal_datatype_under_rdf_11() -> None:
 
 
 def test_ill_typed_is_only_what_is_known_to_be_invalid() -> None:
-    assert is_ill_typed(_lit("abc", XSD.integer))
-    assert is_ill_typed(_lit("300", XSD.unsignedByte))  # out of the type's bounds
-    assert not is_ill_typed(_lit("7", XSD.integer))
-    assert not is_ill_typed(_lit("x", EX.unknownDatatype))  # unknown is not invalid
-    assert not is_ill_typed(Literal("x", lang="en"))
+    assert is_ill_typed(_lit("abc", XSD.integer), exact=True)
+    assert is_ill_typed(_lit("300", XSD.unsignedByte), exact=True)  # out of the type's bounds
+    assert not is_ill_typed(_lit("7", XSD.integer), exact=True)
+    assert not is_ill_typed(_lit("x", EX.unknownDatatype), exact=True)  # unknown is not invalid
+    assert not is_ill_typed(Literal("x", lang="en"), exact=True)
 
 
 @pytest.mark.parametrize(
@@ -100,7 +100,7 @@ def test_ill_typed_is_only_what_is_known_to_be_invalid() -> None:
     ],
 )
 def test_satisfied_ranges(literal: Literal, range_: URIRef) -> None:
-    assert satisfies_range(literal, range_)
+    assert satisfies_range(literal, range_, exact=True)
 
 
 @pytest.mark.parametrize(
@@ -121,7 +121,7 @@ def test_satisfied_ranges(literal: Literal, range_: URIRef) -> None:
     ],
 )
 def test_unsatisfied_ranges(literal: Literal, range_: URIRef) -> None:
-    assert not satisfies_range(literal, range_)
+    assert not satisfies_range(literal, range_, exact=True)
 
 
 def _evaluate(ontology: Graph, data: Graph) -> dict[str, object]:
@@ -182,16 +182,16 @@ def test_rdfs_resource_range_accepts_literals_but_owl_thing_does_not() -> None:
     ],
 )
 def test_forms_python_accepts_but_xsd_does_not_are_ill_typed(literal: Literal) -> None:
-    assert is_ill_typed(literal)
-    assert not satisfies_range(literal, XSD.decimal)
-    assert satisfies_range(literal, RDFS.Literal)
+    assert is_ill_typed(literal, exact=True)
+    assert not satisfies_range(literal, XSD.decimal, exact=True)
+    assert satisfies_range(literal, RDFS.Literal, exact=True)
 
 
 @pytest.mark.parametrize(
     "literal", [_lit(" 7 ", XSD.integer), _lit("+.5", XSD.decimal), _lit("-3.", XSD.decimal), _lit("007", XSD.int)]
 )
 def test_valid_xsd_numeric_forms_are_not_ill_typed(literal: Literal) -> None:
-    assert not is_ill_typed(literal)
+    assert not is_ill_typed(literal, exact=True)
 
 
 def test_rdf_datatypes_outside_xsd_match_themselves() -> None:
@@ -254,4 +254,4 @@ def test_forms_rdflib_rewrites_on_parse_cannot_be_seen() -> None:
     (literal,) = list(data.objects())
     assert isinstance(literal, Literal)
     assert str(literal) == "1000"
-    assert not is_ill_typed(literal)
+    assert not is_ill_typed(literal, exact=True)

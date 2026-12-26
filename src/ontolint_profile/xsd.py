@@ -124,10 +124,13 @@ _INTEGER = XSD_NS + "integer"
 _DECIMAL_LEXICAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
 _INTEGER_LEXICAL = re.compile(r"[+-]?[0-9]+")
 # xsd:float and xsd:double: a decimal with an optional exponent, or one of INF, -INF, NaN (``+INF`` is allowed).
-# Python's float() also takes "1_0", "Inf" and "Infinity", which rdflib inherits. The lower-case "inf" and "nan" are
-# let through on purpose: they are what rdflib itself writes for INF and NaN (and for an overflowing "1e400") in a graph
-# that was normalized while parsing, so refusing them would flag valid data in a graph the caller parsed.
-_FLOAT_LEXICAL = re.compile(r"(?:[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|[+-]?(?:INF|inf)|NaN|nan)")
+# Python's float() also takes "1_0", "Inf" and "Infinity", which rdflib inherits. rdflib itself WRITES lower-case "inf",
+# "-inf" and "nan" for INF, -INF, NaN and an overflowing "1e400" when it normalizes a graph, so a graph the caller
+# parsed without :func:`exact_lexical_forms` holds those and they cannot be told from the author's own lower case. They
+# are tolerated there only (``_FLOAT_LEXICAL_NORMALIZED``); where the package kept the text as written they are invalid.
+_FLOAT_NUMBER = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+_FLOAT_LEXICAL = re.compile(rf"(?:{_FLOAT_NUMBER}|[+-]?INF|NaN)")
+_FLOAT_LEXICAL_NORMALIZED = re.compile(rf"(?:{_FLOAT_NUMBER}|[+-]?(?:INF|inf)|NaN|nan)")
 _FLOAT_TYPES = frozenset({XSD_NS + "float", XSD_NS + "double"})
 
 
@@ -178,20 +181,21 @@ def derives_from(datatype: str, base: str) -> bool:
     return False
 
 
-def is_ill_typed(lit: Literal) -> bool:
+def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
     """True only when the lexical form is known to be outside its datatype's lexical space.
 
     rdflib checks the integer family's bounds too (``"300"^^xsd:unsignedByte`` is ill-typed). For the decimal family
     the XSD lexical space is also checked here, because rdflib accepts what Python's number parsers accept
     (``"NaN"``, ``"1e3"``, ``"1_000"``, non-ASCII digits), none of which is a valid ``xsd:decimal``. The same goes for
     ``xsd:float`` and ``xsd:double``, where Python also takes ``"1_0"``, ``"Inf"`` and ``"Infinity"`` (the XSD
-    spellings are ``INF``, ``-INF`` and ``NaN``; lower-case ``inf`` and ``nan`` are tolerated, see
-    ``_FLOAT_LEXICAL``). A datatype rdflib cannot check (``ill_typed`` is ``None``) is not called ill-typed: unknown is
-    not invalid.
+    spellings are ``INF``, ``-INF`` and ``NaN``). A datatype rdflib cannot check (``ill_typed`` is ``None``) is not
+    called ill-typed: unknown is not invalid.
 
-    Only as good as the lexical form the literal still holds: rdflib rewrites many forms while parsing
-    (``"1e3"^^xsd:decimal`` becomes ``"1000"``), which is why this package parses inside :func:`exact_lexical_forms`.
-    A literal built by the caller, or a graph the caller parsed without it, may already have lost its original text.
+    ``exact`` says where the text came from, and has no default so that no caller can forget to decide. It is true when
+    the literal was parsed inside :func:`exact_lexical_forms`, i.e. the text is the author's own: lower-case ``inf`` and
+    ``nan`` are then invalid float spellings. It is false for a graph the caller parsed without it: rdflib rewrote many
+    forms while parsing (``"1e3"^^xsd:decimal`` became ``"1000"``, ``INF``, ``NaN`` and ``"1e400"`` became ``"inf"`` and
+    ``"nan"``), the original is gone, and the spellings rdflib itself writes must not be reported as invalid.
     """
     if lit.language is not None:
         return False
@@ -199,7 +203,8 @@ def is_ill_typed(lit: Literal) -> bool:
         return True
     datatype = literal_datatype(lit)
     if datatype in _FLOAT_TYPES:
-        return _FLOAT_LEXICAL.fullmatch(str(lit).strip(" \t\n\r")) is None
+        pattern = _FLOAT_LEXICAL if exact else _FLOAT_LEXICAL_NORMALIZED
+        return pattern.fullmatch(str(lit).strip(" \t\n\r")) is None
     if not derives_from(datatype, _DECIMAL):
         return False
     pattern = _INTEGER_LEXICAL if derives_from(datatype, _INTEGER) else _DECIMAL_LEXICAL
@@ -229,11 +234,14 @@ def _value_in_integer_range(lit: Literal, datatype: str, range_: str) -> bool:
     return (low is None or value >= low) and (high is None or value <= high)
 
 
-def satisfies_range(lit: Literal, range_: URIRef) -> bool:
-    """Whether a literal's value is in the value space of the datatype ``range_`` (see the module docstring)."""
+def satisfies_range(lit: Literal, range_: URIRef, *, exact: bool) -> bool:
+    """Whether a literal's value is in the value space of the datatype ``range_`` (see the module docstring).
+
+    ``exact`` is as for :func:`is_ill_typed`: whether the literal's text is the author's own.
+    """
     if range_ == RDFS.Literal:
         return True
-    if is_ill_typed(lit):
+    if is_ill_typed(lit, exact=exact):
         return False
     datatype, target = literal_datatype(lit), str(range_)
     return derives_from(datatype, target) or _value_in_integer_range(lit, datatype, target)

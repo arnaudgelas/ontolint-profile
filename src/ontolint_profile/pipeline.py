@@ -75,6 +75,14 @@ def _parsing() -> Generator[None]:
         yield
 
 
+def _adapter_is_exact(adapter: SnapshotAdapter) -> bool:
+    """Whether the adapter parsed what it fetched inside :func:`exact_lexical_forms`: it says so with a class attribute.
+
+    An adapter that does not say is read as a graph the caller parsed: nothing is known about its text.
+    """
+    return getattr(adapter, "exact_lexical_forms", False) is True
+
+
 def _read(path: Path, base: str | None) -> tuple[bytes, str, InputInfo]:
     raw = path.read_bytes()  # parse the exact bytes that are digested
     rdf_format = guess_format(str(path)) or "turtle"
@@ -119,13 +127,22 @@ def _assemble(
     data: tuple[Graph, Dataset | None, InputInfo],
     context: ObservationContext,
     options: ProfileOptions,
+    *,
+    exact: bool,
 ) -> PopulationProfile:
+    """Profile parsed graphs. ``exact`` says whether the data graph was parsed by this package, with the text kept."""
+    options = dataclasses.replace(options, exact_lexical_forms=options.exact_lexical_forms or exact)
     (ontology_graph, _), (data_graph, dataset, _) = ontology, data
     profile = profile_population(ontology_graph, data_graph, context=context, options=options)
     scoped = dataclasses.replace(context, exclusions=effective_exclusions(context, options))
     provenance = (
         profile_named_graphs(
-            ontology_graph, dataset, source_of=options.source_map, reasoning=options.reasoning, context=scoped
+            ontology_graph,
+            dataset,
+            source_of=options.source_map,
+            reasoning=options.reasoning,
+            context=scoped,
+            exact_lexical_forms=options.exact_lexical_forms,
         )
         if dataset is not None
         else None
@@ -218,7 +235,7 @@ def profile_files_as_profile(
         input_inference=options.input_inference or "unknown",
         named_graph_count=sum(1 for named in dataset.graphs() if len(named)) if dataset is not None else 1,
     )
-    return _assemble(ontology, data, context, options)
+    return _assemble(ontology, data, context, options, exact=True)
 
 
 def profile_snapshot(
@@ -248,7 +265,7 @@ def profile_snapshot(
         snapshot=declaration.as_dict(),
         input_inference=_adapter_inference(declaration.inference),
     )
-    return _assemble(ontology, (graph, None, info), context, options)
+    return _assemble(ontology, (graph, None, info), context, options, exact=_adapter_is_exact(adapter))
 
 
 def _semantic_lines(profile: PopulationProfile) -> list[str]:

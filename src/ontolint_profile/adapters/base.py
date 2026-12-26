@@ -56,6 +56,12 @@ class SnapshotDeclaration:
 
 
 class SnapshotAdapter(Protocol):
-    """Anything that can produce a local snapshot plus its declaration."""
+    """Anything that can produce a local snapshot plus its declaration.
+
+    Optional: a class attribute ``exact_lexical_forms = True`` says the adapter parsed what it fetched inside
+    :func:`ontolint_profile.xsd.exact_lexical_forms`, so the literals still hold the text the store sent and are judged
+    on it (lower-case ``inf``/``nan`` on ``xsd:float`` are then invalid). Without it the graph is read as one the caller
+    parsed: rdflib may have rewritten the text, and its own spellings are accepted.
+    """
 
     def fetch(self) -> tuple[Graph, SnapshotDeclaration]: ...

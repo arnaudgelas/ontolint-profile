@@ -115,6 +115,12 @@ class ProfileOptions:
     input_inference: InputInference | None = None
     excluded_namespaces: frozenset[str] = frozenset()
     excluded_predicates: frozenset[str] = frozenset()
+    exact_lexical_forms: bool = False
+    """True when ``data`` was parsed inside ``xsd.exact_lexical_forms``, so each literal still holds
+    the text its author wrote and is judged on it: lower-case ``inf``/``nan`` are then invalid ``xsd:float`` and
+    ``xsd:double`` spellings. The default, False, is for a graph the caller parsed: rdflib already rewrote ``INF``,
+    ``NaN`` and ``1e400`` to ``inf``/``nan`` there, so those spellings are accepted. ``profile_files`` and
+    ``profile_snapshot`` set it themselves for what they parse."""
 
 
 @dataclass(frozen=True)
@@ -507,7 +513,7 @@ def _sensitivity_side(asserted: dict[str, Any], inferred: dict[str, Any]) -> dic
     }
 
 
-def _reasoning_sensitivity(ontology: Graph, data: Graph) -> dict[str, Any]:
+def _reasoning_sensitivity(ontology: Graph, data: Graph, *, exact: bool) -> dict[str, Any]:
     """How many 'incompatible' results depend on not having applied ``rdfs:subClassOf``.
 
     Found on real data: a node typed ``foaf:Person`` using a property whose domain is ``foaf:Agent`` is not a
@@ -526,7 +532,13 @@ def _reasoning_sensitivity(ontology: Graph, data: Graph) -> dict[str, Any]:
         }
     unresolved = bool(unresolved_imports(ontology))
     asserted, inferred = (
-        evaluate_domain_range(ontology, data, type_index(ontology, data, mode=mode), imports_unresolved=unresolved)
+        evaluate_domain_range(
+            ontology,
+            data,
+            type_index(ontology, data, mode=mode),
+            imports_unresolved=unresolved,
+            exact_lexical_forms=exact,
+        )
         for mode in ("asserted", "rdfs")
     )
     return {
@@ -536,18 +548,18 @@ def _reasoning_sensitivity(ontology: Graph, data: Graph) -> dict[str, Any]:
     }
 
 
-def _semantic(ontology: Graph, data: Graph, mode: Mode) -> dict[str, Any]:
+def _semantic(ontology: Graph, data: Graph, mode: Mode, *, exact: bool) -> dict[str, Any]:
     types = type_index(ontology, data, mode=mode)
     with quiet_rdflib():
-        literals = profile_literals(data, ontology=ontology)
+        literals = profile_literals(data, ontology=ontology, exact_lexical_forms=exact)
     return {
         "mode": mode,
         "domain_range": evaluate_domain_range(
-            ontology, data, types, imports_unresolved=bool(unresolved_imports(ontology))
+            ontology, data, types, imports_unresolved=bool(unresolved_imports(ontology)), exact_lexical_forms=exact
         ),
         "literals": literals,
         "hierarchy": analyze_hierarchy(ontology, data, types),
-        "reasoning_sensitivity": _reasoning_sensitivity(ontology, data),
+        "reasoning_sensitivity": _reasoning_sensitivity(ontology, data, exact=exact),
     }
 
 
@@ -694,7 +706,7 @@ def profile_population(  # noqa: PLR0913
         context=_context_dict(ontology, full_data, ctx, mode),
         graph={**_graph_shape(scan), **_graph_extras(data, ctx, inferred, excluded_triples)},
         terms=page if opts.include_terms else (),
-        semantic=_semantic(ontology, data, mode),
+        semantic=_semantic(ontology, data, mode, exact=opts.exact_lexical_forms),
         adoption={
             **extras.adoption(inventory, include_deprecated=opts.include_deprecated),
             "declared_class_entity_rate": _declared_class_entity_rate(scan, declared_classes),
