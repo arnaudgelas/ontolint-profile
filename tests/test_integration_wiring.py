@@ -194,7 +194,7 @@ def test_cli_identity_flags(files: dict[str, Path], capsys: pytest.CaptureFixtur
         capsys, *base, "--identifier-property", "https://e.test/n", "--local-authority", "https://e.test"
     )[1]
     assert (
-        configured["identity"]["duplicate_identifiers"]["status"] == "evaluated"
+        configured["identity"]["duplicate_identifiers"]["status"] == "observed_valid"
     )  # naming a property implies --identity
 
 

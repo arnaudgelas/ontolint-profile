@@ -14,7 +14,6 @@ EX = Namespace("https://example.test/")
 OTHER = Namespace("https://other.test/")
 
 ALLOWED_STATUSES = {
-    "evaluated",
     "observed_valid",
     "observed_invalid",
     "observed_unknown",
@@ -27,7 +26,7 @@ ALLOWED_STATUSES = {
 TOP_KEYS = {
     "same_as",
     "links",
-    "orphans",
+    "isolated_nodes",
     "dangling_references",
     "uri_normalization",
     "namespace_migration",
@@ -74,12 +73,12 @@ def test_empty_graph_has_all_keys_and_no_zero_rates() -> None:
     assert p["same_as"]["count"] == 0
     assert p["same_as"]["reciprocal_rate"] is None
     assert p["same_as"]["self_links"] == 0
-    assert p["links"]["resource_object_triples"] == 0
+    assert p["links"]["iri_object_triples"] == 0
     assert p["links"]["external_link_count"] == 0
     assert p["links"]["external_link_rate"] is None
     assert p["links"]["external_authorities"] == []
     assert p["links"]["external_authorities_other"] == 0
-    assert p["orphans"] == {"node_count": 0, "orphan_count": 0, "orphan_rate": None}
+    assert p["isolated_nodes"] == {"node_count": 0, "isolated_count": 0, "isolated_rate": None}
     assert p["dangling_references"]["distinct_local_objects"] == 0
     assert p["dangling_references"]["dangling_count"] == 0
     assert p["dangling_references"]["dangling_rate"] is None
@@ -215,11 +214,27 @@ def test_local_authority_inferred_from_subjects() -> None:
         (EX.a, RDF.type, OTHER.Class),  # excluded
     )
     li = run(data)["links"]
-    assert li["resource_object_triples"] == 2
+    assert li["iri_object_triples"] == 2
     assert li["external_link_count"] == 1
     assert li["external_link_rate"] == pytest.approx(0.5)
     assert li["external_authorities"] == [{"authority": "https://other.test", "count": 1}]
     assert li["external_authorities_other"] == 0
+
+
+def test_iri_object_triples_exclude_blank_nodes_and_literals_on_purpose() -> None:
+    # A blank node has no authority, so it can be neither local nor external: the denominator of the external link
+    # rate counts only triples whose object is an IRI, which is what the key says.
+    data = g(
+        (EX.a, EX.p, EX.b),
+        (EX.a, EX.p, OTHER.c),
+        (EX.a, EX.p, BNode("n")),
+        (EX.a, EX.p, Literal("https://other.test/not-a-link")),
+    )
+    li = run(data)["links"]
+    assert "resource_object_triples" not in li
+    assert li["iri_object_triples"] == 2
+    assert li["external_link_count"] == 1
+    assert li["external_link_rate"] == 0.5
 
 
 def test_local_authority_includes_port_and_distinguishes_it() -> None:
@@ -255,7 +270,7 @@ def test_external_authorities_top_ten_sorted_with_other() -> None:
     assert auth[0] == {"authority": "https://h11.test", "count": 12}
     assert li["external_authorities_other"] == 1 + 2  # h01 (2) and h00 (1) dropped
     assert li["external_link_count"] == sum(range(1, 13))
-    assert li["resource_object_triples"] == li["external_link_count"] + 1
+    assert li["iri_object_triples"] == li["external_link_count"] + 1
 
 
 def test_external_authority_ties_sorted_by_authority() -> None:
@@ -267,7 +282,7 @@ def test_external_authority_ties_sorted_by_authority() -> None:
 def test_type_triples_excluded_from_link_metrics() -> None:
     data = g((EX.a, RDF.type, OTHER.Class))
     li = run(data)["links"]
-    assert li["resource_object_triples"] == 0
+    assert li["iri_object_triples"] == 0
     assert li["external_link_rate"] is None
 
 
@@ -284,46 +299,71 @@ def test_huge_fan_in_counts_correctly() -> None:
     p = run(data)
     assert p["links"]["external_link_count"] == 2000
     assert p["links"]["external_authorities"] == [{"authority": "https://other.test", "count": 2000}]
-    assert p["orphans"]["orphan_count"] == 0
+    assert p["isolated_nodes"]["isolated_count"] == 0
 
 
-# ---------------------------------------------------------------- orphans
+# ---------------------------------------------------------------- isolated nodes
 
 
-def test_orphans_basic() -> None:
+def test_isolated_basic() -> None:
     data = g(
         (EX.a, EX.p, EX.b),
-        (EX.c, RDF.type, EX.C),  # orphan: only type
-        (EX.d, EX.q, Literal("x")),  # orphan: only literal
+        (EX.c, RDF.type, EX.C),  # isolated: only a type
+        (EX.d, EX.q, Literal("x")),  # isolated: only a literal
     )
-    o = run(data)["orphans"]
+    o = run(data)["isolated_nodes"]
     # nodes: a, b, c, d (EX.C is a type object, not a node; literals not nodes)
     assert o["node_count"] == 4
-    assert o["orphan_count"] == 2
-    assert o["orphan_rate"] == pytest.approx(0.5)
+    assert o["isolated_count"] == 2
+    assert o["isolated_rate"] == pytest.approx(0.5)
 
 
-def test_orphans_blank_nodes_and_self_loop() -> None:
+def test_isolated_blank_nodes_and_self_loop() -> None:
     n = BNode("n")
     data = g(
-        (EX.a, EX.p, EX.a),  # self loop: incident edge, not orphan
-        (n, EX.q, Literal("x")),  # orphan bnode
+        (EX.a, EX.p, EX.a),  # self loop: incident edge, not isolated
+        (n, EX.q, Literal("x")),  # isolated blank node
     )
-    o = run(data)["orphans"]
+    o = run(data)["isolated_nodes"]
     assert o["node_count"] == 2
-    assert o["orphan_count"] == 1
+    assert o["isolated_count"] == 1
 
 
-def test_orphans_all_connected_rate_is_zero() -> None:
-    o = run(g((EX.a, EX.p, EX.b)))["orphans"]
-    assert o["orphan_rate"] == 0.0
-    assert o["orphan_count"] == 0
+def test_isolated_nodes_exact_block_literal_only_leaf_and_type_only_nodes() -> None:
+    # a literal-only record is a node with no link in either direction: isolated, which says nothing about quality
+    data = g(
+        (EX.leaf, RDF.type, EX.Person),
+        (EX.leaf, EX.name, Literal("Ada")),
+        (EX.bare, RDF.type, EX.Person),
+        (EX.a, EX.knows, EX.b),
+        (EX.b, EX.name, Literal("Bob")),
+    )
+    assert run(data)["isolated_nodes"] == {"node_count": 4, "isolated_count": 2, "isolated_rate": 0.5}
 
 
-def test_cycle_has_no_orphans() -> None:
+def test_isolated_nodes_referenced_leaf_and_referencing_root_are_not_isolated() -> None:
+    # root points at leaf; leaf has only literals; neither is isolated. One link is enough, in either direction.
+    data = g((EX.root, EX.has, EX.leaf), (EX.leaf, EX.name, Literal("x")), (EX.root, RDF.type, EX.R))
+    assert run(data)["isolated_nodes"] == {"node_count": 2, "isolated_count": 0, "isolated_rate": 0.0}
+
+
+def test_isolated_nodes_blank_node_object_links_both_ends_and_type_object_is_not_a_node() -> None:
+    n = BNode("n")
+    data = g((EX.a, EX.p, n), (n, EX.q, Literal("x")), (EX.t, RDF.type, n))
+    # the rdf:type triple adds no edge: t is a node (subject) with no resource link, n is linked through a
+    assert run(data)["isolated_nodes"] == {"node_count": 3, "isolated_count": 1, "isolated_rate": 1 / 3}
+
+
+def test_isolated_all_connected_rate_is_zero() -> None:
+    o = run(g((EX.a, EX.p, EX.b)))["isolated_nodes"]
+    assert o["isolated_rate"] == 0.0
+    assert o["isolated_count"] == 0
+
+
+def test_cycle_has_no_isolated_nodes() -> None:
     data = g((EX.a, EX.p, EX.b), (EX.b, EX.p, EX.c), (EX.c, EX.p, EX.a))
-    o = run(data)["orphans"]
-    assert o["node_count"] == 3 and o["orphan_count"] == 0
+    o = run(data)["isolated_nodes"]
+    assert o["node_count"] == 3 and o["isolated_count"] == 0
 
 
 # ---------------------------------------------------------------- dangling
@@ -590,10 +630,13 @@ def test_functional_conflicts_from_ontology() -> None:
         (EX.c, EX.other, Literal("2")),
     )
     f = run(data, onto)["functional_conflicts"]
-    assert f["status"] == "evaluated"
-    assert f["property_count"] == 2
-    assert f["conflicting_subject_count"] == 1
-    assert f["samples"] == [{"property": str(EX.id), "subject": str(EX.a), "values": ["1", "2"]}]
+    assert f == {
+        "status": "observed_invalid",
+        "declared_property_count": 2,
+        "observed_property_count": 1,  # EX.unused is declared functional but never used; EX.other is not functional
+        "conflicting_subject_count": 1,
+        "samples": [{"property": str(EX.id), "subject": str(EX.a), "values": ["1", "2"]}],
+    }
 
 
 def test_functional_conflicts_distinct_values_only() -> None:
@@ -611,26 +654,99 @@ def test_functional_conflicts_literal_vs_iri_values_distinct() -> None:
     assert len(f["samples"][0]["values"]) == 2
 
 
-def test_functional_conflicts_config_identifier_properties_count() -> None:
-    data = g((EX.a, EX.ident, Literal("1")), (EX.a, EX.ident, Literal("2")))
-    f = run(data, None, identifier_properties=frozenset({str(EX.ident)}))["functional_conflicts"]
-    assert f["status"] == "evaluated"
-    assert f["property_count"] == 1
-    assert f["conflicting_subject_count"] == 1
+def test_functional_conflicts_do_not_treat_identifier_properties_as_functional() -> None:
+    # An entity may legitimately carry several identifiers (an old and a new code): the user said "identifier",
+    # not "functional". Only the ontology declares functional properties.
+    onto = g((EX.fn, RDF.type, OWL.FunctionalProperty))
+    data = g((EX.a, EX.ident, Literal("1")), (EX.a, EX.ident, Literal("2")), (EX.a, EX.fn, Literal("x")))
+    p = run(data, onto, identifier_properties=frozenset({str(EX.ident)}))
+    assert p["functional_conflicts"] == {
+        "status": "observed_valid",
+        "declared_property_count": 1,
+        "observed_property_count": 1,
+        "conflicting_subject_count": 0,
+        "samples": [],
+    }
+    # the multi-valued identifier is still not a duplicate: no value is shared by two entities
+    assert p["duplicate_identifiers"]["status"] == "observed_valid"
+    assert p["duplicate_identifiers"]["duplicate_value_count"] == 0
 
 
-def test_functional_conflicts_not_evaluable_without_ontology_or_config() -> None:
-    f = run(g((EX.a, EX.p, Literal("1"))))["functional_conflicts"]
-    assert f["status"] == "not_evaluable"
-    assert isinstance(f["reason"], str) and f["reason"]
+def test_identifier_that_is_also_functional_is_reported_by_both_checks_as_different_facts() -> None:
+    # a holds two values (one entity, two values: a functional conflict); value 1 is also held by b (one value, two
+    # entities: a duplicate). Same property, two distinct findings, each stated once.
+    onto = g((EX.id, RDF.type, OWL.FunctionalProperty))
+    data = g((EX.a, EX.id, Literal("1")), (EX.a, EX.id, Literal("2")), (EX.b, EX.id, Literal("1")))
+    p = run(data, onto, identifier_properties=frozenset({str(EX.id)}))
+    assert p["functional_conflicts"]["conflicting_subject_count"] == 1
+    assert p["functional_conflicts"]["samples"] == [
+        {"property": str(EX.id), "subject": str(EX.a), "values": ["1", "2"]}
+    ]
+    assert p["duplicate_identifiers"]["duplicate_value_count"] == 1
+    assert p["duplicate_identifiers"]["samples"] == [
+        {"property": str(EX.id), "value": "1", "entities": [str(EX.a), str(EX.b)]}
+    ]
 
 
-def test_functional_conflicts_ontology_without_functional_props_is_evaluated() -> None:
-    f = run(g((EX.a, EX.p, Literal("1"))), Graph())["functional_conflicts"]
-    assert f["status"] == "evaluated"
-    assert f["property_count"] == 0
-    assert f["conflicting_subject_count"] == 0
-    assert f["samples"] == []
+def test_functional_conflicts_not_evaluable_without_ontology() -> None:
+    expected = {
+        "status": "not_evaluable",
+        "reason": "no ontology: functional properties are declared there, and identifier properties are not assumed "
+        "functional",
+    }
+    assert run(g((EX.a, EX.p, Literal("1"))))["functional_conflicts"] == expected
+    assert run(Graph())["functional_conflicts"] == expected
+    # configuring identifier properties does not make the check evaluable
+    configured = run(g((EX.a, EX.p, Literal("1"))), None, identifier_properties=frozenset({str(EX.p)}))
+    assert configured["functional_conflicts"] == expected
+
+
+def test_functional_conflicts_ontology_without_functional_props_is_not_applicable() -> None:
+    f = run(g((EX.a, EX.p, Literal("1")), (EX.a, EX.p, Literal("2"))), Graph())["functional_conflicts"]
+    assert f == {
+        "status": "not_applicable",
+        "reason": "the ontology declares no owl:FunctionalProperty",
+        "declared_property_count": 0,
+        "observed_property_count": 0,
+        "conflicting_subject_count": 0,
+        "samples": [],
+    }
+
+
+def test_functional_conflicts_declared_but_never_used_is_not_observed() -> None:
+    onto = g((EX.id, RDF.type, OWL.FunctionalProperty))
+    for data in (Graph(), g((EX.a, EX.other, Literal("1")))):
+        f = run(data, onto)["functional_conflicts"]
+        assert f == {
+            "status": "not_observed",
+            "reason": "no declared functional property is used in the data",
+            "declared_property_count": 1,
+            "observed_property_count": 0,
+            "conflicting_subject_count": 0,
+            "samples": [],
+        }
+
+
+def test_functional_conflicts_multi_valued_non_functional_and_blank_subject() -> None:
+    onto = g((EX.id, RDF.type, OWL.FunctionalProperty))
+    n = BNode("n")
+    data = g(
+        (n, EX.id, Literal("1")),
+        (n, EX.id, Literal("2")),
+        (EX.a, EX.multi, Literal("1")),
+        (EX.a, EX.multi, Literal("2")),
+    )
+    f = run(data, onto)["functional_conflicts"]
+    assert f["status"] == "observed_invalid"
+    assert f["conflicting_subject_count"] == 1  # the blank node; EX.multi is not functional
+    assert f["samples"] == [{"property": str(EX.id), "subject": str(n), "values": ["1", "2"]}]
+
+
+def test_functional_conflicts_single_value_everywhere_is_observed_valid() -> None:
+    onto = g((EX.id, RDF.type, OWL.FunctionalProperty))
+    f = run(g((EX.a, EX.id, Literal("1")), (EX.b, EX.id, Literal("1"))), onto)["functional_conflicts"]
+    assert f["status"] == "observed_valid"
+    assert (f["declared_property_count"], f["observed_property_count"]) == (1, 1)
 
 
 def test_functional_conflicts_samples_capped_and_sorted() -> None:
@@ -644,6 +760,27 @@ def test_functional_conflicts_samples_capped_and_sorted() -> None:
 
 
 # ---------------------------------------------------------------- duplicate identifiers
+
+
+def test_duplicate_identifiers_not_observed_when_no_entity_carries_the_property() -> None:
+    # a mistyped identifier property must not read as a clean result
+    ident = frozenset({str(EX.id)})
+    expected = {
+        "status": "not_observed",
+        "reason": "no entity carries a configured identifier property",
+        "duplicate_value_count": 0,
+        "entities_involved": 0,
+        "samples": [],
+    }
+    assert run(Graph(), identifier_properties=ident)["duplicate_identifiers"] == expected
+    assert run(g((EX.a, EX.other, Literal("1"))), identifier_properties=ident)["duplicate_identifiers"] == expected
+
+
+def test_duplicate_identifiers_exact_valid_block_and_multivalued_identifier() -> None:
+    # one entity with two distinct identifier values shares nothing
+    data = g((EX.a, EX.id, Literal("1")), (EX.a, EX.id, Literal("2")), (EX.b, EX.id, Literal("3")))
+    d = run(data, identifier_properties=frozenset({str(EX.id)}))["duplicate_identifiers"]
+    assert d == {"status": "observed_valid", "duplicate_value_count": 0, "entities_involved": 0, "samples": []}
 
 
 def test_duplicate_identifiers_not_evaluable_without_config() -> None:
@@ -663,7 +800,7 @@ def test_duplicate_identifiers_detected() -> None:
         (EX.g, EX.other, Literal("2")),
     )
     d = run(data, identifier_properties=frozenset({str(EX.id)}))["duplicate_identifiers"]
-    assert d["status"] == "evaluated"
+    assert d["status"] == "observed_invalid"
     assert d["duplicate_value_count"] == 2
     assert d["entities_involved"] == 5
     assert d["samples"] == [
@@ -675,7 +812,7 @@ def test_duplicate_identifiers_detected() -> None:
 def test_duplicate_identifiers_same_subject_twice_is_not_duplicate() -> None:
     data = g((EX.a, EX.id, Literal("1")), (EX.a, EX.id2, Literal("1")))
     d = run(data, identifier_properties=frozenset({str(EX.id), str(EX.id2)}))["duplicate_identifiers"]
-    assert d["status"] == "evaluated"
+    assert d["status"] == "observed_valid"
     assert d["duplicate_value_count"] == 0
     assert d["entities_involved"] == 0
 
@@ -707,6 +844,39 @@ def test_duplicate_identifiers_samples_capped() -> None:
 # ---------------------------------------------------------------- fingerprint duplicates
 
 
+def test_fingerprint_not_observed_when_no_entity_carries_a_fingerprint_property() -> None:
+    expected = {
+        "status": "not_observed",
+        "reason": "no entity carries a configured fingerprint property",
+        "group_count": 0,
+        "entities_involved": 0,
+        "entities_with_incomplete_fingerprint": 0,
+        "samples": [],
+    }
+    props = frozenset({str(EX.name)})
+    assert run(Graph(), fingerprint_properties=props)["fingerprint_duplicates"] == expected
+    other = g((EX.a, EX.other, Literal("x")), (EX.a, RDF.type, EX.C))
+    assert run(other, fingerprint_properties=props)["fingerprint_duplicates"] == expected
+
+
+def test_fingerprint_incomplete_counts_entities_with_some_property_and_not_those_with_none() -> None:
+    props = frozenset({str(EX.name), str(EX.born)})
+    n = BNode("n")
+    data = g(
+        (EX.only_name, EX.name, Literal("x")),  # some, not all: counted
+        (EX.blank_born, EX.name, Literal("y")),
+        (EX.blank_born, EX.born, Literal("   ")),  # property present but nothing usable: counted
+        (n, EX.born, Literal("1990")),  # blank-node entity with some: counted
+        (EX.none, EX.other, Literal("z")),  # no fingerprint property at all: not counted
+        (EX.complete, EX.name, Literal("w")),
+        (EX.complete, EX.born, Literal("2000")),
+    )
+    d = run(data, fingerprint_properties=props)["fingerprint_duplicates"]
+    assert d["status"] == "observed_valid"
+    assert d["entities_with_incomplete_fingerprint"] == 3
+    assert d["group_count"] == 0
+
+
 def test_fingerprint_not_evaluable_without_config() -> None:
     d = run(g((EX.a, EX.name, Literal("x"))))["fingerprint_duplicates"]
     assert d["status"] == "not_evaluable"
@@ -726,12 +896,19 @@ def test_fingerprint_duplicates_normalization() -> None:
         (EX.e, EX.unrelated, Literal("x")),  # lacks all
     )
     d = run(data, fingerprint_properties=props)["fingerprint_duplicates"]
-    assert d["status"] == "evaluated"
+    assert d["status"] == "observed_invalid"
     assert d["group_count"] == 1
     assert d["entities_involved"] == 2
     # c lacks born; e has no fingerprint property at all. Entities considered are
     # subjects having at least one fingerprint property, so c is counted, e is not.
-    assert d["entities_without_fingerprint"] == 1
+    assert d["entities_with_incomplete_fingerprint"] == 1
+    assert d == {
+        "status": "observed_invalid",
+        "group_count": 1,
+        "entities_involved": 2,
+        "entities_with_incomplete_fingerprint": 1,
+        "samples": [{"fingerprint": ["1990", "jean dupont"], "entities": [str(EX.a), str(EX.b)]}],
+    }
 
 
 def test_fingerprint_nfkc_and_casefold() -> None:
@@ -763,7 +940,7 @@ def test_fingerprint_empty_after_normalization_is_excluded() -> None:
     props = frozenset({str(EX.name)})
     data = g((EX.a, EX.name, Literal("   ")), (EX.b, EX.name, Literal("")))
     d = run(data, fingerprint_properties=props)["fingerprint_duplicates"]
-    assert d["status"] == "evaluated"
+    assert d["status"] == "observed_valid"
     assert d["group_count"] == 0
     assert d["entities_involved"] == 0
 

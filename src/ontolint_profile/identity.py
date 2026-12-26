@@ -10,7 +10,15 @@ Heuristics
 * Local authority: ``scheme://host[:port]`` of IRI subjects, unless ``local_authorities`` is set,
   in which case exactly those authorities are local.
 * Nodes: IRIs and blank nodes that are subjects, or objects of non-``rdf:type`` triples whose
-  object is an IRI or blank node. An orphan is a node with no incident resource edge.
+  object is an IRI or blank node. A node is isolated when it has no incident non-``rdf:type``
+  resource edge, in either direction. A record with only literals and types is isolated (it links to
+  nothing and nothing links to it) without being defective, so the rate describes linkage, not quality.
+* Link metrics: ``iri_object_triples`` counts non-``rdf:type`` triples whose object is an IRI. A blank
+  node has no authority, so it is neither local nor external and is not part of that denominator.
+* Status: ``not_evaluable`` (the configuration or ontology the check needs is missing),
+  ``not_applicable`` (the ontology declares nothing to check), ``not_observed`` (the data never uses
+  what the check is about, so a clean result would say nothing), else ``observed_invalid`` (at least
+  one finding) or ``observed_valid`` (none). They are the statuses of ``docs/population-metrics.md``.
 * URI normalization: lowercase scheme and host, drop default ports (80 http, 443 https), resolve
   dot-segments, uppercase percent-encoding hex and decode unreserved characters, and treat an
   empty path as ``/``. Trailing slashes and path case are NOT folded (distinct resources), and
@@ -149,6 +157,10 @@ def _not_evaluable(reason: str) -> dict[str, Any]:
     return {"status": "not_evaluable", "reason": reason}
 
 
+def _verdict(findings: int) -> str:
+    return "observed_invalid" if findings else "observed_valid"
+
+
 def _rate(num: int, den: int) -> float | None:
     return num / den if den else None
 
@@ -173,9 +185,9 @@ def _local_authorities(cfg: IdentityConfig, subjects: set[Any]) -> set[str]:
     return {_authority(str(s)) for s in subjects if isinstance(s, URIRef)}
 
 
-def _links(res_obj: Triples, local: set[str]) -> dict[str, Any]:
+def _links(iri_obj: Triples, local: set[str]) -> dict[str, Any]:
     ext_counts: dict[str, int] = defaultdict(int)
-    for _, _, o in res_obj:
+    for _, _, o in iri_obj:
         auth = _authority(str(o))
         if auth not in local:
             ext_counts[auth] += 1
@@ -183,9 +195,9 @@ def _links(res_obj: Triples, local: set[str]) -> dict[str, Any]:
     ranked = sorted(ext_counts.items(), key=lambda kv: (-kv[1], kv[0]))
     return {
         "local_authorities": sorted(local),
-        "resource_object_triples": len(res_obj),
+        "iri_object_triples": len(iri_obj),
         "external_link_count": ext_total,
-        "external_link_rate": _rate(ext_total, len(res_obj)),
+        "external_link_rate": _rate(ext_total, len(iri_obj)),
         "external_authorities": [{"authority": a, "count": c} for a, c in ranked[:_TOP_AUTHORITIES]],
         "external_authorities_other": sum(c for _, c in ranked[_TOP_AUTHORITIES:]),
         "broken_external_links": _not_evaluable(
@@ -205,8 +217,8 @@ def _nodes(subjects: set[Any], non_type: Triples) -> tuple[set[Any], set[Any]]:
     return nodes, connected
 
 
-def _dangling(res_obj: Triples, local: set[str], subjects: set[Any], limit: int) -> dict[str, Any]:
-    local_objects = {o for _, _, o in res_obj if _authority(str(o)) in local}
+def _dangling(iri_obj: Triples, local: set[str], subjects: set[Any], limit: int) -> dict[str, Any]:
+    local_objects = {o for _, _, o in iri_obj if _authority(str(o)) in local}
     dangling = sorted(str(o) for o in local_objects if o not in subjects)
     return {
         "distinct_local_objects": len(local_objects),
@@ -272,12 +284,18 @@ def _blank_nodes(nodes: set[Any], non_type: Triples) -> dict[str, Any]:
     }
 
 
-def _functional_conflicts(triples: Triples, ontology: Graph | None, cfg: IdentityConfig, limit: int) -> dict[str, Any]:
-    if ontology is None and not cfg.identifier_properties:
-        return _not_evaluable("no ontology and no identifier_properties: functional properties are unknown")
-    functional: set[str] = set(cfg.identifier_properties)
-    if ontology is not None:
-        functional |= {str(s) for s in ontology.subjects(RDF.type, OWL.FunctionalProperty) if isinstance(s, URIRef)}
+def _functional_conflicts(triples: Triples, ontology: Graph | None, limit: int) -> dict[str, Any]:
+    """Subjects with several distinct values for a property the ontology declares ``owl:FunctionalProperty``.
+
+    Configured identifier properties are deliberately not added: an entity can carry several identifiers (a
+    former and a current code), and the duplicate check already reports a value shared by several entities.
+    """
+    if ontology is None:
+        return _not_evaluable(
+            "no ontology: functional properties are declared there, and identifier properties are not assumed "
+            "functional"
+        )
+    functional = {str(s) for s in ontology.subjects(RDF.type, OWL.FunctionalProperty) if isinstance(s, URIRef)}
     values_by: dict[tuple[str, Any], set[Any]] = defaultdict(set)
     for s, p, o in triples:
         if str(p) in functional:
@@ -285,12 +303,18 @@ def _functional_conflicts(triples: Triples, ontology: Graph | None, cfg: Identit
     conflicts = sorted(
         (prop, str(subj), sorted(_lex(v) for v in vals)) for (prop, subj), vals in values_by.items() if len(vals) > 1
     )
-    return {
-        "status": "evaluated",
-        "property_count": len(functional),
+    observed = {prop for prop, _ in values_by}
+    counts: dict[str, Any] = {
+        "declared_property_count": len(functional),
+        "observed_property_count": len(observed),
         "conflicting_subject_count": len(conflicts),
         "samples": [{"property": p, "subject": s, "values": v} for p, s, v in conflicts[:limit]],
     }
+    if not functional:
+        return {"status": "not_applicable", "reason": "the ontology declares no owl:FunctionalProperty", **counts}
+    if not observed:
+        return {"status": "not_observed", "reason": "no declared functional property is used in the data", **counts}
+    return {"status": _verdict(len(conflicts)), **counts}
 
 
 def _duplicate_identifiers(triples: Triples, cfg: IdentityConfig, limit: int) -> dict[str, Any]:
@@ -302,12 +326,14 @@ def _duplicate_identifiers(triples: Triples, cfg: IdentityConfig, limit: int) ->
             holders[(str(p), o)].add(str(s))
     dups = sorted((prop, _lex(val), sorted(ents)) for (prop, val), ents in holders.items() if len(ents) > 1)
     involved = {e for _, _, ents in dups for e in ents}
-    return {
-        "status": "evaluated",
+    counts: dict[str, Any] = {
         "duplicate_value_count": len(dups),
         "entities_involved": len(involved),
         "samples": [{"property": p, "value": v, "entities": e} for p, v, e in dups[:limit]],
     }
+    if not holders:
+        return {"status": "not_observed", "reason": "no entity carries a configured identifier property", **counts}
+    return {"status": _verdict(len(dups)), **counts}
 
 
 def _fingerprint_duplicates(triples: Triples, cfg: IdentityConfig, limit: int) -> dict[str, Any]:
@@ -329,13 +355,15 @@ def _fingerprint_duplicates(triples: Triples, cfg: IdentityConfig, limit: int) -
         else:
             buckets[tuple(tuple(sorted(by_prop[p])) for p in props)].append(str(ent))
     groups = sorted(([v for part in key for v in part], sorted(ents)) for key, ents in buckets.items() if len(ents) > 1)
-    return {
-        "status": "evaluated",
+    counts: dict[str, Any] = {
         "group_count": len(groups),
         "entities_involved": sum(len(e) for _, e in groups),
-        "entities_without_fingerprint": without,
+        "entities_with_incomplete_fingerprint": without,
         "samples": [{"fingerprint": f, "entities": e} for f, e in groups[:limit]],
     }
+    if not vals:
+        return {"status": "not_observed", "reason": "no entity carries a configured fingerprint property", **counts}
+    return {"status": _verdict(len(groups)), **counts}
 
 
 def profile_identity(
@@ -350,23 +378,23 @@ def profile_identity(
     non_type = [t for t in triples if t[1] != RDF.type]
     subjects = {s for s, _, _ in triples}
     local = _local_authorities(cfg, subjects)
-    res_obj = [t for t in non_type if isinstance(t[2], URIRef)]
+    iri_obj = [t for t in non_type if isinstance(t[2], URIRef)]
     nodes, connected = _nodes(subjects, non_type)
-    orphan_count = len(nodes - connected)
+    isolated_count = len(nodes - connected)
     iris = _all_iris(triples)
     return {
         "same_as": _same_as(triples, data),
-        "links": _links(res_obj, local),
-        "orphans": {
+        "links": _links(iri_obj, local),
+        "isolated_nodes": {
             "node_count": len(nodes),
-            "orphan_count": orphan_count,
-            "orphan_rate": _rate(orphan_count, len(nodes)),
+            "isolated_count": isolated_count,
+            "isolated_rate": _rate(isolated_count, len(nodes)),
         },
-        "dangling_references": _dangling(res_obj, local, subjects, limit),
+        "dangling_references": _dangling(iri_obj, local, subjects, limit),
         "uri_normalization": _uri_normalization(iris, limit),
         "namespace_migration": _namespace_migration(iris, limit),
         "blank_nodes": _blank_nodes(nodes, non_type),
-        "functional_conflicts": _functional_conflicts(triples, ontology, cfg, limit),
+        "functional_conflicts": _functional_conflicts(triples, ontology, limit),
         "duplicate_identifiers": _duplicate_identifiers(triples, cfg, limit),
         "fingerprint_duplicates": _fingerprint_duplicates(triples, cfg, limit),
     }
