@@ -16,7 +16,7 @@ from rdflib import RDF, RDFS, Graph, Literal
 from rdflib.namespace import OWL, XSD
 
 from ontolint_profile import ProfileOptions, profile_population
-from ontolint_profile.diff import check_comparable, diff_profiles
+from ontolint_profile.diff import _REQUIRED_EQUAL, check_comparable, diff_profiles
 from ontolint_profile.domain_range import evaluate_domain_range
 from ontolint_profile.pipeline import text_report
 from ontolint_profile.reasoning import type_index
@@ -280,6 +280,16 @@ def _random_case(rng: random.Random) -> tuple[Graph, Graph]:
     return ontology, data
 
 
+def test_both_type_indexes_hold_the_same_subjects() -> None:
+    """The invariant `unknown` relies on, stated directly: a subject is in the index in both modes or in neither."""
+    ontology = _hierarchy_ontology()
+    data = graph((EX.a, RDF.type, EX.Employee), (EX.b, RDF.type, EX.Person), (EX.c, EX.p, EX.a))
+    asserted = type_index(ontology, data, mode="asserted")
+    closed = type_index(ontology, data, mode="rdfs")
+    assert set(asserted) == set(closed) == {EX.a, EX.b}
+    assert asserted[EX.a] < closed[EX.a]
+
+
 def test_unknown_never_depends_on_the_reasoning_mode() -> None:
     """The claim that justified dropping one of the pair: asserted and rdfs give the same unknown count, always.
 
@@ -311,6 +321,43 @@ def test_diff_has_no_import_handling_gate_and_ignores_a_stale_field() -> None:
     assert check_comparable(stale, stale)["comparable"] is True
     result = diff_profiles(make(), stale)
     assert result["attribution"]["inference_config"] == "unchanged"
+
+
+# How `diff` treats every key of `context`. A new key must be placed here, so that adding one (for example the
+# outcome of a future import resolver) forces a decision about comparability instead of silently skipping it.
+_GATED = {"reasoning", "input_inference", "data_status", "completeness", "named_graph_scope"} | {
+    "excluded_namespaces",
+    "excluded_predicates",
+    "sample",
+    "schema_version",
+}
+_ATTRIBUTED_OR_WARNED = {
+    "ontology",
+    "dataset",
+    "source_system",
+    "tenant",
+    "pipeline_version",
+    "time_window",
+    "profiler_version",
+}
+_DESCRIPTIVE = {
+    "observed_at",
+    "snapshot",
+    "materialization_evidence",
+    "provenance_retained",
+    "unresolved_imports",
+}
+
+
+def test_every_context_key_has_a_stated_place_in_the_comparability_decision() -> None:
+    """`imports_followed` was dropped from the gate because it never varied. A resolver that follows imports must
+    add a context field and gate on it: this test fails on any context key nobody classified."""
+    context = profile_population(Graph(), Graph()).context
+    classified = _GATED | _ATTRIBUTED_OR_WARNED | _DESCRIPTIVE
+    assert set(context) == classified
+    assert not (_GATED & _ATTRIBUTED_OR_WARNED or _GATED & _DESCRIPTIVE or _ATTRIBUTED_OR_WARNED & _DESCRIPTIVE)
+    for key in _GATED - {"schema_version", "sample"}:
+        assert key in _REQUIRED_EQUAL
 
 
 def test_attribution_is_still_exactly_its_seven_fields() -> None:
