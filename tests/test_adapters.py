@@ -230,6 +230,9 @@ def _redirect_server(location: str, code: int = 307) -> Iterator[str]:
             pass
 
         def do_POST(self) -> None:
+            # Read the request first: Windows resets a connection closed with unread data, and the client then
+            # reports the reset instead of the redirect.
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
             self.send_response(code)
             self.send_header("Location", location)
             self.send_header("Content-Length", "0")
