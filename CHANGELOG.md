@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/). While the version is below 1.0.0, a minor release may change the
 output schema; the schema version is recorded in every profile as `context.schema_version`.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-26
 
 ### Added
 
@@ -172,6 +172,7 @@ First release.
 - Disjointness co-occurrence is a lower bound without reasoning.
 - Entity churn, update and deletion rates and freshness are reported as `not_evaluable`.
 
+[0.3.0]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.3.0
 [0.2.0]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.2.0
 [0.1.1]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.1.1
 [0.1.0]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.1.0

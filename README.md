@@ -77,10 +77,12 @@ and inferred is never reported as asserted. The full definitions, semantic choic
 
 ## Status
 
-Early releases, below 1.0.0: a minor release may change the output schema. Every profile records its schema in
-`context.schema_version`, `diff` refuses to compare different ones, and the
-[changelog](https://github.com/arnaudgelas/ontolint-profile/blob/main/CHANGELOG.md) gives the migration. This README describes the `main` branch, which can be ahead of
-the latest release on PyPI: check `ontolint-profile population --help` for the options your version has.
+Version 0.3.0, output schema `3`. It is an early release: below 1.0.0, a minor release may change the schema.
+
+**Upgrading from 0.2.0:** profiles of schema `2` cannot be compared with new ones, so re-profile your baseline. Keys
+were renamed and removed, and some numbers changed meaning: undeclared input is reported as `unknown` instead of
+`asserted`, datatype ranges are tested by value, and deactivated shapes no longer count as conforming. The
+[changelog](https://github.com/arnaudgelas/ontolint-profile/blob/main/CHANGELOG.md) gives the migration for each key.
 
 Treat the schema as provisional: the metrics have been checked against only one real dataset. Known gaps:
 
