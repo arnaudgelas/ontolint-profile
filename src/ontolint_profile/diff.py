@@ -8,7 +8,7 @@ nothing here produces a score.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from statistics import median
 from typing import Any
 
@@ -132,16 +132,30 @@ def _inventory_gap(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[
     }
 
 
-def _records(profile: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
-    return {str(r["term"]): r for r in profile.get("terms", ()) if isinstance(r, Mapping) and "term" in r}
+# A term is identified by its kind and its IRI: RDF allows one IRI to be both a class and a property (punning), and
+# the inventory then holds two records for it, which no comparison may merge.
+TermKey = tuple[str, str]
+
+
+def _records(profile: Mapping[str, Any]) -> dict[TermKey, Mapping[str, Any]]:
+    return {
+        (str(r.get("kind")), str(r["term"])): r
+        for r in profile.get("terms", ())
+        if isinstance(r, Mapping) and "term" in r
+    }
+
+
+def _iris(keys: Iterable[TermKey]) -> list[str]:
+    """The sorted IRIs of some term keys; a punned IRI moving as both kinds is listed once."""
+    return sorted({term for _, term in keys})
 
 
 def _count(record: Mapping[str, Any] | None) -> int:
     return int(record.get("assertion_count", 0)) if record else 0
 
 
-def _observed(records: Mapping[str, Mapping[str, Any]]) -> set[str]:
-    return {t for t, r in records.items() if _count(r) > 0}
+def _observed(records: Mapping[TermKey, Mapping[str, Any]]) -> set[TermKey]:
+    return {key for key, r in records.items() if _count(r) > 0}
 
 
 def _growth(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
@@ -157,9 +171,10 @@ def _growth(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, An
     out: dict[str, Any] = {"classes": [], "properties": []}
     for kind, bucket in (("class", "classes"), ("property", "properties")):
         entries: list[tuple[int, str, dict[str, Any]]] = []
-        for term in sorted({t for t, r in (rb | ra).items() if r.get("kind") == kind}):
+        for term in sorted({t for k, t in (rb | ra) if k == kind}):
+            key = (kind, term)
             changes = {
-                m: _change(int((rb.get(term) or {}).get(m, 0)), int((ra.get(term) or {}).get(m, 0)))
+                m: _change(int((rb.get(key) or {}).get(m, 0)), int((ra.get(key) or {}).get(m, 0)))
                 for m in metrics[kind]
             }
             changed = {m: c for m, c in changes.items() if c["delta"]}
@@ -173,22 +188,28 @@ def _growth(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, An
     return {"graph": graph, **out}
 
 
+def _undeclared(profile: Mapping[str, Any]) -> set[TermKey]:
+    """Undeclared classes and predicates as kind-tagged keys: an IRI undeclared in both roles is two findings."""
+    return {("class", str(t)) for t in profile.get("undeclared_classes", ())} | {
+        ("property", str(t)) for t in profile.get("undeclared_predicates", ())
+    }
+
+
 def _terms(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
     rb, ra = _records(before), _records(after)
     ob, oa = _observed(rb), _observed(ra)
-    ub = set(before.get("undeclared_classes", ())) | set(before.get("undeclared_predicates", ()))
-    ua = set(after.get("undeclared_classes", ())) | set(after.get("undeclared_predicates", ()))
+    ub, ua = _undeclared(before), _undeclared(after)
 
     # The adoption.* set of the after profile (declared, and not deprecated, abstract or excluded), held fixed on
     # both sides so that the two observed counts and the denominator describe the same terms.
-    eligible = {t for t, r in ra.items() if r.get("declared") and r.get("eligible")}
+    eligible = {key for key, r in ra.items() if r.get("declared") and r.get("eligible")}
     obs_b, obs_a = len(eligible & ob), len(eligible & oa)
     eligible_after = len(eligible)
     gap = _inventory_gap(before, after)
     inventory_based: dict[str, Any] = {
-        "new_terms": sorted(oa - set(rb)),
-        "became_unused": sorted(ob - oa),
-        "became_used": sorted(t for t in oa & set(rb) if t not in ob),
+        "new_terms": _iris(oa - set(rb)),
+        "became_unused": _iris(ob - oa),
+        "became_used": _iris(key for key in oa & set(rb) if key not in ob),
         "adoption_velocity": {
             "observed_declared_before": obs_b,
             "observed_declared_after": obs_a,
@@ -206,7 +227,7 @@ def _terms(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any
         "new_undeclared_predicates": sorted(
             set(after.get("undeclared_predicates", ())) - set(before.get("undeclared_predicates", ()))
         ),
-        "resolved_undeclared": sorted(ub - ua),
+        "resolved_undeclared": _iris(ub - ua),
     }
 
 
@@ -284,8 +305,8 @@ def _source_drift(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[s
 def _drift(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
     db, da = _literal_distributions(before), _literal_distributions(after)
     datatypes = _distribution_drift(db, da) if db is not None and da is not None else dict(_NOT_EVALUABLE)
-    langs_b = {t: r.get("languages", {}) for t, r in _records(before).items() if r.get("kind") == "property"}
-    langs_a = {t: r.get("languages", {}) for t, r in _records(after).items() if r.get("kind") == "property"}
+    langs_b = {t: r.get("languages", {}) for (k, t), r in _records(before).items() if k == "property"}
+    langs_a = {t: r.get("languages", {}) for (k, t), r in _records(after).items() if k == "property"}
     gap = _inventory_gap(before, after)
     languages = dict(gap) if gap is not None else _distribution_drift(langs_b, langs_a)
     sb, sa = before.get("semantic"), after.get("semantic")
@@ -448,18 +469,23 @@ def _term_history(profiles: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             "terms_reappeared": dict(unavailable),
         }
     records = [_records(p) for p in profiles]
-    kinds: dict[str, Any] = {}
-    seen: dict[str, list[int]] = {}
+    seen: dict[TermKey, list[int]] = {}
     for index, recs in enumerate(records):
-        for name, record in recs.items():
+        for key, record in recs.items():
             if _count(record) > 0:
-                seen.setdefault(name, []).append(index)
-                kinds.setdefault(name, record.get("kind"))
+                seen.setdefault(key, []).append(index)
+    # The history is keyed by IRI. An IRI observed as both a class and a property in the series (punning) has one
+    # history per kind, keyed "<iri> [class]" and "<iri> [property]", so the two never overwrite each other.
+    kinds_of: dict[str, set[str]] = {}
+    for kind, term in seen:
+        kinds_of.setdefault(term, set()).add(kind)
     history: dict[str, Any] = {}
-    for name in sorted(seen):
-        indices = seen[name]
+    for key in sorted(seen, key=lambda k: (k[1], k[0])):
+        kind, term = key
+        name = f"{term} [{kind}]" if len(kinds_of[term]) > 1 else term
+        indices = seen[key]
         history[name] = {
-            "kind": kinds[name],
+            "kind": kind,
             "first_seen_index": indices[0],
             "last_seen_index": indices[-1],
             "observed_in": len(indices),
