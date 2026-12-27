@@ -171,6 +171,27 @@ def test_a_declared_excluded_property_is_excluded_by_scope_not_unused(tmp_path: 
     assert adoption["adoption_rate_by_term"] is not None
 
 
+def test_excluded_predicates_leave_zero_value_and_inverse_metrics_undefined(tmp_path: Path) -> None:
+    ontology = ONTOLOGY + "e:parent a owl:ObjectProperty ; owl:inverseOf e:child . e:child a owl:ObjectProperty ."
+    data = DATA + "e:x e:parent e:y . e:y e:child e:x ."
+    parent = "https://e.test/parent"
+    child = "https://e.test/child"
+    full = _terms(_profile(tmp_path, data, ontology))
+    assert full[parent]["inverse"]["reciprocal_rate"] == 1.0
+
+    scoped = _terms(_profile(tmp_path, data, ontology, excluded_predicates=frozenset({E_P, child})))
+    assert scoped[E_P]["zero_value_applicability"] == "not_applicable"
+    for key in ("domain_subject_count", "zero_value_subject_count", "zero_value_rate"):
+        assert scoped[E_P][key] is None
+    for prop, inverse in [(parent, child), (child, parent)]:
+        assert scoped[prop]["inverse"] == {
+            "inverse_of": [inverse],
+            "inverse_assertion_count": None,
+            "reciprocal_count": None,
+            "reciprocal_rate": None,
+        }
+
+
 def test_an_unused_declared_property_outside_the_exclusions_is_still_unused(tmp_path: Path) -> None:
     profile = _profile(tmp_path, excluded_namespaces=frozenset({PROV_NS}), data=PREFIXES + "e:x a e:A .\n")
     assert "https://e.test/q" in profile["unused_properties"]

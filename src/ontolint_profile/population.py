@@ -701,7 +701,9 @@ def profile_population(  # noqa: PLR0913
         include_deprecated=opts.include_deprecated,
         inferred=inferred,
         inherited=_inherited_entity_counts(ontology, data),
-        analyzer=extras.PropertyAnalyzer(ontology, data, types, opts.distribution_limit),
+        analyzer=extras.PropertyAnalyzer(
+            ontology, data, types, opts.distribution_limit, exclusions=ctx.exclusions
+        ),
         exclusions=ctx.exclusions,
     )
     inventory = _term_inventory(env)
