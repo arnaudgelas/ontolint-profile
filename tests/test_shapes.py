@@ -215,7 +215,25 @@ def test_malformed_shapes_no_exception() -> None:
     json.dumps(r)
     assert r["error"].startswith("shacl_validation_failed")
     assert {v["status"] for v in r["shapes"].values()} == {"not_evaluable"}
-    assert r["graph"]["violation_rate"] is None
+    for metrics in [r["graph"], *r["shapes"].values()]:
+        for key in (
+            "violation_rate",
+            "violation_result_count",
+            "conforming_node_count",
+            "violating_node_count",
+            "severity_distribution",
+            "missing_property_node_count",
+            "invalid_value_node_count",
+            "excess_value_node_count",
+        ):
+            assert metrics[key] is None, key
+    for key in (
+        "constraint_component_distribution",
+        "missing_property_count",
+        "invalid_value_count",
+        "excess_value_count",
+    ):
+        assert r["graph"][key] is None, key
     assert "n" + "0" * 16 not in r["error"]
 
 

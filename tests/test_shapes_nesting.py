@@ -182,7 +182,7 @@ def test_the_text_report_says_n_a_when_validation_failed(tmp_path: Path) -> None
         '<https://example.test/S> sh:targetClass <https://example.test/Product> ; sh:property [ sh:minCount "x" ] .\n'
     )
     text = profile_files(onto, data, format="text", options=ProfileOptions(shapes_path=shapes))
-    assert "shape violations: 0 results on n/a of 1 target nodes" in text
+    assert "shape violations: n/a results on n/a of 1 target nodes" in text
 
 
 # Shapes that carry no type, no target and no sh:path, and are used only through another shape. SHACL 1.0, section
