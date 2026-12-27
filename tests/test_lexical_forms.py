@@ -23,7 +23,7 @@ from ontolint_profile.cli import main
 from ontolint_profile.domain_range import _render
 from ontolint_profile.pipeline import _load, _load_data
 from ontolint_profile.provenance import profile_named_graphs
-from ontolint_profile.xsd import exact_lexical_forms, is_ill_typed
+from ontolint_profile.xsd import exact_lexical_forms, is_ill_typed, satisfies_range
 from tests.conftest import Fake
 
 FIXED = datetime(2026, 1, 1, tzinfo=UTC)
@@ -366,3 +366,26 @@ def test_the_range_check_reads_the_same_way_as_the_lexical_check(tmp_path: Path)
     caller = Graph().parse(data=data, format="turtle")  # normalized: INF and NaN are "inf" and "nan" here
     lenient = profile_population(ontology, caller).as_dict()["semantic"]["domain_range"]["range"]
     assert (lenient["compatible"], lenient["incompatible"]) == (3, 0)  # the five literals collapse into three terms
+
+
+@pytest.mark.filterwarnings("ignore:Parsing weird boolean:UserWarning")
+@pytest.mark.parametrize("text", ["yes", "abc", "2", "", "TRUE", " true "])
+def test_a_boolean_rdflib_rewrote_in_the_callers_graph_is_still_ill_typed(text: str) -> None:
+    lit = Literal(text, datatype=XSD.boolean)
+    assert str(lit) in ("true", "false")  # the original is gone: only rdflib's flag remembers it
+    assert is_ill_typed(lit, exact=False)
+
+
+@pytest.mark.filterwarnings("ignore:Parsing weird boolean:UserWarning")
+@pytest.mark.parametrize(
+    ("text", "ill_typed"),
+    [
+        *((t, False) for t in ("true", "0", " true ", "\tfalse\r\n", " 1 ")),
+        *((t, True) for t in ("", "  ", "yes", "TRUE", " TRUE ", "tr ue", "\u00a0true", "\x0ctrue")),
+    ],
+)
+def test_only_xml_whitespace_is_collapsed_around_a_boolean(text: str, ill_typed: bool) -> None:
+    with exact_lexical_forms():
+        lit = Literal(text, datatype=XSD.boolean)
+    assert is_ill_typed(lit, exact=True) is ill_typed
+    assert satisfies_range(lit, XSD.boolean, exact=True) is not ill_typed

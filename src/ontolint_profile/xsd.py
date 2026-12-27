@@ -132,6 +132,8 @@ _FLOAT_NUMBER = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
 _FLOAT_LEXICAL = re.compile(rf"(?:{_FLOAT_NUMBER}|[+-]?INF|NaN)")
 _FLOAT_LEXICAL_NORMALIZED = re.compile(rf"(?:{_FLOAT_NUMBER}|[+-]?(?:INF|inf)|NaN|nan)")
 _FLOAT_TYPES = frozenset({XSD_NS + "float", XSD_NS + "double"})
+_BOOLEAN = XSD_NS + "boolean"
+_BOOLEAN_LEXICAL = frozenset({"true", "false", "0", "1"})
 
 
 # ``rdflib.NORMALIZE_LITERALS`` is process-global and read each time a Literal is built, so it is switched under a lock
@@ -200,8 +202,13 @@ def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
     if lit.language is not None:
         return False
     datatype = literal_datatype(lit)
-    if datatype == str(XSD.boolean):
-        return str(lit).strip(" \t\n\r") not in {"true", "false", "0", "1"}
+    if datatype == _BOOLEAN:
+        # rdflib does not collapse whitespace for booleans, so its flag cannot be used on a padded spelling. It can on a
+        # bare one, and must be: a normalizing parse rewrites "yes", "abc" and " true " to "false" and keeps only the
+        # flag to say that the source was not a boolean.
+        text = str(lit)
+        collapsed = text.strip(" \t\n\r")
+        return collapsed not in _BOOLEAN_LEXICAL or (collapsed == text and lit.ill_typed is True)
     if lit.ill_typed is True:
         return True
     if datatype in _FLOAT_TYPES:

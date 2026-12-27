@@ -11,6 +11,10 @@ output schema; the schema version is recorded in every profile as `context.schem
 
 - **`--distribution-limit N`** (`ProfileOptions.distribution_limit`, default 10, #25) sets how many entries `terms.[].subject_types`, `object_types`, `object_namespaces`, `identity.links.external_authorities` and `manifest.summary.**.top_rejection_reasons` keep. **The rejection reasons were cut at 5 before, so by default up to 10 are now listed**, with new `top_rejection_reasons_other` and `top_rejection_reasons_truncated` keys. Each says whether it was cut (`truncated`, `object_namespaces_truncated`, `external_authorities_truncated`, `top_rejection_reasons_truncated`), and `context.distribution_limit` records the value. `diff` warns when two profiles used different limits; a 0.3.0 profile counts as 10. Keys are only added, so the schema stays `3`.
 
+### Fixed
+
+- **An `xsd:boolean` with surrounding XML whitespace (space, tab, line feed, carriage return) is no longer reported as invalid (#56).** `" true "^^xsd:boolean` is left out of `semantic.literals.invalid_lexical_form_count`, its rate and samples, and of `declared_range_conformance.ill_formed`, and it now satisfies a range of `xsd:boolean` in `semantic.domain_range`. This holds where the text is read as written (files, the command line, the bundled SPARQL adapter). A graph the caller parsed with rdflib's default normalization holds `"false"` for it, so it is still counted. Only the validity check changes: rdflib still gives a padded `true` the value false. The schema version is still `3` and `diff` does not see the difference, so on such data a fall in the invalid rate against a 0.3.0 baseline comes from this fix, not from the data.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added
@@ -65,8 +69,6 @@ output schema; the schema version is recorded in every profile as `context.schem
 - The text report line `... incompatible resolved by subclass reasoning: N (of M in asserted mode)` now ends `(of M without subclass reasoning)`, matching `--reasoning none`. No JSON key or value changes.
 
 ### Fixed
-
-- Boolean lexical validation accepts surrounding XML whitespace before checking the four valid spellings (#56).
 
 - **Per-graph and per-source profiles now use the run's options (#64).** `--abstract-term` and `--include-deprecated` apply to `provenance.graphs.*.profile` and to `provenance.sources.*.unused_class_count` and `unused_property_count`, and `--top-k` applies to `provenance.graphs.*.profile.top_terms`; all of them used the defaults before. `profile_named_graphs` accepts the same `options=ProfileOptions(...)` as `profile_population`.
 

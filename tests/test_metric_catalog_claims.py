@@ -202,3 +202,4 @@ def test_xsd_boolean_accepts_surrounding_whitespace_only(tmp_path: Path) -> None
     data = 'e:a e:p " true "^^xsd:boolean, " 0 "^^xsd:boolean, " tr ue "^^xsd:boolean .'
     literals = _profile(tmp_path, "", data)["semantic"]["literals"]
     assert literals["invalid_lexical_form_count"] == 1
+    assert [sample["lexical"] for sample in literals["invalid_lexical_form_samples"]] == [" tr ue "]
