@@ -198,6 +198,7 @@ def test_an_excluded_shape_has_zero_bucket_counts_and_null_rates(tmp_path: Path)
 
 
 @pytest.mark.filterwarnings("ignore:Parsing weird boolean:UserWarning")
-def test_a_boolean_with_surrounding_whitespace_is_counted_invalid(tmp_path: Path) -> None:
-    literals = _profile(tmp_path, "", 'e:a e:p " true "^^xsd:boolean .')["semantic"]["literals"]
+def test_xsd_boolean_accepts_surrounding_whitespace_only(tmp_path: Path) -> None:
+    data = 'e:a e:p " true "^^xsd:boolean, " 0 "^^xsd:boolean, " tr ue "^^xsd:boolean .'
+    literals = _profile(tmp_path, "", data)["semantic"]["literals"]
     assert literals["invalid_lexical_form_count"] == 1

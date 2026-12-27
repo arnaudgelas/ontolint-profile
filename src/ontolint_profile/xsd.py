@@ -199,9 +199,11 @@ def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
     """
     if lit.language is not None:
         return False
+    datatype = literal_datatype(lit)
+    if datatype == str(XSD.boolean):
+        return str(lit).strip(" \t\n\r") not in {"true", "false", "0", "1"}
     if lit.ill_typed is True:
         return True
-    datatype = literal_datatype(lit)
     if datatype in _FLOAT_TYPES:
         pattern = _FLOAT_LEXICAL if exact else _FLOAT_LEXICAL_NORMALIZED
         return pattern.fullmatch(str(lit).strip(" \t\n\r")) is None
