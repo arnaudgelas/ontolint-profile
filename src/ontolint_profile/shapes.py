@@ -19,8 +19,10 @@ Semantics:
   with zero targets is ``not_observed`` (never "conforming"). Shapes using SPARQL,
   custom targets, rules or JavaScript, or any shape when pyshacl raises, are
   ``not_evaluable``.
-* When pyshacl raises there is no report: every count, rate and distribution derived from it is ``None`` (never 0), and
-  ``violations`` is empty. Excluded shapes keep their zeros, and target and shape counts are resolved here and stay.
+* When validation yields no report (pyshacl raises, or returns no report graph), everything read from the report is
+  ``None``: counts, rates, distributions, ``violations`` and ``violations_truncated`` (never 0, ``[]`` or ``False``,
+  which would say that a report was read). Excluded shapes keep their zeros. Target and shape counts are discovered
+  here, without pyshacl, and stay: they are not a count of validated nodes.
 * Violations are attributed to ``sh:sourceShape``. Results whose source shape is not a
   shape found in the graph (e.g. nested) still count at graph level.
 * Violating nodes are counted only when they are target nodes.
@@ -615,8 +617,8 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     out: dict[str, Any] = {
         "shapes": ordered,
         "graph": graph_summary,
-        "violations": samples[:MAX_VIOLATIONS],
-        "violations_truncated": len(samples) > MAX_VIOLATIONS,
+        "violations": None if error is not None else samples[:MAX_VIOLATIONS],
+        "violations_truncated": None if error is not None else len(samples) > MAX_VIOLATIONS,
     }
     if error is not None:
         out["error"] = error

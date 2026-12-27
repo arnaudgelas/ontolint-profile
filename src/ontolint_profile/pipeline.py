@@ -367,6 +367,7 @@ def text_report(profile: PopulationProfile) -> str:
             f"shape violations: {'n/a' if result_count is None else result_count} results on "
             f"{'n/a' if shapes['violating_node_count'] is None else shapes['violating_node_count']} "
             f"of {shapes['target_node_count']} target nodes"
+            + (" (SHACL validation failed, see shapes.error)" if "error" in profile.shapes else "")
         )
         if shapes["excluded_shapes"]:
             lines.append(f"shapes excluded as deactivated: {len(shapes['excluded_shapes'])}")

@@ -282,13 +282,81 @@ def test_a_failed_validation_keeps_the_zeros_of_a_shape_that_was_never_to_be_che
         "ex:Off sh:targetClass ex:Person ; sh:deactivated true ; sh:class ex:Company ."
     )
     r = profile_shapes(ttl("ex:a a ex:Person ."), ttl(shapes))
-    off = r["shapes"][_EX + "Off"]
-    assert off["status"] == "excluded_by_scope"
-    assert off["violation_result_count"] == 0
-    assert off["severity_distribution"] == {"Info": 0, "Violation": 0, "Warning": 0}
-    assert off["missing_property_node_count"] == 0
-    assert r["graph"]["violation_result_count"] is None
-    assert (r["violations"], r["violations_truncated"]) == ([], False)
+    assert r["error"].startswith("shacl_validation_failed")
+    assert r["shapes"][_EX + "Off"] == {
+        "kind": "node",
+        "nested": False,
+        "deactivated": True,
+        "target_node_count": 1,
+        "conforming_node_count": None,
+        "violation_result_count": 0,
+        "violating_node_count": None,
+        "violation_rate": None,
+        "severity_distribution": {"Info": 0, "Violation": 0, "Warning": 0},
+        "status": "excluded_by_scope",
+        "missing_property_node_count": 0,
+        "missing_property_rate": None,
+        "invalid_value_node_count": 0,
+        "invalid_value_rate": None,
+        "excess_value_node_count": 0,
+        "excess_value_rate": None,
+    }
+
+
+# Every key read from the validation report. The two tests below also list every key that stays, so a new field
+# has to be put on one side or the other.
+_BUCKET_KEYS = {
+    f"{b}_{s}" for b in ("missing_property", "invalid_value", "excess_value") for s in ("node_count", "rate")
+}
+_ENTRY_UNKNOWN = _BUCKET_KEYS | {
+    "conforming_node_count",
+    "violation_result_count",
+    "violating_node_count",
+    "violation_rate",
+    "severity_distribution",
+}
+_GRAPH_UNKNOWN = _ENTRY_UNKNOWN | {
+    "constraint_component_distribution",
+    "missing_property_count",
+    "invalid_value_count",
+    "excess_value_count",
+}
+
+
+@pytest.mark.parametrize("no_report_graph", [False, True], ids=["raises", "no_report_graph"])
+def test_after_a_failed_validation_nothing_claims_knowledge_of_the_report(
+    monkeypatch: pytest.MonkeyPatch, *, no_report_graph: bool
+) -> None:
+    if no_report_graph:
+        monkeypatch.setattr("ontolint_profile.shapes.validate", lambda *_a, **_k: (False, "failure", "text"))
+    constraint = "sh:minCount 1" if no_report_graph else 'sh:minCount "x"'
+    shapes = f"ex:S sh:targetClass ex:Person ; sh:property [ sh:path ex:p ; {constraint} ] ."
+    r = profile_shapes(ttl("ex:a a ex:Person ."), ttl(shapes))
+
+    assert set(r) == {"error", "shapes", "graph", "violations", "violations_truncated"}
+    assert r["violations"] is None
+    assert r["violations_truncated"] is None
+
+    graph = r["graph"]
+    assert {k for k, v in graph.items() if v is None} == _GRAPH_UNKNOWN
+    assert set(graph) - _GRAPH_UNKNOWN == {
+        "shape_count",
+        "node_shape_count",
+        "property_shape_count",
+        "shapes_with_targets",
+        "shape_coverage_rate",
+        "target_node_count",
+        "shapes_without_targets",
+        "nested_shapes",
+        "excluded_shapes",
+        "unevaluable_shapes",
+        "skipped_constraints",
+    }
+    for entry in r["shapes"].values():
+        assert {k for k, v in entry.items() if v is None} == _ENTRY_UNKNOWN
+        assert set(entry) - _ENTRY_UNKNOWN == {"kind", "nested", "deactivated", "target_node_count", "status"}
+        assert (entry["status"], entry["target_node_count"]) == ("not_evaluable", 1)
+    assert sorted(graph["unevaluable_shapes"]) == sorted(r["shapes"])
 
 
 def test_a_validation_that_returns_no_report_graph_has_null_findings(monkeypatch: pytest.MonkeyPatch) -> None:
