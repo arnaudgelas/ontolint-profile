@@ -120,6 +120,20 @@ def test_the_limit_orders_by_size_then_iri() -> None:
     assert empty["other"]["out_degree"]["count"] == 4
 
 
+def test_a_small_hub_class_beyond_the_limit_shows_in_other() -> None:
+    """Rows are ranked by node count (#23), so the limit can cut a hub class; its degrees must not be lost."""
+    data = _graph(
+        (EX.a, RDF.type, EX.Person),
+        (EX.b, RDF.type, EX.Person),
+        (EX.doc, RDF.type, EX.Document),
+        *((EX.doc, EX.cites, Literal(i)) for i in range(20)),
+    )
+    section = _degrees(data, limit=1)
+    assert [row["class"] for row in section["classes"]] == [str(EX.Person)]
+    assert section["classes"][0]["out_degree"]["max"] == 1
+    assert section["other"]["out_degree"]["max"] == 21
+
+
 def test_classes_follow_the_reasoning_mode() -> None:
     data = _graph((EX.a, RDF.type, EX.Employee))
     assert list(_rows(_degrees(data))) == [str(EX.Employee)]
