@@ -399,3 +399,39 @@ def test_a_normalizing_parse_by_the_caller_keeps_invalid_booleans_countable() ->
     data = Graph().parse(data=PREFIXES + text, format="turtle")
     literals = profile_population(Graph(), data).as_dict()["semantic"]["literals"]
     assert literals["invalid_lexical_form_count"] == 2
+
+
+@pytest.mark.parametrize(
+    ("datatype", "valid", "invalid"),
+    [
+        ("date", "2020-01-01", "2020-02-31"),
+        ("time", "10:00:00", "25:00:00"),
+        ("dateTime", "2020-01-01T10:00:00", "2020-01-01T25:00:00"),
+        ("duration", "P1D", "not-a-duration"),
+        ("dayTimeDuration", "P1D", "P0Y"),
+        ("dayTimeDuration", "PT2M", "P2M"),
+        ("yearMonthDuration", "P1Y", "P1Y2D"),
+        ("hexBinary", "0A", "0G"),
+    ],
+)
+@pytest.mark.parametrize("exact", [False, True])
+def test_xml_whitespace_does_not_make_a_valid_literal_invalid(
+    datatype: str, valid: str, invalid: str, *, exact: bool
+) -> None:
+    uri = XSD[datatype]
+    good = Literal(f"\t {valid} \r\n", datatype=uri, normalize=not exact)
+    bad = Literal(f"\t {invalid} \r\n", datatype=uri, normalize=not exact)
+    assert not is_ill_typed(good, exact=exact)
+    assert satisfies_range(good, uri, exact=exact)
+    assert is_ill_typed(bad, exact=exact)
+    assert not satisfies_range(bad, uri, exact=exact)
+
+
+def test_padded_date_is_counted_as_conforming_in_the_profile(tmp_path: Path) -> None:
+    ontology = PREFIXES + "e:d a owl:DatatypeProperty ; rdfs:range xsd:date .\n"
+    data = PREFIXES + 'e:a e:d " 2020-01-01 "^^xsd:date, " 2020-02-31 "^^xsd:date .\n'
+    literals = _profile(tmp_path, ontology, data)["semantic"]["literals"]
+    assert literals["invalid_lexical_form_count"] == 1
+    assert [sample["lexical"] for sample in literals["invalid_lexical_form_samples"]] == [" 2020-02-31 "]
+    conformance = literals["by_property"]["https://e.test/d"]["declared_range_conformance"]
+    assert (conformance["ill_formed"], conformance["conforming"]) == (1, 1)
