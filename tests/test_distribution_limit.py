@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -129,3 +130,12 @@ def test_the_command_line_limit_reaches_the_manifest(tmp_path: Path, capsys: pyt
     assert main([*arguments, "--distribution-limit", "1"]) == 0
     entry = json.loads(capsys.readouterr().out)["manifest"]["summary"]["sources"]["a"]
     assert (len(entry["top_rejection_reasons"]), entry["top_rejection_reasons_other"]) == (1, 1)
+
+
+def test_options_passed_by_position_keep_their_0_3_0_meaning() -> None:
+    released = (  # noqa: SIM905 - a list of 22 names would bury the check
+        "include_deprecated include_terms reasoning shapes_path manifest_path source_map abstract_terms top_k "
+        "terms_offset terms_limit data_base_iri ontology_base_iri identity source_system tenant pipeline_version "
+        "dataset_version time_window input_inference excluded_namespaces excluded_predicates exact_lexical_forms"
+    ).split()
+    assert [field.name for field in dataclasses.fields(ProfileOptions)][: len(released)] == released

@@ -102,7 +102,6 @@ class ProfileOptions:
     source_map: Mapping[str, str] | None = None
     abstract_terms: frozenset[str] = frozenset()
     top_k: int = 10
-    distribution_limit: int = DEFAULT_DISTRIBUTION_LIMIT
     terms_offset: int = 0
     terms_limit: int | None = None
     data_base_iri: str | None = None
@@ -122,6 +121,9 @@ class ProfileOptions:
     ``xsd:double`` spellings. The default, False, is for a graph the caller parsed: rdflib already rewrote ``INF``,
     ``NaN`` and ``1e400`` to ``inf``/``nan`` there, so those spellings are accepted. ``profile_files`` and
     ``profile_snapshot`` set it themselves for what they parse."""
+    distribution_limit: int = DEFAULT_DISTRIBUTION_LIMIT
+    """How many entries each capped distribution keeps. Added after 0.3.0, so it comes last: callers that pass
+    options by position keep their meaning."""
 
 
 @dataclass(frozen=True)
