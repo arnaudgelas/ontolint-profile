@@ -230,6 +230,30 @@ def test_an_excluded_symmetric_property_has_no_reciprocal_counts(tmp_path: Path)
     }
 
 
+def test_excluded_triples_are_in_neither_side_of_adoption_by_volume(tmp_path: Path) -> None:
+    data = PREFIXES + "e:x a e:A ; e:p 1 ; e:undeclared 2 ."
+    assert _profile(tmp_path, data)["adoption"]["properties"]["adoption_rate_by_volume"] == 0.5
+    scoped = _profile(tmp_path, data, excluded_predicates=frozenset({E_P}))
+    assert scoped["adoption"]["properties"]["adoption_rate_by_volume"] == 0.0
+
+
+def test_exclusions_and_the_distribution_limit_apply_together(tmp_path: Path) -> None:
+    ontology = ONTOLOGY + "e:r a owl:ObjectProperty ."
+    data = DATA + "e:x e:r e:w . e:w a e:A ."
+    (tmp_path / "o.ttl").write_text(ontology, encoding="utf-8")
+    (tmp_path / "d.ttl").write_text(data, encoding="utf-8")
+    options = ProfileOptions(excluded_predicates=frozenset({E_P}), distribution_limit=0)
+    terms = _terms(profile_files(tmp_path / "o.ttl", tmp_path / "d.ttl", options=options))
+
+    kept = terms["https://e.test/r"]
+    assert kept["object_types"]["other"] == 1
+    assert kept["object_types"]["truncated"] is True
+    assert kept["object_namespaces_truncated"] is True
+    left_out = terms[E_P]
+    assert left_out["subject_types"] == {"classes": [], "untyped": 0, "other": 0, "truncated": False}
+    assert left_out["object_namespaces_truncated"] is False
+
+
 def test_an_unused_declared_property_outside_the_exclusions_is_still_unused(tmp_path: Path) -> None:
     profile = _profile(tmp_path, excluded_namespaces=frozenset({PROV_NS}), data=PREFIXES + "e:x a e:A .\n")
     assert "https://e.test/q" in profile["unused_properties"]
