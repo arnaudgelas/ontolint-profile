@@ -169,12 +169,18 @@ def _assemble(
 
 
 def _with_sources(terms: tuple[dict[str, Any], ...], provenance: dict[str, Any] | None) -> tuple[dict[str, Any], ...]:
-    """Say which sources observed each term. Without attribution this stays ``None``: unknown, not empty."""
+    """Say which sources observed each term.
+
+    Without attribution, and for a property the exclusions leave out, this stays ``None``: unknown, not empty.
+    """
     if provenance is None:
         return terms
     comparison = provenance["comparison"]
     enriched: list[dict[str, Any]] = []
     for term in terms:
+        if term["predicate_excluded"]:
+            enriched.append(term)
+            continue
         table = comparison["classes" if term["kind"] == "class" else "predicates"]
         counts = {
             source: count for source, count in table.get(term["term"], {}).get("assertions", {}).items() if count > 0

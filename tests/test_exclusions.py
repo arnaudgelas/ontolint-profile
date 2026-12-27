@@ -203,6 +203,18 @@ def test_an_excluded_property_reports_no_usage_finding(tmp_path: Path) -> None:
     assert profile["adoption"]["properties"]["observed_only_in_metadata"] == 0
 
 
+def test_an_excluded_property_does_not_say_that_no_source_asserts_it(tmp_path: Path) -> None:
+    trig = PREFIXES + 'e:g1 { e:x a e:A ; e:p 1 ; e:q "kept" . }\n'
+    (tmp_path / "d.trig").write_text(trig, encoding="utf-8")
+    (tmp_path / "o.ttl").write_text(ONTOLOGY, encoding="utf-8")
+    options = ProfileOptions(excluded_predicates=frozenset({E_P}))
+    terms = _terms(profile_files(tmp_path / "o.ttl", tmp_path / "d.trig", options=options))
+
+    assert terms[E_P]["sources"] is None
+    assert terms[E_P]["source_assertion_counts"] is None
+    assert terms["https://e.test/q"]["sources"] == ["unattributed"]
+
+
 def test_an_excluded_symmetric_property_has_no_reciprocal_counts(tmp_path: Path) -> None:
     ontology = ONTOLOGY + "e:near a owl:ObjectProperty, owl:SymmetricProperty ."
     data = DATA + "e:x e:near e:y . e:y e:near e:x ."
