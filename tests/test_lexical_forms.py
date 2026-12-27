@@ -389,3 +389,13 @@ def test_only_xml_whitespace_is_collapsed_around_a_boolean(text: str, ill_typed:
         lit = Literal(text, datatype=XSD.boolean)
     assert is_ill_typed(lit, exact=True) is ill_typed
     assert satisfies_range(lit, XSD.boolean, exact=True) is not ill_typed
+
+
+@pytest.mark.filterwarnings("ignore:Parsing weird boolean:UserWarning")
+def test_a_normalizing_parse_by_the_caller_keeps_invalid_booleans_countable() -> None:
+    # The same dependency on rdflib's flag as above, through its parser. The padded "true" is valid XSD but is still
+    # counted: rdflib stored "false" for it, as for "yes".
+    text = 'e:a e:p "true"^^xsd:boolean ; e:q "yes"^^xsd:boolean ; e:r " true "^^xsd:boolean .'
+    data = Graph().parse(data=PREFIXES + text, format="turtle")
+    literals = profile_population(Graph(), data).as_dict()["semantic"]["literals"]
+    assert literals["invalid_lexical_form_count"] == 2
