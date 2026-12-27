@@ -197,12 +197,18 @@ def test_an_excluded_shape_has_zero_bucket_counts_and_null_rates(tmp_path: Path)
         assert (shape[f"{name}_node_count"], shape[f"{name}_rate"]) == (0, None)
 
 
-def test_plain_and_explicit_string_have_the_same_declared_range_outcome(tmp_path: Path) -> None:
-    ontology = "e:p a owl:DatatypeProperty ; rdfs:range xsd:token ."
-    data = 'e:a e:p "x", "y"^^xsd:string, "z"@en .'
-    counts = _profile(tmp_path, ontology, data)["semantic"]["literals"]["declared_range_conformance"]
-    assert counts["omitted"] == 1
-    assert counts["other_datatype"] == 2
+@pytest.mark.parametrize(
+    ("range_", "outcome"),
+    [("xsd:token", "omitted"), ("xsd:integer", "omitted"), ("xsd:string", "conforming")],
+)
+def test_plain_and_explicit_string_have_the_same_declared_range_outcome(
+    tmp_path: Path, range_: str, outcome: str
+) -> None:
+    ontology = f"e:p a owl:DatatypeProperty ; rdfs:range {range_} ."
+    for spelling in ('"x"', '"x"^^xsd:string'):
+        profile = _profile(tmp_path, ontology, f"e:a e:p {spelling} .")
+        counts = profile["semantic"]["literals"]["declared_range_conformance"]
+        assert (counts["literal_count"], counts[outcome]) == (1, 1), spelling
 
 
 @pytest.mark.filterwarnings("ignore:Parsing weird boolean:UserWarning")

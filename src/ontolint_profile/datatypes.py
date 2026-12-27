@@ -129,7 +129,8 @@ def _range_outcome(declared: str, lit: Literal, *, exact: bool) -> str:
     """Exactly one of ``_RANGE_OUTCOMES``, so the four counts partition the literals."""
     if derives_from(_datatype(lit), declared):
         return "ill_formed" if is_ill_typed(lit, exact=exact) else "conforming"
-    if declared != _XSD_STRING and lit.language is not None:
+    # A plain literal is an ``xsd:string``, so both spellings of untyped text are omitted (issue #67).
+    if declared != _XSD_STRING and (lit.language is not None or _datatype(lit) == _XSD_STRING):
         return "omitted"
     return "other_datatype"
 
@@ -242,9 +243,9 @@ def profile_literals(
     ``rdfs:range`` is an XSD datatype (``None`` otherwise). Each literal of such a property is
     exactly one of: ``conforming`` (its datatype is the declared one or derived from it, and its
     lexical form is not known to be invalid), ``ill_formed`` (declared or derived datatype, invalid
-    lexical form), ``omitted`` (language-tagged where the range is not ``xsd:string``) or
-    ``other_datatype``. This is about the datatype the data *carries*; whether the value satisfies
-    the range under RDFS is ``semantic.domain_range``'s question.
+    lexical form), ``omitted`` (``xsd:string``, written plain or explicitly, or language-tagged, where
+    the range is not ``xsd:string``) or ``other_datatype``. This is about the datatype the data *carries*; whether the
+    value satisfies the range under RDFS is ``semantic.domain_range``'s question.
 
     ``datatype_mixing`` says, per property, whether this one snapshot holds more than one datatype.
     It is not a change over time (``diff`` reports that as ``drift.datatypes``).

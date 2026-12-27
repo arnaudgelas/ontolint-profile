@@ -15,6 +15,7 @@ output schema; the schema version is recorded in every profile as `context.schem
 ### Fixed
 
 - **An `xsd:boolean` with surrounding XML whitespace (space, tab, line feed, carriage return) is no longer reported as invalid (#56).** `" true "^^xsd:boolean` is left out of `semantic.literals.invalid_lexical_form_count`, its rate and samples, and of `declared_range_conformance.ill_formed`, and it now satisfies a range of `xsd:boolean` in `semantic.domain_range`. This holds where the text is read as written (files, the command line, the bundled SPARQL adapter). A graph the caller parsed with rdflib's default normalization holds `"false"` for it, so it is still counted. Only the validity check changes: rdflib still gives a padded `true` the value false. The schema version is still `3` and `diff` does not see the difference, so on such data a fall in the invalid rate against a 0.3.0 baseline comes from this fix, not from the data.
+- **`declared_range_conformance` no longer depends on how a string is spelled (#67).** `"x"` and `"x"^^xsd:string` are one RDF 1.1 term, but against a range other than `xsd:string` the first was counted `omitted` and the second `other_datatype`. Both are now `omitted`. **Numbers can move against a 0.3.0 profile of the same data, and `diff` does not report it, because it does not compare these counts.** Only literals that reach the profiler with an explicit `^^xsd:string` (written in a file, or returned that way by a SPARQL endpoint) are affected: `other_datatype` falls by their number and `omitted` rises by it, and `omission_rate` rises to match. `conforming`, `nonconforming` and `conformance_rate` do not change.
 
 ## [0.3.0] - 2026-12-26
 
@@ -70,8 +71,6 @@ output schema; the schema version is recorded in every profile as `context.schem
 - The text report line `... incompatible resolved by subclass reasoning: N (of M in asserted mode)` now ends `(of M without subclass reasoning)`, matching `--reasoning none`. No JSON key or value changes.
 
 ### Fixed
-
-- Declared range conformance treats plain and explicitly typed `xsd:string` literals alike (#67).
 
 - **Per-graph and per-source profiles now use the run's options (#64).** `--abstract-term` and `--include-deprecated` apply to `provenance.graphs.*.profile` and to `provenance.sources.*.unused_class_count` and `unused_property_count`, and `--top-k` applies to `provenance.graphs.*.profile.top_terms`; all of them used the defaults before. `profile_named_graphs` accepts the same `options=ProfileOptions(...)` as `profile_population`.
 
