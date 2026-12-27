@@ -382,7 +382,8 @@ def _term_meta(term: URIRef, env: _TermEnv, *, declared: bool, count: int, is_pr
         "declared_types": sorted(str(t) for t in types),
         "sources": None,
         "source_assertion_counts": None,
-        "observed_only_in_metadata": declared and count == 0 and in_data,
+        # A left-out property has no counted assertions by construction, so its mentions say nothing about its use.
+        "observed_only_in_metadata": declared and count == 0 and in_data and not predicate_excluded,
     }
 
 
@@ -404,16 +405,18 @@ def _class_record(term: URIRef, env: _TermEnv) -> dict[str, Any]:
 def _property_record(term: URIRef, env: _TermEnv) -> dict[str, Any]:
     declared = term in env.declared_properties
     stats = env.scan.properties.get(term)
+    predicate_excluded = env.predicate_excluded(term, is_property=True)
     record = _property_term(
         term,
         stats,
         declared=declared,
         deprecated=term in env.deprecated,
-        excluded=env.excluded(term) or env.predicate_excluded(term, is_property=True),
+        excluded=env.excluded(term) or predicate_excluded,
     )
+    usage = None if predicate_excluded else extras.ratio(record["distinct_subject_count"], len(env.scan.out_degree))
     return {
         **record,
-        "usage_rate": extras.ratio(record["distinct_subject_count"], len(env.scan.out_degree)),
+        "usage_rate": usage,
         "usage_denominator": "subjects",
         **_term_meta(term, env, declared=declared, count=record["assertion_count"], is_property=True),
         **env.analyzer.analyze(term, stats.per_subject if stats else ()),

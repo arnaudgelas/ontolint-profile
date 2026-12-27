@@ -192,6 +192,32 @@ def test_excluded_predicates_leave_zero_value_and_inverse_metrics_undefined(tmp_
         }
 
 
+def test_an_excluded_property_reports_no_usage_finding(tmp_path: Path) -> None:
+    data = DATA + 'e:p rdfs:label "p" .'
+    assert _terms(_profile(tmp_path, data))[E_P]["usage_rate"] > 0
+
+    profile = _profile(tmp_path, data, excluded_predicates=frozenset({E_P}))
+    term = _terms(profile)[E_P]
+    assert term["usage_rate"] is None  # not 0.0: its triples were left out, not absent
+    assert term["observed_only_in_metadata"] is False  # it is asserted in the input, not only mentioned
+    assert profile["adoption"]["properties"]["observed_only_in_metadata"] == 0
+
+
+def test_an_excluded_symmetric_property_has_no_reciprocal_counts(tmp_path: Path) -> None:
+    ontology = ONTOLOGY + "e:near a owl:ObjectProperty, owl:SymmetricProperty ."
+    data = DATA + "e:x e:near e:y . e:y e:near e:x ."
+    near = "https://e.test/near"
+    assert _terms(_profile(tmp_path, data, ontology))[near]["inverse"]["reciprocal_rate"] == 1.0
+
+    scoped = _terms(_profile(tmp_path, data, ontology, excluded_predicates=frozenset({near})))
+    assert scoped[near]["inverse"] == {
+        "inverse_of": [near],
+        "inverse_assertion_count": None,
+        "reciprocal_count": None,
+        "reciprocal_rate": None,
+    }
+
+
 def test_an_unused_declared_property_outside_the_exclusions_is_still_unused(tmp_path: Path) -> None:
     profile = _profile(tmp_path, excluded_namespaces=frozenset({PROV_NS}), data=PREFIXES + "e:x a e:A .\n")
     assert "https://e.test/q" in profile["unused_properties"]
