@@ -197,6 +197,14 @@ def test_an_excluded_shape_has_zero_bucket_counts_and_null_rates(tmp_path: Path)
         assert (shape[f"{name}_node_count"], shape[f"{name}_rate"]) == (0, None)
 
 
+def test_plain_and_explicit_string_have_the_same_declared_range_outcome(tmp_path: Path) -> None:
+    ontology = "e:p a owl:DatatypeProperty ; rdfs:range xsd:token ."
+    data = 'e:a e:p "x", "y"^^xsd:string, "z"@en .'
+    counts = _profile(tmp_path, ontology, data)["semantic"]["literals"]["declared_range_conformance"]
+    assert counts["omitted"] == 1
+    assert counts["other_datatype"] == 2
+
+
 @pytest.mark.filterwarnings("ignore:Parsing weird boolean:UserWarning")
 def test_xsd_boolean_accepts_surrounding_whitespace_only(tmp_path: Path) -> None:
     data = 'e:a e:p " true "^^xsd:boolean, " 0 "^^xsd:boolean, " tr ue "^^xsd:boolean .'

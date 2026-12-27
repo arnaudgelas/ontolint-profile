@@ -71,6 +71,8 @@ output schema; the schema version is recorded in every profile as `context.schem
 
 ### Fixed
 
+- Declared range conformance treats plain and explicitly typed `xsd:string` literals alike (#67).
+
 - **Per-graph and per-source profiles now use the run's options (#64).** `--abstract-term` and `--include-deprecated` apply to `provenance.graphs.*.profile` and to `provenance.sources.*.unused_class_count` and `unused_property_count`, and `--top-k` applies to `provenance.graphs.*.profile.top_terms`; all of them used the defaults before. `profile_named_graphs` accepts the same `options=ProfileOptions(...)` as `profile_population`.
 
 - **Invalid lexical forms that rdflib rewrites while parsing are now counted.** `"1e3"^^xsd:decimal` (exponent notation is not in the `xsd:decimal` lexical space), `"1_000"^^xsd:integer`, non-ASCII digits and `"TRUE"^^xsd:boolean` reached the profiler as `"1000"`, `"12"`, `"true"` and were reported clean, so `invalid_lexical_form_count` and `declared_range_conformance.ill_formed` were lower bounds. Everything this package parses (`profile_files`: the ontology, the data in any format, named graphs and the shapes file; `profile_snapshot` with the bundled SPARQL adapter; the `population` command, with `--data` or `--sparql`) is now parsed with rdflib's literal normalization switched off, and judged on the text as written. `xsd:float` and `xsd:double` are checked against their XSD lexical space too: `"1_0"`, `"Inf"` and `"Infinity"` are invalid; `INF`, `-INF`, `NaN` and exponents are not, and neither is `"1e400"`. **On those parses the lower-case `inf`, `-inf` and `nan` are invalid too**: they are not XSD spellings, and a file or a store that says them said them.

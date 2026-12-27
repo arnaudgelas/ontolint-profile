@@ -356,7 +356,7 @@ def test_declared_range_conformance_counts() -> None:
     g = _g(
         (EX.a, EX.age, _lit("5", XSD.integer)),
         (EX.b, EX.age, _lit("6", XSD.int)),  # derived from xsd:integer: conforming
-        (EX.c, EX.age, Literal("7")),  # plain: omitted
+        (EX.c, EX.age, Literal("7")),  # plain is xsd:string: other_datatype
         (EX.d, EX.age, Literal("8", lang="en")),  # tagged: omitted
         (EX.e, EX.age, _lit("abc", XSD.integer)),  # declared datatype, invalid lexical form: ill_formed
         (EX.f, EX.age, _lit("300", XSD.unsignedByte)),  # derived, but out of its own bounds: ill_formed
@@ -375,11 +375,11 @@ def test_declared_range_conformance_counts() -> None:
         "literal_count": 7,
         "conforming": 2,
         "ill_formed": 2,
-        "omitted": 2,
-        "other_datatype": 1,
+        "omitted": 1,
+        "other_datatype": 2,
         "nonconforming": 5,
         "conformance_rate": 2 / 7,
-        "omission_rate": 2 / 7,
+        "omission_rate": 1 / 7,
     }
     name = r["by_property"][str(EX.name)]["declared_range_conformance"]
     assert name["declared_range"] == str(XSD.string)
@@ -391,10 +391,10 @@ def test_declared_range_conformance_counts() -> None:
     agg = r["declared_range_conformance"]
     assert agg["properties_evaluated"] == 2
     assert agg["literal_count"] == 11
-    assert (agg["conforming"], agg["ill_formed"], agg["omitted"], agg["other_datatype"]) == (4, 2, 2, 3)
+    assert (agg["conforming"], agg["ill_formed"], agg["omitted"], agg["other_datatype"]) == (4, 2, 1, 4)
     assert agg["nonconforming"] == 7
     assert agg["conformance_rate"] == 4 / 11
-    assert agg["omission_rate"] == 2 / 11
+    assert agg["omission_rate"] == 1 / 11
 
 
 def test_declared_range_outcomes_partition_the_literals() -> None:

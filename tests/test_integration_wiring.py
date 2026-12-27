@@ -75,7 +75,8 @@ def test_unresolved_imports_make_unconstrained_assertions_not_evaluable(files: d
 def test_declared_datatype_ranges_are_checked_against_the_ontology(files: dict[str, Path]) -> None:
     conformance = profile_files(files["onto"], files["ttl"])["semantic"]["literals"]["declared_range_conformance"]
     assert conformance["conforming"] == 1
-    assert conformance["omitted"] == 1  # "two" is a plain string where xsd:integer was declared
+    assert conformance["other_datatype"] == 1  # "two" has type xsd:string, even without an annotation
+    assert conformance["omitted"] == 0
     assert conformance["conformance_rate"] == pytest.approx(0.5)
 
 
