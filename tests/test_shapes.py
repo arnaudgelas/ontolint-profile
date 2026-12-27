@@ -5,6 +5,7 @@ import sys
 import textwrap
 from typing import Any
 
+import pytest
 from rdflib import Graph
 
 from ontolint_profile.shapes import profile_shapes
@@ -273,3 +274,26 @@ def test_stderr_clean() -> None:
     p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)  # noqa: S603
     assert p.returncode == 0, p.stderr
     assert p.stderr == ""
+
+
+def test_a_failed_validation_keeps_the_zeros_of_a_shape_that_was_never_to_be_checked() -> None:
+    shapes = (
+        'ex:S sh:targetClass ex:Person ; sh:property [ sh:path ex:p ; sh:minCount "x" ] .\n'
+        "ex:Off sh:targetClass ex:Person ; sh:deactivated true ; sh:class ex:Company ."
+    )
+    r = profile_shapes(ttl("ex:a a ex:Person ."), ttl(shapes))
+    off = r["shapes"][_EX + "Off"]
+    assert off["status"] == "excluded_by_scope"
+    assert off["violation_result_count"] == 0
+    assert off["severity_distribution"] == {"Info": 0, "Violation": 0, "Warning": 0}
+    assert off["missing_property_node_count"] == 0
+    assert r["graph"]["violation_result_count"] is None
+    assert (r["violations"], r["violations_truncated"]) == ([], False)
+
+
+def test_a_validation_that_returns_no_report_graph_has_null_findings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ontolint_profile.shapes.validate", lambda *_a, **_k: (False, "failure", "text"))
+    r = profile_shapes(ttl("ex:a a ex:Person ."), ttl("ex:S sh:targetClass ex:Person ; sh:class ex:Company ."))
+    assert r["error"] == "shacl_validation_failed: no report graph"
+    assert r["graph"]["violation_result_count"] is None
+    assert r["shapes"][_EX + "S"]["severity_distribution"] is None

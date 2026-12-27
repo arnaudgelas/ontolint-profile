@@ -19,6 +19,8 @@ Semantics:
   with zero targets is ``not_observed`` (never "conforming"). Shapes using SPARQL,
   custom targets, rules or JavaScript, or any shape when pyshacl raises, are
   ``not_evaluable``.
+* When pyshacl raises there is no report: every count, rate and distribution derived from it is ``None`` (never 0), and
+  ``violations`` is empty. Excluded shapes keep their zeros, and target and shape counts are resolved here and stay.
 * Violations are attributed to ``sh:sourceShape``. Results whose source shape is not a
   shape found in the graph (e.g. nested) still count at graph level.
 * Violating nodes are counted only when they are target nodes.
