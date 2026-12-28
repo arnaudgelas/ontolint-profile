@@ -141,6 +141,8 @@ _PADDED_LEXICAL_TYPES = frozenset(
 
 
 # rdflib uses the general duration parser for both XML Schema duration restrictions.
+# Their lexical spaces are defined by XSD 1.1 Part 2, sections 3.4.26 and 3.4.27:
+# https://www.w3.org/TR/xmlschema11-2/#yearMonthDuration and https://www.w3.org/TR/xmlschema11-2/#dayTimeDuration
 _PADDED_DURATION_SUBTYPES = {
     XSD_NS + "dayTimeDuration": re.compile(
         r"-?P(?=[0-9T])(?:[0-9]+D)?(?:T(?=[0-9])(?:[0-9]+H)?(?:[0-9]+M)?(?:[0-9]+(?:\.[0-9]+)?S)?)?"
