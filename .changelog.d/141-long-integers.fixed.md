@@ -1,0 +1,1 @@
+- **Long integer literals** (#141) no longer stop profiling when their digit count exceeds Python's string-to-integer limit. Numeric range checks still use the declared datatype's bounds.

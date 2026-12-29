@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
+from decimal import Decimal
 from typing import Any
 
 from rdflib import RDF, RDFS, Graph, Literal, URIRef
@@ -56,7 +57,8 @@ def _numeric_range(items: list[tuple[str, str, Literal]]) -> dict[str, Any]:
         if bounds is None or not _INT_RE.match(lexical):
             continue
         evaluated += 1
-        value = int(lexical)
+        # Decimal compares exactly without Python's digit limit on int(str).
+        value = Decimal(lexical)
         low, high = bounds
         if (low is not None and value < low) or (high is not None and value > high):
             samples.append({"subject": subject, "property": prop, "lexical": str(lit), "datatype": _datatype(lit)})

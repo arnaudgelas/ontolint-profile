@@ -93,6 +93,21 @@ def test_numeric_range_boundaries_are_valid() -> None:
     assert nr["samples"] == []
 
 
+def test_numeric_range_beyond_the_int_conversion_limit() -> None:
+    digits = "1" * 5000
+    g = _g(
+        (EX.a, EX.p, _lit(digits, XSD.integer)),
+        (EX.b, EX.p, _lit("-" + digits, XSD.long)),
+        (EX.c, EX.p, _lit("0" * 5000 + "127", XSD.byte)),
+    )
+    nr = _nr(g)
+    assert nr["evaluated_count"] == 3
+    assert nr["violation_count"] == 1
+    assert nr["samples"] == [
+        {"subject": str(EX.b), "property": str(EX.p), "lexical": "-" + digits, "datatype": str(XSD.long)}
+    ]
+
+
 def test_numeric_range_ill_formed_not_counted_here() -> None:
     g = _g(
         (EX.a, EX.p, _lit("abc", XSD.byte)),
