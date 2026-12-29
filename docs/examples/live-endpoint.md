@@ -4,16 +4,28 @@ The same published files were profiled twice, from the file and through `--sparq
 two should agree. They agree exactly only in a narrow case, and in one common case the live profile covers 5% of the
 data while calling itself complete.
 
-**Before trusting a live profile: fetch it in one page, or check the triple count against the store's
-`SELECT (COUNT(*) AS ?n) WHERE { SELECT DISTINCT ?s ?p ?o WHERE { ?s ?p ?o } }`.**
+**Before trusting a live profile**, check it against the store. The first query counts the triples the adapter should
+fetch, to compare with `graph.triples`. The second counts the triples of named graphs that are missing from the default
+graph, which the profile will never see; anything but 0 needs `--sparql-graph`, one graph at a time.
 
-Measured with commit `5a98c97bf209266762685e380eb76dfd03e94b9c` (a local merge of the pending 0.4.0 branches, not a
-commit of `main`; the SPARQL adapter is the same as on `main`), Python 3.13.7, rdflib 7.6.0.
+```sparql
+SELECT (COUNT(*) AS ?n) WHERE { SELECT DISTINCT ?s ?p ?o WHERE { ?s ?p ?o } }
+SELECT (COUNT(*) AS ?n) WHERE { SELECT DISTINCT ?s ?p ?o WHERE { GRAPH ?g { ?s ?p ?o } FILTER NOT EXISTS { ?s ?p ?o } } }
+```
 
-That commit is not in the repository. It merges, on `main` at `56d5b5f`, the commits `a5b5048` (#115), `91d72f3` (#116),
-`777df07` (#125), `c942c11` (#124), `346522d` (#130) and `822d81d` (#128).
+A page size larger than the number of statements in the store (a triple in two graphs is two statements) also avoids
+the truncation and the split blank nodes described below, if the store returns that much at once.
 
-The defects below are filed as #158 (truncation), #160 (named graphs), #161 (blank nodes) and #163 (line breaks).
+Measured on `main` at
+[`19af8ab`](https://github.com/arnaudgelas/ontolint-profile/commit/19af8ab317caedeb2a81801f9d1b3345938128ee), which is
+not a release: 0.3.0 does not give the same output. Python 3.13.7, rdflib 7.6.0.
+
+The defects shown here were open when this was written:
+[#158](https://github.com/arnaudgelas/ontolint-profile/issues/158) (truncation),
+[#160](https://github.com/arnaudgelas/ontolint-profile/issues/160) (named graphs),
+[#161](https://github.com/arnaudgelas/ontolint-profile/issues/161) (blank nodes) and
+[#163](https://github.com/arnaudgelas/ontolint-profile/issues/163) (line breaks). Check them before relying on this
+page.
 
 ## Setup
 
@@ -26,7 +38,7 @@ Both stores ran in Docker on the same machine, bound to 127.0.0.1. No public end
 
 ```bash
 docker run -d --name rdf4j -p 127.0.0.1:18080:8080 eclipse/rdf4j-workbench@sha256:8cf9f02209ef24a94af9f8360045d0c66076cb9736e1277debc41311e0baa9a1
-R=http://127.0.0.1:18080/rdf4j-server/repositories
+R=http://127.0.0.1:18080/rdf4j-server/repositories   # wait until the server answers
 mkrepo() { curl -sS -X PUT -H 'Content-Type: text/turtle' --data-binary @- $R/$1 <<TTL
 @prefix config: <tag:rdf4j.org,2023:config/> .
 [] a config:Repository ; config:rep.id "$1" ;
@@ -88,17 +100,16 @@ The store holds 118,576 triples, as the file does.
 | `--sparql-page-size` | Pages | Time | Largest component | Untyped entities | Paths that differ from the file profile |
 |---|---|---|---|---|---|
 | (file) | | 4.0 s | 8,389 | 658 | |
-| 1,000 | 119 | 15.2 s | 9,023 | 1,293 | 18 |
+| 1,000 | 119 | 15.4 s | 9,023 | 1,293 | 14 |
 | 10,000 (default) | 12 | 5.9 s | 8,974 | 1,243 | 11 |
-| 50,000 | 3 | 5.3 s | 8,805 | 1,074 | 11 |
-| 200,000 | 1 | 4.9 s | 8,389 | 658 | 1 |
+| 50,000 | 3 | 5.6 s | 8,805 | 1,074 | 11 |
+| 200,000 | 1 | 5.5 s | 8,389 | 658 | 1 |
 
 The one remaining difference is `relative_iri_count`, `null` for a live store by design. All the others come from
-paging: **a blank node on two pages becomes two nodes.** The default order puts blank-node subjects first and the
-IRIs that point at them later, so nearly every editorial note is cut off from its concept. At 1,000, one range is also
-reported untyped where the file says `owl:Class`. The profile does warn (`blank-node structure may be split or
-duplicated`), and still says `completeness` `complete`. Fuseki behaves the same (largest component 8,974 at the
-default, identical at one page).
+paging: **a blank node on two pages becomes two nodes.** The default order puts blank-node subjects first and the IRIs
+that point at them later, so most editorial notes are cut off from their concepts. The profile does warn (`blank-node
+structure may be split or duplicated`), and still says `completeness` `complete`. Fuseki behaves the same (largest
+component 8,974 at the default, identical at one page).
 
 For the catalogues in RDF4J the effect is larger. With 1,000 per page (31 pages), connected components go from 7 to
 699 and incompatible ranges from 503 to 229, because the split `vcard:Organization` nodes turn into "unknown".

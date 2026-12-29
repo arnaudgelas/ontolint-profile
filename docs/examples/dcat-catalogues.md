@@ -7,16 +7,15 @@ which were written by SEMIC and not by us.
 The named graphs are ours: each portal publishes one plain Turtle document. A harvester would do the same, but
 nothing here tests named graphs as a publisher wrote them (the [LOV dump](lov-dump.md) does).
 
-Measured with a local merge of the pending 0.4.0 branches, commit `5a98c97bf209266762685e380eb76dfd03e94b9c` (not a
-commit of `main`; some keys below do not exist in 0.3.0), Python 3.13.7, rdflib 7.6.0, pyshacl 0.40.2.
-
-That commit is not in the repository. It merges, on `main` at `56d5b5f`, the commits `a5b5048` (#115), `91d72f3` (#116),
-`777df07` (#125), `c942c11` (#124), `346522d` (#130) and `822d81d` (#128).
+Measured on `main` at
+[`19af8ab`](https://github.com/arnaudgelas/ontolint-profile/commit/19af8ab317caedeb2a81801f9d1b3345938128ee), which is
+not a release: 0.3.0 does not give the same output. Python 3.13.7, rdflib 7.6.0, pyshacl 0.40.2.
 
 ## Inputs
 
 None of these files is stored here. All were fetched on 2026-12-29. The portals regenerate their catalogues, and
-each URL returns only the first page of 100 datasets, so expect other digests and other numbers.
+each URL returns only the first page of 100 datasets, so expect other digests and other numbers. The Swiss portal
+also refused a later request (HTTP 403); check that what you fetched is Turtle.
 
 | Name | URL | Licence | sha256 |
 |---|---|---|---|
@@ -68,7 +67,7 @@ ontolint-profile population --ontology dcat3.ttl --data catalogs.nq --shapes sha
     --source-map https://example.org/g/ca=open.canada.ca --source-map https://example.org/g/nsw=data.nsw.gov.au
 ```
 
-The run took 9.9 s with a peak of 439 MB (Apple M4 Pro, 24 GB, macOS).
+The run took about 10 s with a peak of 330 MB (Apple M4 Pro, 24 GB, macOS).
 
 ## Per source
 
@@ -157,8 +156,9 @@ In asserted mode, all 276 `dcat:contactPoint` values violate their range `vcard:
 | SHACL violation results | 9,554 | 9,278 |
 
 So an "incompatible" result can mean only that the ontology provided does not know the object's class. Read
-`context.unresolved_imports` before acting on one, and note that unresolved imports do not turn such results into
-"not evaluable" when the property's own range is declared.
+`context.unresolved_imports` before acting on one, and note that unresolved imports do not turn such results into "not
+evaluable" when the property's own range is declared
+([#174](https://github.com/arnaudgelas/ontolint-profile/issues/174)).
 
 The merge used here, `Graph().parse()` of both files followed by `serialize`, gives random blank node labels, so the
 merged ontology's digest differs between runs; the counts do not.
@@ -167,4 +167,4 @@ merged ontology's digest differs between runs; the counts do not.
 
 - One page of 100 datasets per portal. Nothing here describes a whole portal.
 - No pipeline manifest: none of the portals publishes one, and inventing telemetry would prove nothing, so
-  `--manifest` is still untested on real data.
+  `--manifest` is still untested on real data ([#175](https://github.com/arnaudgelas/ontolint-profile/issues/175)).

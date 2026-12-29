@@ -3,11 +3,9 @@
 ZBW publishes every release of the [STW Thesaurus for Economics](https://zbw.eu/stw/) as a file (CC BY 4.0). Six of
 them, 9.08 to 9.18, give a real series to run `diff` and `regression` on.
 
-Measured with commit `5a98c97bf209266762685e380eb76dfd03e94b9c` (a local merge of the pending 0.4.0 branches, not a
-commit of `main`), Python 3.13.7, rdflib 7.6.0.
-
-That commit is not in the repository. It merges, on `main` at `56d5b5f`, the commits `a5b5048` (#115), `91d72f3` (#116),
-`777df07` (#125), `c942c11` (#124), `346522d` (#130) and `822d81d` (#128).
+Measured on `main` at
+[`19af8ab`](https://github.com/arnaudgelas/ontolint-profile/commit/19af8ab317caedeb2a81801f9d1b3345938128ee), which is
+not a release: 0.3.0 does not give the same output. Python 3.13.7, rdflib 7.6.0.
 
 ## Inputs
 
@@ -57,7 +55,7 @@ ontolint-profile diff 9.08.json 9.18.json
 ontolint-profile regression 9.08.json 9.10.json 9.12.json 9.14.json 9.16.json 9.18.json
 ```
 
-Each profile took 4.0 to 4.5 s and at most 253 MB (Apple M4 Pro, 24 GB).
+Each profile took 3.7 to 4.4 s and at most 250 MB (Apple M4 Pro, 24 GB).
 
 ## The series
 
@@ -106,5 +104,6 @@ mostly holds the old value. Both behaviours are documented, and both mean a flag
 
 ## What it does not show
 
-- `diff` compares aggregate counts, not entity sets: churn, deletions and freshness are `not_evaluable`.
+- `diff` compares aggregate counts, not entity sets: entity churn, update and deletion rates and
+  freshness are `not_evaluable`.
 - The ontology has no domain on most SKOS properties, so domain conformance rests on 14 triples in each release.
