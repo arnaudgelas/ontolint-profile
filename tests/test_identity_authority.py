@@ -43,13 +43,26 @@ def test_a_non_default_port_is_a_different_authority() -> None:
     assert links["external_authorities"] == [{"authority": "https://e.test:8443", "count": 1}]
 
 
-def test_credentials_inside_an_iri_never_reach_the_report() -> None:
-    graph = Graph().parse(data=PREFIX + "e:a e:p <https://alice:s3cret@other.test/x> .", format="turtle")
+@pytest.mark.parametrize(
+    ("iri", "authority"),
+    [
+        ("https://alice:s3cret@other.test/x", "https://other.test"),
+        ("https://:s3cret@other.test/x", "https://other.test"),  # empty user
+        ("https://s3cret@other.test/x", "https://other.test"),  # a token and no password
+        ("https://al%69ce:s3%40cret@other.test/x", "https://other.test"),  # percent-encoded
+        ("https://alice:s3@cret@other.test/x", "https://other.test"),  # a bare "@" in the password
+        ("https://alice:s3cret@[2001:DB8::1]:8443/x", "https://[2001:db8::1]:8443"),
+        ("ftp://alice:s3cret@other.test/x", "ftp://other.test"),
+    ],
+)
+def test_credentials_inside_an_iri_never_reach_the_report(iri: str, authority: str) -> None:
+    graph = Graph().parse(data=PREFIX + f"e:a e:p <{iri}> .", format="turtle")
     result = profile_identity(graph)
     text = json.dumps(result)
-    assert "s3cret" not in text
+    assert "cret" not in text
     assert "alice" not in text
-    assert result["links"]["external_authorities"] == [{"authority": "https://other.test", "count": 1}]
+    assert "al%69ce" not in text
+    assert result["links"]["external_authorities"] == [{"authority": authority, "count": 1}]
 
 
 def test_non_hierarchical_iris_keep_their_scheme_only_authority() -> None:
