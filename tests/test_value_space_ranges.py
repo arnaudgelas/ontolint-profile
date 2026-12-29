@@ -18,6 +18,7 @@ PREFIXES = (
     "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
     "@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n@prefix e: <https://e.test/> .\n"
 )
+OWL2_PREFIXES = "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n"
 
 
 def _literal(text: str, datatype: str | None) -> Literal:
@@ -150,3 +151,125 @@ def test_a_declared_datatype_without_a_definition_still_reports_another_datatype
 def test_an_equivalence_between_classes_is_not_read_as_a_datatype() -> None:
     result = _range_of("e:D a owl:Class ; owl:equivalentClass e:E .", '"21"^^xsd:integer')
     assert (result["incompatible"], result["not_evaluable"]) == (1, 0)
+
+
+def _verdict(definition: str, literal: str) -> str:
+    result = _range_of(definition, literal)
+    (verdict,) = [
+        state for state in ("compatible", "incompatible", "not_evaluable", "unknown") if result.get(state) == 1
+    ]
+    return verdict
+
+
+def _restriction(base: str) -> str:
+    return f"[ a rdfs:Datatype ; owl:onDatatype {base} ; owl:withRestrictions ( [ xsd:minInclusive 0 ] ) ]"
+
+
+# Ways of saying that e:D restricts xsd:integer. A value of a restriction is a value of its base.
+RESTRICTIONS_OF_INTEGER = [
+    f"e:D a rdfs:Datatype ; owl:equivalentClass {_restriction('xsd:integer')} .",
+    f"e:D owl:equivalentClass {_restriction('xsd:integer')} .",
+    f"{_restriction('xsd:integer')} owl:equivalentClass e:D .",
+    "e:D a rdfs:Datatype ; owl:onDatatype xsd:integer .",
+    "e:D a rdfs:Datatype ; owl:equivalentClass xsd:integer .",
+    f"e:D a rdfs:Datatype ; owl:equivalentClass e:E . e:E owl:equivalentClass e:F . e:F owl:equivalentClass "
+    f"{_restriction('xsd:integer')} .",
+    f"e:D owl:equivalentClass e:E . e:F owl:equivalentClass e:E . e:F owl:equivalentClass "
+    f"{_restriction('xsd:integer')} .",
+    f"e:D a rdfs:Datatype ; owl:equivalentClass {_restriction('e:E')} . "
+    f"e:E a rdfs:Datatype ; owl:equivalentClass {_restriction('xsd:integer')} .",
+    # cycles end, and keep the base that is reachable
+    f"e:D owl:onDatatype e:E . e:E owl:onDatatype e:D . e:E owl:equivalentClass {_restriction('xsd:integer')} .",
+    "e:D a rdfs:Datatype ; owl:equivalentClass e:E . e:E owl:equivalentClass e:D . e:E owl:onDatatype xsd:integer .",
+]
+
+
+@pytest.mark.parametrize("definition", RESTRICTIONS_OF_INTEGER)
+@pytest.mark.parametrize("literal", ['"twenty"', '"2020-01-01"^^xsd:date', "true", '"1.5"^^xsd:decimal', '"5"@en'])
+def test_a_value_outside_the_base_of_a_restriction_is_a_violation(definition: str, literal: str) -> None:
+    assert _verdict(definition, literal) == "incompatible"
+
+
+@pytest.mark.parametrize("definition", RESTRICTIONS_OF_INTEGER)
+@pytest.mark.parametrize("literal", ["21", "-5", '"5.0"^^xsd:decimal', '"7"^^xsd:byte', '"1"^^e:Other'])
+def test_a_value_of_the_base_needs_the_facets_and_is_not_decided(definition: str, literal: str) -> None:
+    assert _verdict(definition, literal) == "not_evaluable"
+
+
+@pytest.mark.parametrize(
+    ("definition", "literal"),
+    [
+        # the base is tested by value: a plain "abc" is an xsd:token value
+        (f"e:D a rdfs:Datatype ; owl:equivalentClass {_restriction('xsd:token')} .", '"abc"'),
+        (f"e:D a rdfs:Datatype ; owl:equivalentClass {_restriction('xsd:decimal')} .", "21"),
+        # nothing is known about a base that is not an XSD datatype
+        (f"e:D a rdfs:Datatype ; owl:equivalentClass {_restriction('owl:real')} .", '"twenty"'),
+        (f"e:D a rdfs:Datatype ; owl:equivalentClass {_restriction('e:Unknown')} .", '"twenty"'),
+        (f"e:D a rdfs:Datatype ; owl:equivalentClass {_restriction('xsd:Integer')} .", "21"),  # mistyped
+        # two bases on one node are malformed: nothing is concluded from them
+        ("e:D a rdfs:Datatype ; owl:onDatatype xsd:integer, xsd:string .", '"twenty"'),
+        # a cycle without any base
+        ("e:D a rdfs:Datatype ; owl:onDatatype e:E . e:E owl:onDatatype e:D .", '"twenty"'),
+    ],
+)
+def test_no_violation_without_a_base_that_excludes_the_value(definition: str, literal: str) -> None:
+    assert _verdict(definition, literal) == "not_evaluable"
+
+
+@pytest.mark.parametrize("kind", ["rdfs:Datatype", "owl:DataRange"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "owl:oneOf ( 1 2 )",
+        "owl:unionOf ( xsd:integer xsd:string )",
+        "owl:intersectionOf ( xsd:integer xsd:nonNegativeInteger )",
+        "owl:datatypeComplementOf xsd:string",
+    ],
+)
+def test_a_definition_written_on_the_named_datatype_is_not_a_violation(kind: str, body: str) -> None:
+    definition = f"e:D a {kind} ; {body} ."
+    assert _verdict(definition, "1") == "not_evaluable"
+    assert _verdict(definition, "e:x") == "incompatible"
+
+
+def test_an_owl_data_range_without_a_definition_is_a_datatype() -> None:
+    assert _verdict("e:D a owl:DataRange .", '"1"^^e:D') == "compatible"
+    assert _verdict("e:D a owl:DataRange .", "1") == "incompatible"
+
+
+def test_a_class_defined_by_a_union_stays_a_class() -> None:
+    definition = "e:D a owl:Class ; owl:unionOf ( e:A e:B ) ; owl:equivalentClass e:E ."
+    assert _verdict(definition, "1") == "incompatible"
+    assert _verdict(definition, "e:x") == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("range_", "literal", "verdict"),
+    [
+        ("owl:real", "3", "compatible"),
+        ("owl:real", '"3.5"^^xsd:decimal', "compatible"),
+        ("owl:real", '"1/3"^^owl:rational', "compatible"),
+        ("owl:rational", '"7"^^xsd:unsignedByte', "compatible"),
+        ("owl:rational", '"1/3"^^owl:rational', "compatible"),
+        ("owl:rational", '"x"^^owl:real', "not_evaluable"),
+        ("owl:real", '"3"^^xsd:float', "incompatible"),  # OWL 2 section 4.2: disjoint from float and double
+        ("owl:real", '"3"^^xsd:double', "incompatible"),
+        ("owl:real", '"3"', "incompatible"),
+        ("owl:real", '"x"^^xsd:integer', "incompatible"),
+        ("owl:real", '"3"^^e:Other', "not_evaluable"),
+        ("owl:real", "e:x", "incompatible"),
+        ("rdf:PlainLiteral", '"abc"', "compatible"),
+        ("rdf:PlainLiteral", '"abc"@en', "compatible"),
+        ("rdf:PlainLiteral", '"abc"^^xsd:token', "compatible"),
+        ("rdf:PlainLiteral", "3", "incompatible"),
+        ("rdf:PlainLiteral", '"a"^^xsd:anyURI', "incompatible"),
+        ("rdf:PlainLiteral", '"a"^^e:Other', "not_evaluable"),
+        ("rdf:PlainLiteral", "e:x", "incompatible"),
+    ],
+)
+def test_the_owl_and_plain_literal_ranges(range_: str, literal: str, verdict: str) -> None:
+    ontology = Graph().parse(data=PREFIXES + OWL2_PREFIXES + f"e:p rdfs:range {range_} .", format="turtle")
+    with exact_lexical_forms():
+        data = Graph().parse(data=PREFIXES + OWL2_PREFIXES + f"e:a e:p {literal} .", format="turtle")
+    result = evaluate_domain_range(ontology, data, {}, exact_lexical_forms=True)["range"]
+    assert result[verdict] == 1
