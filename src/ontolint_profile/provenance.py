@@ -132,8 +132,9 @@ def _graph_context(parent: ObservationContext, graph_id: str) -> ObservationCont
 
     Everything the caller stated about the observation (time, completeness, reasoning-relevant declarations, source
     system, tenant, versions) holds for each of its graphs. The graph has no byte stream of its own, so its digest is
-    ``None``; its identifier is the graph id, and its scope says that it is one named graph of a dataset. ``format``,
-    ``version`` and the base IRI stay the dataset's: the container the graph was parsed from, not the graph itself.
+    ``None``; ``container_digest`` refers to the dataset's. Its identifier is the graph id, and its scope says that it
+    is one named graph of a dataset. ``format``, ``version`` and the base IRI stay the dataset's: the container the
+    graph was parsed from, not the graph itself.
     """
     dataset = InputInfo(
         identifier=graph_id,
@@ -142,6 +143,7 @@ def _graph_context(parent: ObservationContext, graph_id: str) -> ObservationCont
         version=parent.dataset.version,
         base_iri=parent.dataset.base_iri,
         base_iri_supplied=parent.dataset.base_iri_supplied,
+        container_digest=parent.dataset.digest,
     )
     return dataclasses.replace(parent, dataset=dataset, named_graph_scope="single_named_graph", named_graph_count=1)
 
