@@ -30,7 +30,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from rdflib import RDF, Dataset, Graph, URIRef
+from rdflib import RDF, BNode, Dataset, Graph, URIRef
 
 from .datatypes import profile_literals
 from .domain_range import evaluate_domain_range
@@ -90,14 +90,23 @@ def _copy(graph: Graph) -> Graph:
 
 
 def _graph_entries(data: Dataset) -> dict[str, Graph]:
+    """The graphs of ``data`` under unique ids: the graph IRI or blank node label, ``default`` for the default graph.
+
+    TriX can name one graph by an IRI and another by a blank node of the same spelling, and any graph may be called
+    ``default``. The later one is then written ``_:label`` (blank node) or ``<iri>``, never dropped. The order of
+    the store does not decide which: IRIs are taken before blank nodes.
+    """
     entries: dict[str, Graph] = {}
     default_id = data.default_graph.identifier
-    for graph in data.graphs():
+    for graph in sorted(data.graphs(), key=lambda g: isinstance(g.identifier, BNode)):
         if graph.identifier == default_id:
             if len(graph):  # an empty default graph is not an observation
                 entries[DEFAULT_GRAPH_ID] = graph
-        else:
-            entries[str(graph.identifier)] = graph
+            continue
+        key = str(graph.identifier)
+        while key == DEFAULT_GRAPH_ID or key in entries:
+            key = f"_:{key}" if isinstance(graph.identifier, BNode) else f"<{key}>"
+        entries[key] = graph
     return dict(sorted(entries.items()))
 
 
