@@ -64,7 +64,8 @@ import hashlib
 import logging
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Collection as Collection_
 from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any, cast
@@ -483,6 +484,53 @@ def _ancestors(shapes: Graph, shape: Node, not_run: set[Node]) -> set[Node]:
 _Reached = dict[Node, tuple[int, set[Node]]]
 
 
+def _postorder(graph: Mapping[Node, Collection_[Node]], roots: Iterable[Node]) -> list[Node]:
+    """``graph``, depth first from ``roots``, each node after those it leads to outside its cycle.
+
+    Without Python recursion, which a long chain of shapes would exhaust.
+    """
+    order: list[Node] = []
+    seen: set[Node] = set()
+    for root in roots:
+        stack = [(root, iter(graph[root]))] if root not in seen else []
+        seen.add(root)
+        while stack:
+            node, rest = stack[-1]
+            child = next(rest, None)
+            if child is None:
+                stack.pop()
+                order.append(node)
+            elif child not in seen:
+                seen.add(child)
+                stack.append((child, iter(graph[child])))
+    return order
+
+
+def _cyclic(graph: Mapping[Node, Collection_[Node]]) -> set[Node]:
+    """Nodes on a cycle of ``graph``, whose successors are all keys of it.
+
+    Kosaraju's strongly connected components: linear, where asking each node whether it reaches itself is quadratic.
+    """
+    back: dict[Node, list[Node]] = {node: [] for node in graph}
+    for node, successors in graph.items():
+        for successor in successors:
+            back[successor].append(node)
+    cyclic: set[Node] = set()
+    assigned: set[Node] = set()
+    for root in reversed(_postorder(graph, graph)):
+        if root in assigned:
+            continue
+        component = [root]
+        assigned.add(root)
+        for node in component:  # grows while it is read
+            new = set(back[node]) - assigned
+            assigned.update(new)
+            component.extend(new)
+        if len(component) > 1 or root in graph[root]:
+            cyclic.update(component)
+    return cyclic
+
+
 class _Routes:
     """The ``sh:property`` graph of the shapes pyshacl runs, walked parents first."""
 
@@ -491,22 +539,9 @@ class _Routes:
         self.own = own
         self._values = values
         self.children = {s: sorted(set(shapes.objects(s, SH.property)) & run, key=str) for s in run}
-        order: list[Node] = []
-        seen: set[Node] = set()
-        for root in sorted(run, key=str):
-            stack = [(root, iter(self.children[root]))] if root not in seen else []
-            seen.add(root)
-            while stack:
-                shape, rest = stack[-1]
-                child = next(rest, None)
-                if child is None:
-                    stack.pop()
-                    order.append(shape)
-                elif child not in seen:
-                    seen.add(child)
-                    stack.append((child, iter(self.children[child])))
+        order = _postorder(self.children, sorted(run, key=str))
         self._rank = {s: n for n, s in enumerate(reversed(order))}
-        self.recursive = {s for s in run if s in self.below(self.children[s])}
+        self.recursive = _cyclic(self.children)
 
     def below(self, starts: Iterable[Node]) -> set[Node]:
         below = set(starts)
