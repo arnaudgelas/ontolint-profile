@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import heapq
 import random
+from collections.abc import Callable, Iterable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from rdflib import OWL, RDF, RDFS, XSD, BNode, Graph, Literal, Namespace, URIRef
 
-from ontolint_profile import profile_population
+from ontolint_profile import _population_extras, profile_population
 from ontolint_profile.population import ProfileOptions
 
 EX = Namespace("https://example.test/")
@@ -214,3 +217,29 @@ def test_ties_across_groups_are_cut_in_signature_order(seed: int) -> None:
     ordered = [("C", "r"), *sorted(pair for pair in pairs if pair != ("C", "r"))]
     for limit in range(len(ordered) + 2):
         assert [(row[1], row[2]) for row in _rows(_section(data, limit=limit))] == ordered[:limit]
+
+
+def test_a_literal_subject_is_an_untyped_source() -> None:
+    data = _graph((Literal("n3 allows this"), EX.p, EX.o))
+    assert _rows(_section(data)) == [("untyped", None, "p", "untyped", None, None, 1)]
+
+
+@pytest.mark.parametrize("limit", [1, 10, 100, 10**9])
+def test_the_work_to_keep_the_best_rows_does_not_grow_with_pairs_times_limit(
+    monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    """Cutting the kept rows after every (source, predicate) pair is quadratic in the rows when the limit is large."""
+    handled = 0
+
+    def nsmallest(n: int, rows: Iterable[Any], key: Callable[[Any], Any] | None = None) -> list[Any]:
+        nonlocal handled
+        rows = list(rows)
+        handled += len(rows)
+        return heapq.nsmallest(n, rows, key=key)
+
+    monkeypatch.setattr(_population_extras, "heapq", SimpleNamespace(nsmallest=nsmallest))
+    signatures = 500
+    data = _graph(*((EX[f"s{i}"], EX[f"p{i:03}"], EX.o) for i in range(signatures)))
+    section = _section(data, limit=limit)
+    assert [row[2] for row in _rows(section)] == [f"p{i:03}" for i in range(min(limit, signatures))]
+    assert handled <= 3 * signatures
