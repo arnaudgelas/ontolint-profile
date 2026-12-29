@@ -7,6 +7,10 @@ here they replace rdflib's ``ill_typed`` flag in both directions: rdflib 7.6.0 a
 
 ``whiteSpace`` is ``collapse`` for every datatype here, so XML whitespace (space, tab, line feed, carriage return)
 around a value is removed before the text is judged.
+
+``xsd:anyURI``, ``xsd:normalizedString`` and ``xsd:token`` have nothing to check (:func:`has_no_lexical_rule`): the
+lexical space of ``anyURI`` is every string of XML characters (section 3.3.17.2; whether it is a legal IRI is not part
+of the datatype), and whitespace processing turns any string into a ``normalizedString`` or a ``token``.
 """
 
 from __future__ import annotations
@@ -34,6 +38,15 @@ _YEAR_MONTH = r"(?:[0-9]+Y(?:[0-9]+M)?|[0-9]+M)"
 _TIME_PART = rf"T(?:[0-9]+H(?:[0-9]+M)?(?:{_SECONDS})?|[0-9]+M(?:{_SECONDS})?|{_SECONDS})"
 _DAY_TIME = rf"(?:[0-9]+D(?:{_TIME_PART})?|{_TIME_PART})"
 
+# Names, XML 1.0 fifth edition (https://www.w3.org/TR/xml/) productions [4], [4a], [5] and [7]; XML 1.1 has the same
+# characters. NCName is a Name without a colon (Namespaces in XML).
+_NAME_START = (
+    "A-Z_a-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02ff\u0370-\u037d\u037f-\u1fff\u200c-\u200d\u2070-\u218f"
+    "\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\U00010000-\U000effff"
+)
+_NAME_REST = _NAME_START + "\\-.0-9\u00b7\u0300-\u036f\u203f-\u2040"
+_NC_NAME = f"[{_NAME_START}][{_NAME_REST}]*"
+
 _PATTERNS: dict[str, re.Pattern[str]] = {
     _NS + name: re.compile(pattern)
     for name, pattern in {
@@ -46,6 +59,15 @@ _PATTERNS: dict[str, re.Pattern[str]] = {
         # sections 3.4.26 and 3.4.27
         "yearMonthDuration": rf"-?P{_YEAR_MONTH}",
         "dayTimeDuration": rf"-?P{_DAY_TIME}",
+        # section 3.4.3: the pattern, not the BCP 47 registry
+        "language": r"[a-zA-Z]{1,8}(?:-[a-zA-Z0-9]{1,8})*",
+        # sections 3.4.4 and 3.4.6 to 3.4.11
+        "NMTOKEN": f"[:{_NAME_REST}]+",
+        "Name": f"[:{_NAME_START}][:{_NAME_REST}]*",
+        "NCName": _NC_NAME,
+        "ID": _NC_NAME,
+        "IDREF": _NC_NAME,
+        "ENTITY": _NC_NAME,
     }.items()
 }
 
@@ -119,6 +141,8 @@ _CHECKS: dict[str, Callable[[str], bool]] = {
     _NS + "base64Binary": _base64,
 }
 
+_NO_LEXICAL_RULE = frozenset(_NS + name for name in ("anyURI", "normalizedString", "token"))
+
 # What rdflib's normalization writes although it is outside the lexical space: any zero duration becomes "P0D", also
 # for xsd:yearMonthDuration. In a graph the caller parsed it cannot be told from the author's own text.
 _WRITTEN_BY_RDFLIB = frozenset({(_NS + "yearMonthDuration", "P0D")})
@@ -127,6 +151,11 @@ _WRITTEN_BY_RDFLIB = frozenset({(_NS + "yearMonthDuration", "P0D")})
 def is_checked(datatype: str) -> bool:
     """True when :func:`lexical_validity` judges this datatype."""
     return datatype in _CHECKS
+
+
+def has_no_lexical_rule(datatype: str) -> bool:
+    """True for a datatype whose lexical form cannot be wrong, so a literal of it is not one that was checked."""
+    return datatype in _NO_LEXICAL_RULE
 
 
 def lexical_validity(datatype: str, text: str, *, exact: bool) -> bool | None:
