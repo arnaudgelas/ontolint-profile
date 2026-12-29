@@ -4,8 +4,13 @@ Do not edit `CHANGELOG.md` in a pull request. Add one file here instead. Two pul
 different files, and there is nothing to conflict on. A change users cannot notice needs no file.
 The `Changelog entry` check fails on a pull request that changes `src/`, the schema version or what installing the
 package requires, and adds no file here. Editing a pending file does not count, since it may be about another
-change. If users cannot notice yours, or a pending entry already covers it, add the `no-changelog` label. The check does not block merging, and it cannot tell whether a file
-describes your change: that is for the review.
+change. If users cannot notice yours, or a pending entry already covers it, add the `no-changelog` label. Only
+someone with triage or write access to the repository can add it (ask a maintainer otherwise), and the pull request
+timeline records who did.
+
+The check does not block merging. One new file satisfies it for the whole pull request, and it cannot tell whether
+that file describes your change: that is for the review. A change outside what it looks at can still need an entry,
+for example one to which files are packaged.
 
 ## Name
 
