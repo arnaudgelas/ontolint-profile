@@ -192,6 +192,8 @@ uploads to TestPyPI only, through the `testpypi` environment.
 - Files are uploaded with `skip-existing`, so a version already on TestPyPI is not uploaded again and the run still
   succeeds. Look for the "skipping" lines in the log; to rehearse a changed build, use a version TestPyPI has not seen
   (a pre-release such as `X.Y.ZrcN` on the branch).
+- A rehearsal version needs its own dated `## [X.Y.ZrcN] - YYYY-MM-DD` section in `CHANGELOG.md`, like a real
+  pre-release: the CI checks that the run starts with fail without it. Commit both on the branch.
 - Do not rehearse the tag path by pushing a throwaway `v*` tag: it would run the real pipeline, and once the tag rules
   are active the tag could not be deleted. Rehearse it in a fork if you must (the fork has its own environments and the
   PyPI publisher refuses it, so nothing is published).

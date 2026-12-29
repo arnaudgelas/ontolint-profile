@@ -1,9 +1,12 @@
 """Release hygiene: one version source, a --version flag, and a typed package."""
 
 import re
+import runpy
 import tomllib
 from importlib import metadata, resources
 from pathlib import Path
+
+import pytest
 
 import ontolint_profile
 
@@ -11,8 +14,37 @@ ROOT = Path(__file__).resolve().parent.parent
 PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
 
-def test_version_is_semver() -> None:
-    assert re.fullmatch(r"\d+\.\d+\.\d+", ontolint_profile.__version__)
+# The forms a release tag can name; scripts/release_check.py accepts the same ones.
+RELEASABLE = re.compile(r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?")
+
+
+def test_the_version_is_one_a_release_tag_can_name() -> None:
+    assert RELEASABLE.fullmatch(ontolint_profile.__version__)
+
+
+@pytest.mark.parametrize(
+    ("version", "releasable"),
+    [
+        ("1.2.3", True),
+        ("1.2.3a1", True),
+        ("1.2.3b2", True),
+        ("1.2.3rc10", True),
+        ("1.2", False),
+        ("1.2.3rc", False),
+        ("1.2.3-rc1", False),
+        ("1.2.3.dev1", False),
+        ("1.2.3.post1", False),
+        ("1.2.3+local", False),
+    ],
+)
+def test_releasable_versions_match_the_release_gate(version: str, releasable: bool) -> None:
+    gate = runpy.run_path(str(ROOT / "scripts" / "release_check.py"))["version_from_tag"]
+    if releasable:
+        assert gate(f"v{version}") == version
+    else:
+        with pytest.raises(ValueError, match="not a release tag"):
+            gate(f"v{version}")
+    assert bool(RELEASABLE.fullmatch(version)) is releasable
 
 
 def test_pyproject_takes_its_version_from_the_package() -> None:
