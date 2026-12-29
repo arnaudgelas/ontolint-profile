@@ -24,10 +24,10 @@ Semantics:
   language-tagged = ``rdf:langString``. ``rdfs:Literal`` and ``rdfs:Resource`` accept
   any literal (``owl:Thing`` does not). ``owl:real``, ``owl:rational`` and ``rdf:PlainLiteral`` are datatypes too.
 * A range the ontology declares ``a rdfs:Datatype`` (or ``owl:DataRange``) is satisfied by a literal of exactly that
-  datatype. Its definition is not interpreted (``_defined_datatypes``): where it has one, a literal outside the XSD
-  base of its restriction is ``incompatible`` and any other well-formed literal of another datatype is
-  ``not_evaluable``; without one it is ``incompatible``. Resources never satisfy a datatype range; literals never
-  satisfy a class range and, having no types, are never ``unknown``.
+  datatype. Its definition is not interpreted (``_defined_datatypes``): where it has one, a literal outside a built-in
+  datatype it is restricted from or equivalent to is ``incompatible`` and any other well-formed literal of another
+  datatype is ``not_evaluable``; without one it is ``incompatible``. Resources never satisfy a datatype range; literals
+  never satisfy a class range and, having no types, are never ``unknown``.
 * Rates use ``applicable`` (compatible + incompatible + unknown + not_evaluable) as
   denominator and are ``None`` when it is zero. ``unknown`` is never merged into
   ``incompatible``.
