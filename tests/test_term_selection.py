@@ -62,7 +62,10 @@ def test_term_selection_reports_both_changes_without_listing_iris() -> None:
     ]
 
 
-@pytest.mark.parametrize("policy", [None, {"future_option": True}, {"abstract_terms": [{}]}])
+_UNRECOGNIZED: list[object] = [None, {"future_option": True}, {"abstract_terms": [{}]}]
+
+
+@pytest.mark.parametrize("policy", _UNRECOGNIZED)
 def test_unrecognized_term_selection_still_blocks_comparison(policy: object) -> None:
     before, after = _profile(ProfileOptions()), _profile(ProfileOptions())
     after["context"]["term_selection"] = policy

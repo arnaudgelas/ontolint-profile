@@ -9,7 +9,7 @@ import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from tests.catalog_support import rich_profile
 from tests.test_metric_catalog import path_matches as matches
@@ -35,10 +35,10 @@ def _rows() -> list[tuple[str, list[str]]]:
 def flatten_values(value: Any, prefix: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], Any]]:
     """Each leaf of a profile with its key path; a list element is ``[]`` and an empty container is a leaf."""
     if isinstance(value, dict) and value:
-        for key, child in value.items():
+        for key, child in cast("dict[Any, Any]", value).items():
             yield from flatten_values(child, (*prefix, str(key)))
     elif isinstance(value, list) and value:
-        for child in value:
+        for child in cast("list[Any]", value):
             yield from flatten_values(child, (*prefix, "[]"))
     else:
         yield prefix, value

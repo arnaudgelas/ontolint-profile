@@ -5,6 +5,7 @@ import runpy
 import tomllib
 from importlib import metadata, resources
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -50,9 +51,9 @@ def test_releasable_versions_match_the_release_gate(version: str, releasable: bo
 def _strings(value: object) -> list[str]:
     """Every string in a TOML value, keys included: Ruff's per-file-ignores names its paths in keys."""
     if isinstance(value, dict):
-        return [s for key, item in value.items() for s in (key, *_strings(item))]
+        return [s for key, item in cast("dict[str, object]", value).items() for s in (key, *_strings(item))]
     if isinstance(value, list):
-        return [s for item in value for s in _strings(item)]
+        return [s for item in cast("list[object]", value) for s in _strings(item)]
     return [value] if isinstance(value, str) else []
 
 

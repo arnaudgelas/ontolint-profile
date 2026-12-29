@@ -10,7 +10,7 @@ import copy
 import json
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ontolint_profile import ProfileOptions, profile_files, profile_snapshot
 from ontolint_profile.adapters import SparqlAdapter
@@ -177,9 +177,11 @@ def rich_outputs(tmp: Path, endpoint: str) -> dict[str, Any]:
 def flatten(value: Any, prefix: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
     """Leaf key paths. An empty container is itself a leaf, so that an empty list still has to be documented."""
     if isinstance(value, dict) and value:
-        return {path for key, child in value.items() for path in flatten(child, (*prefix, str(key)))}
+        return {
+            path for key, child in cast("dict[Any, Any]", value).items() for path in flatten(child, (*prefix, str(key)))
+        }
     if isinstance(value, (list, tuple)) and value:
-        return {path for child in value for path in flatten(child, (*prefix, "[]"))}
+        return {path for child in cast("list[Any]", value) for path in flatten(child, (*prefix, "[]"))}
     return {prefix}
 
 

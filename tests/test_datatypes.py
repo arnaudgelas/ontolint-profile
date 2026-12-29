@@ -1,4 +1,5 @@
 import json
+from typing import Any, cast
 
 from rdflib import RDF, XSD, Graph, Literal, Namespace, URIRef
 
@@ -144,9 +145,10 @@ def test_no_score_key() -> None:
 
     def keys(o: object) -> list[str]:
         if isinstance(o, dict):
-            return [str(k) for k in o] + [k for v in o.values() for k in keys(v)]
+            table = cast("dict[Any, Any]", o)
+            return [str(k) for k in table] + [k for v in table.values() for k in keys(v)]
         if isinstance(o, list):
-            return [k for v in o for k in keys(v)]
+            return [k for v in cast("list[Any]", o) for k in keys(v)]
         return []
 
     assert not [k for k in keys(r) if "score" in k.lower()]

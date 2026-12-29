@@ -1,7 +1,7 @@
 import copy
 import json
 import socket
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from rdflib import RDF, BNode, Graph, Literal, Namespace, URIRef
@@ -98,11 +98,11 @@ def test_no_score_key_anywhere() -> None:
 
     def walk(x: Any) -> None:
         if isinstance(x, dict):
-            for k, v in x.items():
+            for k, v in cast("dict[Any, Any]", x).items():
                 assert "score" not in str(k).lower()
                 walk(v)
         elif isinstance(x, list):
-            for v in x:
+            for v in cast("list[Any]", x):
                 walk(v)
 
     walk(run(data))
@@ -123,12 +123,12 @@ def test_json_serialisable_and_statuses_valid() -> None:
     def statuses(x: Any) -> list[str]:
         out: list[str] = []
         if isinstance(x, dict):
-            for k, v in x.items():
+            for k, v in cast("dict[Any, Any]", x).items():
                 if k == "status":
                     out.append(v)
                 out.extend(statuses(v))
         elif isinstance(x, list):
-            for v in x:
+            for v in cast("list[Any]", x):
                 out.extend(statuses(v))
         return out
 

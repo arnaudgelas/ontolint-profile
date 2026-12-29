@@ -35,6 +35,11 @@ def _is_mapping(value: object) -> TypeGuard[Mapping[str, Any]]:
     return isinstance(value, Mapping)
 
 
+def _is_list(value: object) -> TypeGuard[list[Any]]:
+    """``isinstance(value, list)`` without claiming anything about the elements."""
+    return isinstance(value, list)
+
+
 def _ctx(profile: Mapping[str, Any]) -> Mapping[str, Any]:
     value = profile.get("context")
     return value if _is_mapping(value) else {}
@@ -78,8 +83,8 @@ def _term_selection_reasons(before: object, after: object) -> set[str]:
             reasons.add("term_selection.include_deprecated differs")
         old, new = before.get("abstract_terms"), after.get("abstract_terms")
         if (
-            isinstance(old, list)
-            and isinstance(new, list)
+            _is_list(old)
+            and _is_list(new)
             and old != new
             and all(isinstance(t, str) for terms in (old, new) for t in terms)
         ):
@@ -308,9 +313,9 @@ def _rates(before: Any, after: Any, names: Sequence[str]) -> dict[str, Any]:
 
 def _provenance_sources(profile: Mapping[str, Any]) -> Mapping[str, Mapping[str, Any]] | None:
     sources = _get(profile, "provenance", "sources")
-    if not isinstance(sources, Mapping):
+    if not _is_mapping(sources):
         return None
-    return {str(k): v for k, v in sources.items() if _is_mapping(v)}  # pyright: ignore[reportUnknownVariableType]
+    return {str(k): v for k, v in sources.items() if _is_mapping(v)}
 
 
 def _triple_shares(sources: Mapping[str, Mapping[str, Any]]) -> dict[str, float | None]:

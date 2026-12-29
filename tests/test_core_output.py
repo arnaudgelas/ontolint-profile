@@ -1,7 +1,7 @@
 """Core metrics: top-k, term paging, ProfileOptions precedence and global output invariants."""
 
 import json
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from rdflib import RDF, BNode, Graph, Literal
@@ -208,9 +208,10 @@ def test_new_options_have_backward_compatible_defaults() -> None:
 
 def _walk_keys(value: Any) -> list[str]:
     if isinstance(value, dict):
-        return [str(k) for k in value] + [k for v in value.values() for k in _walk_keys(v)]
+        table = cast("dict[Any, Any]", value)
+        return [str(k) for k in table] + [k for v in table.values() for k in _walk_keys(v)]
     if isinstance(value, list | tuple):
-        return [k for v in value for k in _walk_keys(v)]
+        return [k for v in cast("list[Any]", value) for k in _walk_keys(v)]
     return []
 
 

@@ -8,7 +8,7 @@ import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -35,10 +35,10 @@ def _profile(tmp: Path, ontology: str, data: str, *, name: str = "d.ttl", **opti
 def _rate_leaves(value: Any, path: str = "", inside: bool = False) -> Iterator[tuple[str, Any]]:
     """Every scalar under a key named like a rate, ``before``/``after``/``delta`` of a diff included."""
     if isinstance(value, dict):
-        for key, child in value.items():
+        for key, child in cast("dict[Any, Any]", value).items():
             yield from _rate_leaves(child, f"{path}.{key}", inside or bool(_RATE.search(key)))
     elif isinstance(value, list):
-        for child in value:
+        for child in cast("list[Any]", value):
             yield from _rate_leaves(child, f"{path}.[]", inside)
     elif inside and not path.endswith((".status", ".reason")):  # a `not_evaluable` marker is not a number
         yield path, value

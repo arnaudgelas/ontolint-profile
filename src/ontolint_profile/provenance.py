@@ -28,7 +28,7 @@ import math
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from rdflib import RDF, Dataset, Graph, URIRef
 
@@ -366,7 +366,7 @@ def _reasons(value: object, label: str) -> dict[str, int] | None:
     if not isinstance(value, Mapping):
         raise ManifestError(f"{label} must be an object, got {type(value).__name__}")
     result: dict[str, int] = {}
-    for reason, count in value.items():  # pyright: ignore[reportUnknownVariableType]
+    for reason, count in cast("Mapping[object, object]", value).items():
         if not isinstance(reason, str):
             raise ManifestError(f"{label} keys must be strings")
         checked = _count(count, f"{label}[{reason!r}]")
