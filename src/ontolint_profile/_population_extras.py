@@ -505,7 +505,8 @@ class DeclaredProperties:
         self._imports_unresolved = imports_unresolved
         self._cache: dict[URIRef, set[URIRef]] = {}
 
-    def _named(self, cls: URIRef) -> set[URIRef]:
+    def named(self, cls: URIRef) -> set[URIRef]:
+        """Every property the model declares for a class, listable or not."""
         found = self._cache.get(cls)
         if found is None:
             classes = {cls, OWL.Thing, RDFS.Resource} | self._ancestors.get(cls, frozenset())
@@ -514,14 +515,14 @@ class DeclaredProperties:
 
     def candidates(self, cls: URIRef) -> set[URIRef]:
         """Declared properties of a class that may be listed even when no instance has them."""
-        return {prop for prop in self._named(cls) if self._listable(prop)}
+        return {prop for prop in self.named(cls) if self._listable(prop)}
 
     def declared(self, cls: URIRef, prop: URIRef) -> bool | None:
         """``None`` for an unmatched pair whose property has an anonymous domain, or no domain and unresolved imports.
 
         ``False`` is about what was provided: an unresolved import could still declare the pair.
         """
-        if prop in self._named(cls):
+        if prop in self.named(cls):
             return True
         if prop in self._unreadable or (self._imports_unresolved and prop not in self._domains):
             return None
@@ -541,7 +542,7 @@ def class_property_coverage(
     the property or the model declares it; a listed pair with no entry is therefore 0 instances, and not known to be
     declared.
     Memory and time are linear in the triples for the ranking, plus at most ``limit`` classes times their instances'
-    predicates.
+    predicates and declarations. Only the pairs that get an entry are visited, never every row against every column.
     """
     ranked = _ranked_classes(types)
     rows = ranked[:limit]
@@ -550,6 +551,7 @@ def class_property_coverage(
         holders.update(used[node])
     candidates = set(holders).union(*(model.candidates(cls) for cls, _ in rows))
     columns = sorted(candidates, key=lambda prop: (-holders[prop], str(prop)))[:limit]
+    column_order = {prop: index for index, prop in enumerate(columns)}
     wanted = set(columns)
 
     pairs: list[dict[str, Any]] = []
@@ -557,19 +559,17 @@ def class_property_coverage(
         having: Counter[URIRef] = Counter()
         for node in group:
             having.update(used[node] & wanted)
-        for prop in columns:
-            declared = model.declared(cls, prop)
-            if having[prop] or declared:
-                pairs.append(
-                    {
-                        "class": str(cls),
-                        "property": str(prop),
-                        "entities_with": having[prop],
-                        "entities_total": len(group),
-                        "rate": ratio(having[prop], len(group)),
-                        "declared": declared,
-                    }
-                )
+        for prop in sorted(having.keys() | (model.named(cls) & wanted), key=column_order.__getitem__):
+            pairs.append(
+                {
+                    "class": str(cls),
+                    "property": str(prop),
+                    "entities_with": having[prop],
+                    "entities_total": len(group),
+                    "rate": ratio(having[prop], len(group)),
+                    "declared": model.declared(cls, prop),
+                }
+            )
     return {
         "classes": [{"class": str(cls), "entities_total": len(group)} for cls, group in rows],
         "properties": [str(prop) for prop in columns],
