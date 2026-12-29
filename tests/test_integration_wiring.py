@@ -1,6 +1,7 @@
 """End-to-end wiring of the second round of metrics: files and CLI in, one coherent profile out."""
 
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -54,9 +55,22 @@ def _cli(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, dict[str,
     return code, json.loads(captured.out) if captured.out.strip() else {}, captured.err
 
 
-def test_schema_version_records_the_meaning_change_of_not_applicable(files: dict[str, Path]) -> None:
-    assert SCHEMA_VERSION == "3"
-    assert profile_files(files["onto"], files["ttl"], observed_at=FIXED)["context"]["schema_version"] == "3"
+def test_schema_version_records_the_changes_of_meaning_since_the_last_release(files: dict[str, Path]) -> None:
+    assert SCHEMA_VERSION == "4"
+    assert profile_files(files["onto"], files["ttl"], observed_at=FIXED)["context"]["schema_version"] == "4"
+
+
+def test_the_documents_and_pending_entries_quote_the_current_schema_version() -> None:
+    root = Path(__file__).resolve().parent.parent
+    catalog = (root / "docs" / "metric-catalog.md").read_text(encoding="utf-8")
+    assert f'(currently the string "{SCHEMA_VERSION}")' in catalog
+    metrics = (root / "docs" / "population-metrics.md").read_text(encoding="utf-8")
+    assert f"Output schema version: `{SCHEMA_VERSION}`." in metrics
+    for entry in (root / ".changelog.d").glob("*.*.md"):  # released together, so they must agree
+        claims = re.findall(
+            r"schema(?: version)? (?:stays|is still|remains) `(\d+)`", entry.read_text(encoding="utf-8")
+        )
+        assert all(claim == SCHEMA_VERSION for claim in claims), entry.name
 
 
 def test_unresolved_imports_make_unconstrained_assertions_not_evaluable(files: dict[str, Path]) -> None:

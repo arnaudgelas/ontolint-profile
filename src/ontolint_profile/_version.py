@@ -2,4 +2,4 @@
 
 __version__ = "0.3.0"
 # Bump when a key is removed/renamed or its meaning changes; adding keys is compatible.
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "4"

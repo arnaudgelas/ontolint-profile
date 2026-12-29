@@ -86,7 +86,7 @@ and inferred is never reported as asserted. The full definitions, semantic choic
 
 ## Status
 
-Version 0.3.0, output schema `3`. It is an early release: below 1.0.0, a minor release may change the schema.
+Version 0.3.0 emits output schema `3`; the main branch, not yet released, emits `4`. It is an early release: below 1.0.0, a minor release may change the schema.
 
 **Upgrading from 0.2.0:** profiles of schema `2` cannot be compared with new ones, so re-profile your baseline. Keys
 were renamed and removed, and some numbers changed meaning: undeclared input is reported as `unknown` instead of
