@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from rdflib import XSD, Graph, Literal
 
+from ontolint_profile.datatypes import profile_literals
 from ontolint_profile.domain_range import evaluate_domain_range
 from ontolint_profile.xsd import exact_lexical_forms, satisfies_range
 
@@ -203,7 +204,6 @@ def test_a_value_of_the_base_needs_the_facets_and_is_not_decided(definition: str
         (f"e:D a rdfs:Datatype ; owl:equivalentClass {_restriction('xsd:token')} .", '"abc"'),
         (f"e:D a rdfs:Datatype ; owl:equivalentClass {_restriction('xsd:decimal')} .", "21"),
         # nothing is known about a base that is not an XSD datatype
-        (f"e:D a rdfs:Datatype ; owl:equivalentClass {_restriction('owl:real')} .", '"twenty"'),
         (f"e:D a rdfs:Datatype ; owl:equivalentClass {_restriction('e:Unknown')} .", '"twenty"'),
         (f"e:D a rdfs:Datatype ; owl:equivalentClass {_restriction('xsd:Integer')} .", "21"),  # mistyped
         # two bases on one node are malformed: nothing is concluded from them
@@ -251,7 +251,7 @@ def test_a_class_defined_by_a_union_stays_a_class() -> None:
         ("owl:real", '"1/3"^^owl:rational', "compatible"),
         ("owl:rational", '"7"^^xsd:unsignedByte', "compatible"),
         ("owl:rational", '"1/3"^^owl:rational', "compatible"),
-        ("owl:rational", '"x"^^owl:real', "not_evaluable"),
+        ("owl:rational", '"x"^^owl:real', "incompatible"),  # owl:real has no lexical forms, so this has no value
         ("owl:real", '"3"^^xsd:float', "incompatible"),  # OWL 2 section 4.2: disjoint from float and double
         ("owl:real", '"3"^^xsd:double', "incompatible"),
         ("owl:real", '"3"', "incompatible"),
@@ -273,3 +273,154 @@ def test_the_owl_and_plain_literal_ranges(range_: str, literal: str, verdict: st
         data = Graph().parse(data=PREFIXES + OWL2_PREFIXES + f"e:a e:p {literal} .", format="turtle")
     result = evaluate_domain_range(ontology, data, {}, exact_lexical_forms=True)["range"]
     assert result[verdict] == 1
+
+
+def _range_verdict(ontology_text: str, literal: str, *, exact: bool = True) -> str:
+    ontology = Graph().parse(data=PREFIXES + OWL2_PREFIXES + ontology_text, format="turtle")
+    text = PREFIXES + OWL2_PREFIXES + f"e:a e:p {literal} ."
+    if exact:
+        with exact_lexical_forms():
+            data = Graph().parse(data=text, format="turtle")
+    else:
+        data = Graph().parse(data=text, format="turtle")
+    result = evaluate_domain_range(ontology, data, {}, exact_lexical_forms=exact)["range"]
+    (verdict,) = [state for state in ("compatible", "incompatible", "not_evaluable", "unknown") if result[state]]
+    return verdict
+
+
+# OWL 2 section 4.1 (owl:real has no lexical forms; owl:rational is numerator "/" denominator, the denominator positive
+# and unsigned, no whitespace) and rdf:PlainLiteral section 3 ("text@tag", the tag empty or a language tag).
+ILL_FORMED = (
+    [
+        ("owl:rational", text)
+        for text in ["abc", "1.5", "1", "1/0", "1/00", "1/-3", "1/+3", "1 / 3", " 1/3", "1/3 ", "/3", "1/", "1/2/3"]
+    ]
+    + [("owl:real", text) for text in ["abc", "1", "1.5", ""]]
+    + [("rdf:PlainLiteral", text) for text in ["abc", "", "abc@@12", "abc@12", "abc@en ", "abc@ en", "abc@en_GB"]]
+)
+WELL_FORMED = [("owl:rational", text) for text in ["1/3", "-2/4", "+6/3", "0/7", "1/03", "1" * 5000 + "/1"]] + [
+    ("rdf:PlainLiteral", text) for text in ["@", "abc@", "abc@en", "a@b@en-GB", "Padre de familia@es", " x @EN"]
+]
+
+
+@pytest.mark.parametrize(("datatype", "text"), ILL_FORMED)
+@pytest.mark.parametrize("exact", [True, False])
+def test_an_ill_formed_owl_or_plain_literal_is_in_no_range(datatype: str, text: str, *, exact: bool) -> None:
+    literal = f'"{text}"^^{datatype}'
+    for range_ in (datatype, "owl:real", "owl:rational", "rdf:PlainLiteral", "xsd:string", "xsd:integer"):
+        assert _range_verdict(f"e:p rdfs:range {range_} .", literal, exact=exact) == "incompatible", range_
+    assert _range_verdict("e:p rdfs:range rdfs:Literal .", literal, exact=exact) == "compatible"
+
+
+@pytest.mark.parametrize(("datatype", "text"), WELL_FORMED)
+@pytest.mark.parametrize("exact", [True, False])
+def test_a_well_formed_owl_or_plain_literal_is_in_its_own_range(datatype: str, text: str, *, exact: bool) -> None:
+    assert _range_verdict(f"e:p rdfs:range {datatype} .", f'"{text}"^^{datatype}', exact=exact) == "compatible"
+
+
+def test_the_literal_quality_counts_check_them_too() -> None:
+    with exact_lexical_forms():
+        data = Graph().parse(
+            data=PREFIXES + OWL2_PREFIXES + 'e:a e:p "1/3"^^owl:rational, "1/0"^^owl:rational, "1"^^owl:real, '
+            '"abc@en"^^rdf:PlainLiteral, "abc"^^rdf:PlainLiteral .',
+            format="turtle",
+        )
+    result = profile_literals(data, exact_lexical_forms=True)
+    assert (result["evaluable_literal_count"], result["unevaluable_datatype_count"]) == (5, 0)
+    assert [s["lexical"] for s in result["invalid_lexical_form_samples"]] == ["1", "1/0", "abc"]
+
+
+@pytest.mark.parametrize(
+    ("literal", "range_", "verdict"),
+    [
+        ('"3/1"^^owl:rational', "xsd:integer", "compatible"),
+        ('"6/2"^^owl:rational', "xsd:unsignedByte", "compatible"),
+        ('"-3/1"^^owl:rational', "xsd:nonNegativeInteger", "incompatible"),
+        ('"1/2"^^owl:rational', "xsd:decimal", "compatible"),
+        ('"3/40"^^owl:rational', "xsd:decimal", "compatible"),
+        ('"1/2"^^owl:rational', "xsd:integer", "incompatible"),
+        ('"1/3"^^owl:rational', "xsd:decimal", "incompatible"),
+        (f'"1/{2**70}"^^owl:rational', "xsd:decimal", "compatible"),
+        (f'"1/{5**70}"^^owl:rational', "xsd:decimal", "compatible"),
+        (f'"1/{3 * 2**70}"^^owl:rational', "xsd:decimal", "incompatible"),
+        ('"3/1"^^owl:rational', "xsd:anyAtomicType", "compatible"),
+        ('"3/1"^^owl:rational', "xsd:float", "incompatible"),
+        ('"3/1"^^owl:rational', "xsd:string", "incompatible"),
+        ('"abc@"^^rdf:PlainLiteral', "xsd:string", "compatible"),
+        ('"abc@"^^rdf:PlainLiteral', "xsd:token", "compatible"),
+        ('" abc@"^^rdf:PlainLiteral', "xsd:token", "incompatible"),
+        ('"abc@en"^^rdf:PlainLiteral', "rdf:langString", "compatible"),
+        ('"abc@en"^^rdf:PlainLiteral', "xsd:string", "incompatible"),
+        ('"abc@"^^rdf:PlainLiteral', "rdf:langString", "incompatible"),
+        ('"3@"^^rdf:PlainLiteral', "xsd:integer", "incompatible"),
+        ('"abc@"^^rdf:PlainLiteral', "owl:real", "incompatible"),
+    ],
+)
+def test_owl_and_plain_literals_are_compared_by_value(literal: str, range_: str, verdict: str) -> None:
+    assert _range_verdict(f"e:p rdfs:range {range_} .", literal) == verdict
+
+
+DEFINED = f"e:D a rdfs:Datatype ; owl:equivalentClass {_restriction('xsd:integer')} . "
+
+
+@pytest.mark.parametrize(
+    ("ontology", "literal", "range_"),
+    [
+        (DEFINED, '"5"^^e:D', "xsd:integer"),
+        (DEFINED, '"5"^^e:D', "xsd:decimal"),
+        (DEFINED, '"5"^^e:D', "xsd:string"),
+        (DEFINED, '"5"^^e:D', "owl:real"),
+        (DEFINED, '"5"^^e:D', "e:Other"),
+        ("e:D a rdfs:Datatype ; owl:equivalentClass xsd:integer . ", '"5"^^e:D', "xsd:integer"),
+        ("e:D a rdfs:Datatype ; owl:onDatatype xsd:int . ", '"5"^^e:D', "xsd:integer"),
+        ("e:E a rdfs:Datatype . e:D a rdfs:Datatype ; owl:onDatatype e:E . ", '"1"^^e:D', "e:E"),
+        ("e:D a rdfs:Datatype . xsd:integer owl:equivalentClass e:D . ", '"5"^^e:D', "xsd:integer"),
+    ],
+)
+def test_a_literal_of_a_defined_datatype_is_not_called_a_violation(ontology: str, literal: str, range_: str) -> None:
+    other = "e:Other a rdfs:Datatype . "
+    assert _range_verdict(ontology + other + f"e:p rdfs:range {range_} .", literal) == "not_evaluable"
+
+
+def test_defining_an_equivalent_of_a_built_in_does_not_make_the_built_in_uncertain() -> None:
+    ontology = "e:D a rdfs:Datatype . xsd:integer owl:equivalentClass e:D . e:p rdfs:range xsd:string ."
+    assert _range_verdict(ontology, "5") == "incompatible"
+
+
+def test_a_literal_of_a_defined_datatype_is_still_not_a_member_of_a_class() -> None:
+    assert _range_verdict(DEFINED + "e:p rdfs:range e:C .", '"5"^^e:D') == "incompatible"
+
+
+@pytest.mark.parametrize(
+    ("base", "literal", "verdict"),
+    [
+        ("owl:real", '"twenty"', "incompatible"),
+        ("owl:real", '"1"^^xsd:float', "incompatible"),
+        ("owl:real", "21", "not_evaluable"),
+        ("owl:real", '"1/3"^^owl:rational', "not_evaluable"),
+        ("owl:rational", "true", "incompatible"),
+        ("owl:rational", "1.5", "not_evaluable"),
+        ("rdf:PlainLiteral", "42", "incompatible"),
+        ("rdf:PlainLiteral", '"a"@en', "not_evaluable"),
+        ("rdf:PlainLiteral", '"a"', "not_evaluable"),
+        ("rdf:langString", "42", "incompatible"),
+        ("rdf:langString", '"a"@en', "not_evaluable"),
+        ("rdf:langString", '"a@en"^^rdf:PlainLiteral', "not_evaluable"),
+        ("xsd:integer", '"1/3"^^owl:rational', "incompatible"),
+        ("xsd:integer", '"3/1"^^owl:rational', "not_evaluable"),
+        ("xsd:anyAtomicType", '"a"@en', "not_evaluable"),
+        ("xsd:anyAtomicType", '"<a/>"^^rdf:XMLLiteral', "not_evaluable"),
+        ("xsd:anySimpleType", '"a"@en', "not_evaluable"),
+    ],
+)
+@pytest.mark.parametrize("how", ["owl:onDatatype", "owl:equivalentClass"])
+def test_every_datatype_with_a_known_value_space_is_a_base(how: str, base: str, literal: str, verdict: str) -> None:
+    ontology = f"e:D a rdfs:Datatype ; {how} {base} . e:p rdfs:range e:D ."
+    assert _range_verdict(ontology, literal) == verdict
+
+
+def test_a_long_chain_of_definitions_carries_the_base_to_its_start() -> None:
+    chain = "".join(f"e:D{i} a rdfs:Datatype ; owl:equivalentClass e:D{i + 1} . " for i in range(400))
+    ontology = chain + "e:D400 a rdfs:Datatype ; owl:onDatatype xsd:integer . e:p rdfs:range e:D0 ."
+    assert _range_verdict(ontology, '"twenty"') == "incompatible"
+    assert _range_verdict(ontology, "1") == "not_evaluable"

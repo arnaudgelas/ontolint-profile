@@ -103,7 +103,7 @@ profile that is cut short while reporting itself complete. Known gaps:
   links are not measured;
 - `rdfs:subPropertyOf` is not applied to property counts or to domain and range;
 - datatype definitions in the ontology (`owl:withRestrictions` facets and the like) are not interpreted: a literal
-  of another datatype against such a range is `not_evaluable`, unless it falls outside the XSD base of a restriction.
+  of another datatype against such a range is `not_evaluable`, unless it falls outside the built-in base of a named restriction.
 
 See the [limitations](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/population-metrics.md#known-limitations) and the
 [open bugs](https://github.com/arnaudgelas/ontolint-profile/issues?q=is%3Aissue+is%3Aopen+label%3Abug), some of
