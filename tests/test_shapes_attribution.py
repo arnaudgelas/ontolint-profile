@@ -206,8 +206,8 @@ def test_value_nodes_come_from_the_graph_pyshacl_validates() -> None:
     assert shape(r, "B")["status"] == "observed_valid"
 
 
-def test_a_result_on_a_node_the_profiler_did_not_resolve_is_not_lost() -> None:
-    # pyshacl also targets the ontology's named individuals; the profiler resolves targets in the data only
+def test_a_result_on_a_node_typed_only_by_the_ontology_is_not_lost() -> None:
+    # pyshacl also targets the ontology's named individuals; the reported targets are those of the data
     r = run(
         "ex:A sh:targetClass ex:K ; sh:property ex:P . ex:P sh:path ex:p ; sh:minCount 1 .",
         "ex:a a ex:K ; ex:p 1 .",
@@ -215,3 +215,64 @@ def test_a_result_on_a_node_the_profiler_did_not_resolve_is_not_lost() -> None:
     )
     assert (shape(r, "A")["status"], numbers(shape(r, "A"))) == ("observed_invalid", (1, 1, 0))
     assert numbers(r["graph"]) == (1, 1, 0)
+
+
+def test_a_target_typed_only_by_the_ontology_fails_the_shapes_that_select_it() -> None:
+    # ex:x is an ex:C in the data and an ex:D only in the ontology: both node shapes validate it
+    r = run(
+        "ex:A sh:targetClass ex:C ; sh:property ex:P . ex:B sh:targetClass ex:D ; sh:property ex:P . "
+        "ex:P sh:path ex:p ; sh:minCount 1 .",
+        "ex:x a ex:C . ex:ok a ex:D ; ex:p 1 .",
+        "ex:x a owl:NamedIndividual, ex:D .",
+    )
+    assert (shape(r, "A")["status"], numbers(shape(r, "A"))) == ("observed_invalid", (1, 1, 1))
+    # ex:x is not one of ex:B's targets in the data, so it is not among its violating nodes; the result still counts
+    assert (shape(r, "B")["status"], numbers(shape(r, "B"))) == ("observed_invalid", (1, 1, 0))
+
+
+def test_an_ontology_blank_node_keeps_one_identity_between_validation_and_attribution() -> None:
+    r = run(
+        "ex:S sh:targetClass ex:O ; sh:property [ sh:path ex:line ; sh:property [ sh:path ex:sku ; sh:minCount 1 ] ] .",
+        "ex:a a ex:O .",
+        "ex:a a owl:NamedIndividual ; ex:line [ a owl:Class ] .",
+    )
+    assert numbers(shape(r, "S")) == (1, 1, 1)
+    assert numbers(r["graph"]) == (1, 1, 1)
+
+
+_RECURSIVE = "ex:R sh:targetClass ex:Z ; sh:property ex:Q . ex:Q sh:path ex:n ; sh:property ex:Q . "
+
+
+@pytest.mark.parametrize("data", ["ex:x a ex:C .", "ex:x a ex:C . ex:z a ex:Z ; ex:n ex:z2 ."])
+def test_a_recursive_shape_elsewhere_does_not_change_how_results_are_split(data: str) -> None:
+    r = run(
+        _RECURSIVE + "ex:A sh:targetClass ex:C ; sh:property ex:P . ex:B sh:targetClass ex:C ; sh:property ex:P . "
+        "ex:P sh:path ex:p ; sh:minCount 1 .",
+        data,
+    )
+    assert numbers(shape(r, "A")) == (1, 1, 1)
+    assert numbers(shape(r, "B")) == (1, 1, 1)
+
+
+@pytest.mark.filterwarnings("ignore::pyshacl.errors.ShapeRecursionWarning")
+def test_a_recursive_branch_leaves_the_other_property_shapes_exact() -> None:
+    r = run(
+        "ex:A sh:targetNode ex:x ; sh:property ex:P, ex:Q . ex:B sh:targetNode ex:x ; sh:property ex:P . "
+        "ex:P sh:path ex:p ; sh:minCount 1 . ex:Q sh:path ex:n ; sh:property ex:Q .",
+        "ex:x ex:n ex:y . ex:y ex:n ex:x .",
+    )
+    assert numbers(shape(r, "A")) == (1, 1, 1)
+    assert numbers(shape(r, "B")) == (1, 1, 1)
+
+
+def _walk_nowhere(*_args: object) -> dict[object, object]:
+    """``_Routes.walk`` as if it reached no focus node."""
+    return {}
+
+
+def test_a_result_that_cannot_be_traced_is_put_on_every_shape_above_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    # defence in depth: were the walk ever to disagree with pyshacl, nothing may read as valid
+    monkeypatch.setattr("ontolint_profile.shapes._Routes.walk", _walk_nowhere)
+    r = run(_SHARED, "ex:a a ex:C . ex:b a ex:D ; ex:p 1 .")
+    assert (shape(r, "A")["status"], shape(r, "B")["status"]) == ("observed_invalid", "observed_invalid")
+    assert numbers(r["graph"]) == (2, 1, 1)
