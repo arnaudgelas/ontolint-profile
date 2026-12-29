@@ -37,7 +37,7 @@ def _missing(result: dict[str, Any]) -> list[str]:
 
 
 def _named(result: dict[str, Any]) -> list[str]:
-    return [w for w in result["warnings"] if w.startswith("named graph differs")]
+    return [w for w in result["warnings"] if w.startswith("named graph identifiers differ")]
 
 
 BOTH_MISSING = [
@@ -77,7 +77,7 @@ def test_two_graphs_of_the_same_bytes_are_warned_and_not_called_unchanged(tmp_pa
     profile = _profile(tmp_path, TRIG)
     result = diff_profiles(_graph(profile, A), _graph(profile, B))
     assert result["comparable"] is True  # a warning, not a refusal
-    assert _named(result) == [f"named graph differs: {A!r} vs {B!r}"]
+    assert _named(result) == [f"named graph identifiers differ: {A!r} vs {B!r}"]
     assert result["attribution"]["dataset"] == "unknown"
     assert _missing(result) == BOTH_MISSING
 
@@ -136,7 +136,7 @@ def test_two_live_profiles_of_different_named_graphs_are_warned(tmp_path: Path, 
     for name in (first, second):
         context = {**profile["context"], "snapshot": {"named_graph": name}}
         pair.append({**profile, "context": context})
-    assert check_comparable(*pair)["warnings"] == [f"named graph differs: {first!r} vs {name!r}"]
+    assert check_comparable(*pair)["warnings"] == [f"named graph identifiers differ: {first!r} vs {name!r}"]
     assert check_comparable(pair[0], pair[0])["warnings"] == []
 
 
@@ -151,3 +151,18 @@ def test_only_a_per_graph_profile_is_called_unchanged_by_its_container(tmp_path:
     profile = _profile(tmp_path, f"{PREFIX}e:a e:p e:o .\n", "d.ttl")
     profile["context"]["dataset"].update(digest=None, container_digest="sha256:0")
     assert diff_profiles(profile, profile)["attribution"]["dataset"] == "unknown"
+
+
+def test_a_graph_profile_and_a_whole_one_are_never_called_unchanged(tmp_path: Path) -> None:
+    whole = _profile(tmp_path, f"<{A}> {{ <urn:a> <urn:p> <urn:b> }}")
+    part = _graph(whole)
+    whole["context"]["dataset"].update(digest=None, identifier=A, container_digest="sha256:x")
+    part["context"]["dataset"]["container_digest"] = "sha256:x"
+    assert diff_profiles(part, whole, force=True)["attribution"]["dataset"] != "unchanged"
+
+
+def test_a_profile_with_its_own_digest_is_judged_by_that_digest(tmp_path: Path) -> None:
+    before = _graph(_profile(tmp_path, f"<{A}> {{ <urn:a> <urn:p> <urn:b> }}"))
+    after = json.loads(json.dumps(before))
+    before["context"]["dataset"]["digest"], after["context"]["dataset"]["digest"] = "sha256:1", "sha256:2"
+    assert diff_profiles(before, after)["attribution"]["dataset"] == "changed"

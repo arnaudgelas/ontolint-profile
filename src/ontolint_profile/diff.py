@@ -68,6 +68,8 @@ def _same_graph_of_same_bytes(before: Mapping[str, Any], after: Mapping[str, Any
     contexts = [_ctx(before), _ctx(after)]
     if any(c.get("named_graph_scope") != "single_named_graph" for c in contexts):
         return False
+    if any(_get(c, "dataset", "digest") is not None for c in contexts):
+        return False  # a profile with a digest of its own is judged by it
     keys = ("container_digest", "identifier", "format", "base_iri")
     b, a = ([_get(c, "dataset", key) for key in keys] for c in contexts)
     return None not in b and b == a
@@ -136,7 +138,7 @@ def _warnings(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
     cb, ca = _ctx(before), _ctx(after)
     graph_before, graph_after = _named_graph(cb), _named_graph(ca)
     if graph_before != graph_after:
-        warnings.append(f"named graph differs: {graph_before!r} vs {graph_after!r}")
+        warnings.append(f"named graph identifiers differ: {graph_before!r} vs {graph_after!r}")
     for key in ("source_system", "tenant"):
         if cb.get(key) != ca.get(key):
             warnings.append(f"{key} changed: {cb.get(key)!r} vs {ca.get(key)!r}")
