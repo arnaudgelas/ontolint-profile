@@ -109,31 +109,11 @@ skip-magic-trailing-comma = false
 line-ending = "auto"
 
 [tool.pytest-gremlins]
-# Mutation testing is opt-in. It is run without pytest-cov because gremlins
-# performs its own coverage-guided selection before executing mutations.
-paths = [
-    "src/ontolint/baseline.py",
-    "src/ontolint/context.py",
-    "src/ontolint/engine.py",
-    "src/ontolint/linter.py",
-    "src/ontolint/cli.py",
-    "src/ontolint/datasets.py",
-    "src/ontolint/loader.py",
-    "src/ontolint/dqv.py",
-    "src/ontolint/quality.py",
-    "src/ontolint/imports.py",
-    "src/ontolint/reporting.py",
-    "src/ontolint/source_locations.py",
-    "src/ontolint/worker.py",
-    "src/ontolint/adapters",
-    "src/ontolint/rules",
-]
+# Mutation testing is opt-in and not part of CI: uv run pytest --gremlins --gremlin-parallel
+# A path that does not exist is skipped without a word, so tests/test_release.py checks these.
+paths = ["src/ontolint_profile"]
 operators = ["comparison", "arithmetic", "boolean", "boundary", "return"]
 cache = true
-# The coverage pre-scan runs the whole non-slow suite and takes over the 120 s
-# default on CI runners; past it, test selection is disabled and every mutant
-# runs every test, which does not finish within the job timeout.
-coverage_timeout = 900
 
 [tool.pytest.ini_options]
 addopts = "-q"
@@ -145,6 +125,7 @@ dev = [
     "mypy>=2.4.1",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
+    "pytest-gremlins>=1.19.0",
     "pytest-xdist>=3.9.0",
     "pyyaml>=6.0.4",
     "ruff>=0.17.7",
@@ -158,8 +139,7 @@ venvPath = "."
 venv = ".venv"
 extraPaths = ["src", "scripts"] # setting this drops the automatic "src"
 typeCheckingMode = "strict"
-# Internal helpers are intentionally exercised by white-box tests and re-exported
-# through adapters.engine; Ruff remains the source of truth for unused symbols.
+# Strict mode with these rules off. #126 lists what each would report.
 reportPrivateUsage = false
 reportUnusedFunction = false
 reportUnusedVariable = false
@@ -169,9 +149,6 @@ reportUnnecessaryComparison = false
 reportUnnecessaryIsInstance = false
 reportUnusedImport = false
 reportMissingTypeArgument = false
-# JSON/YAML payloads are schema-validated at runtime and explicitly typed at
-# their loading boundaries. Pyright otherwise propagates Unknown through every
-# post-validation dict/list access, obscuring the concrete strict diagnostics.
 reportUnknownArgumentType = false
 reportUnknownLambdaType = false
 reportUnknownMemberType = false

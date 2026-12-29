@@ -47,6 +47,30 @@ def test_releasable_versions_match_the_release_gate(version: str, releasable: bo
     assert bool(RELEASABLE.fullmatch(version)) is releasable
 
 
+def _strings(value: object) -> list[str]:
+    """Every string in a TOML value, keys included: Ruff's per-file-ignores names its paths in keys."""
+    if isinstance(value, dict):
+        return [s for key, item in value.items() for s in (key, *_strings(item))]
+    if isinstance(value, list):
+        return [s for item in value for s in _strings(item)]
+    return [value] if isinstance(value, str) else []
+
+
+def test_tool_configuration_names_only_paths_that_exist() -> None:
+    # A block copied from another project keeps naming that project's files, and no tool here reports it.
+    paths = [s for s in _strings(PYPROJECT["tool"]) if re.fullmatch(r"(src|tests|scripts)(/[\w./*?-]+)?", s)]
+    assert {"src", "tests", "scripts"} <= set(paths)
+    assert [p for p in paths if not any(ROOT.glob(p))] == []
+
+
+def test_mutation_testing_is_installed_and_targets_existing_files() -> None:
+    # pytest-gremlins skips a missing path without a word, however it is spelled.
+    assert any(r.startswith("pytest-gremlins") for r in PYPROJECT["dependency-groups"]["dev"])
+    paths = PYPROJECT["tool"]["pytest-gremlins"]["paths"]
+    assert paths
+    assert [p for p in paths if not (ROOT / p).exists()] == []
+
+
 def test_pyproject_takes_its_version_from_the_package() -> None:
     assert "version" not in PYPROJECT["project"]
     assert "version" in PYPROJECT["project"]["dynamic"]

@@ -6,3 +6,6 @@ __pycache__/
 dist/
 build/
 
+# pytest-gremlins: incremental cache and HTML/JSON reports
+.gremlins_cache/
+coverage/
