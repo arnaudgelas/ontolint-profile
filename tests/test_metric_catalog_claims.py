@@ -170,15 +170,16 @@ def test_the_results_of_a_sparql_shape_are_counted_although_it_is_not_evaluable(
     assert (out["graph"]["violating_node_count"], out["graph"]["violation_result_count"]) == (1, 1)
 
 
-def test_a_shared_property_shape_marks_the_node_shape_that_did_not_fail(tmp_path: Path) -> None:
+def test_a_shared_property_shape_does_not_mark_the_node_shape_that_did_not_fail(tmp_path: Path) -> None:
     out = _shapes(
         tmp_path,
         "e:A a sh:NodeShape ; sh:targetClass e:CA ; sh:property e:P . "
         "e:B a sh:NodeShape ; sh:targetClass e:CB ; sh:property e:P . e:P sh:path e:p ; sh:minCount 1 .",
         "e:a a e:CA ; e:p 1 . e:b a e:CB .",
     )
-    a = out["shapes"]["https://e.test/A"]
-    assert (a["status"], a["violation_result_count"], a["violating_node_count"]) == ("observed_invalid", 1, 0)
+    a, b = out["shapes"]["https://e.test/A"], out["shapes"]["https://e.test/B"]
+    assert (a["status"], a["violation_result_count"], a["violating_node_count"]) == ("observed_valid", 0, 0)
+    assert (b["status"], b["violation_result_count"], b["violating_node_count"]) == ("observed_invalid", 1, 1)
 
 
 def test_an_excluded_shape_has_zero_bucket_counts_and_null_rates(tmp_path: Path) -> None:

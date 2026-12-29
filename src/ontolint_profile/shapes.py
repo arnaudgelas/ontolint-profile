@@ -14,7 +14,9 @@ Semantics:
   reported: ``sh:targetClass`` (closed under ``rdfs:subClassOf`` from data plus the
   optional ontology), implicit class targets (shape that is also ``rdfs:Class`` /
   ``owl:Class``), ``sh:targetNode``, ``sh:targetSubjectsOf``, ``sh:targetObjectsOf``.
-  A property shape reached through ``sh:property`` inherits its parents' targets.
+* A property shape reached through ``sh:property`` also has the focus nodes its parents hand it (SHACL 1.0, section
+  4.7.2): the parent's focus nodes when the parent is a node shape, its value nodes (the values of its ``sh:path``)
+  when the parent is a property shape. A shape's ``target_node_count`` counts all of these.
 * Status: ``observed_valid`` / ``observed_invalid`` need at least one target. A shape
   with zero targets is ``not_observed`` (never "conforming"). Shapes using SPARQL,
   custom targets, rules or JavaScript, or any shape when pyshacl raises, are
@@ -23,12 +25,18 @@ Semantics:
   ``None``: counts, rates, distributions, ``violations`` and ``violations_truncated`` (never 0, ``[]`` or ``False``,
   which would say that a report was read). Excluded shapes keep their zeros. Target and shape counts are discovered
   here, without pyshacl, and stay: they are not a count of validated nodes.
-* Violations are attributed to ``sh:sourceShape``. Results whose source shape is not a
-  shape found in the graph (e.g. nested) still count at graph level.
-* Violating nodes are counted only when they are target nodes.
+* Violations are attributed to ``sh:sourceShape``, and to a shape above it (through ``sh:property``) only for the
+  focus nodes that shape hands down: a property shape shared by several shapes does not make all of them fail. pyshacl
+  reports one copy of a result for each way a focus node is reached, so an ancestor gets the copies of its own
+  evaluations only. Results whose source shape is not a shape found in the graph (e.g. nested) still count at graph
+  level.
+* Violating nodes are a shape's focus nodes that have a result, or that lead through ``sh:property`` paths to a value
+  node that has one: a target whose value fails does not conform. At graph level they are target nodes.
+* When a result cannot be traced to a focus node resolved here (recursive shapes, or a target only pyshacl finds),
+  it is attributed to every shape above its source shape, so that none of them reads as valid by mistake.
 * Units: ``violation_result_count`` counts SHACL validation results (one per violated
-  constraint, focus node and value); ``violating_node_count`` counts distinct target nodes with
-  at least one result, and ``violation_rate`` is ``violating_node_count / target_node_count``.
+  constraint, focus node and value); ``violating_node_count`` counts distinct nodes with at least one
+  result (see above), and ``violation_rate`` is ``violating_node_count / target_node_count``.
 * Nested shapes: a shape reached only as the value of ``sh:node``, ``sh:not``,
   ``sh:qualifiedValueShape`` or a member of ``sh:and`` / ``sh:or`` / ``sh:xone`` (or as a
   ``sh:property`` of such a shape), and declaring no target of its own, is evaluated by pyshacl as
@@ -54,15 +62,20 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 from pyshacl import validate  # pyright: ignore[reportUnknownVariableType]  # pyshacl is partly untyped
+from pyshacl.errors import ReportableRuntimeError, ShapeLoadError
+from pyshacl.helper.expression_helper import value_nodes_from_path  # pyright: ignore[reportUnknownVariableType]  # pyshacl is partly untyped
+from pyshacl.rdfutil.inoculate import inoculate
 from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 from rdflib.collection import Collection
 from rdflib.namespace import OWL, SH
 from rdflib.term import BNode, Node
 
 MAX_VIOLATIONS = 100
+_RECURSION_PASSES = 6  # pyshacl backs out of a recursive shape before this many levels
 _SEVERITIES = ("Info", "Violation", "Warning")
 _TARGET_PREDS = (SH.targetClass, SH.targetNode, SH.targetSubjectsOf, SH.targetObjectsOf)
 _UNEVALUABLE_PREDS = (SH.sparql, SH.target, SH.rule, SH.js)
@@ -211,15 +224,53 @@ def _own_targets(shapes: Graph, data: Graph, ontology: Graph, shape: Node) -> se
     return targets
 
 
+class _ValueNodes:
+    """Value nodes of a shape for a focus node (SHACL 1.0, section 2): what its ``sh:property`` shapes are given.
+
+    Paths are evaluated by pyshacl's own function, on the graph pyshacl validates (data plus the ontology's
+    axioms), so the focus nodes here are the ones pyshacl used.
+    """
+
+    def __init__(self, shapes: Graph, data: Graph, ontology: Graph) -> None:
+        self._shapes = shapes
+        self._data = data
+        self._ontology = ontology
+        self._graph: Graph | None = None
+        self._cache: dict[tuple[Node, Node], set[Node]] = {}
+
+    def __call__(self, shape: Node, focus: Node) -> set[Node]:
+        path = self._shapes.value(shape, SH.path)
+        if path is None:
+            return {focus}
+        if (shape, focus) not in self._cache:
+            sg: Any = SimpleNamespace(graph=self._shapes)  # the function reads only the shapes graph from it
+            if self._graph is None:  # built on first use: most shapes graphs never follow a path
+                self._graph = self._validated_graph()
+            try:
+                found: set[Node] = set(cast("set[Node]", value_nodes_from_path(sg, focus, path, self._graph)))
+            except (ReportableRuntimeError, ShapeLoadError, StopIteration, ValueError):
+                found = set()  # an ill-formed path: pyshacl fails on it too, and reports why
+            self._cache[shape, focus] = found
+        return self._cache[shape, focus]
+
+    def _validated_graph(self) -> Graph:
+        if not len(self._ontology):
+            return self._data
+        return inoculate(cast("Any", _copy(self._data)), self._ontology)  # what pyshacl does with ont_graph
+
+
 def _all_targets(
-    shapes: Graph, data: Graph, ontology: Graph, states: dict[Node, str], not_run: set[Node]
+    shapes: Graph,
+    own: dict[Node, set[Node]],
+    states: dict[Node, str],
+    not_run: set[Node],
+    values: _ValueNodes,
 ) -> dict[Node, set[Node]]:
-    """Targets per shape, inherited through ``sh:property``.
+    """Focus nodes per shape: its own targets and what its ``sh:property`` parents hand it.
 
     A deactivated parent (``off``) hands down nothing. A shape pyshacl runs also inherits nothing from a parent it
     does not run (``not_run``): those nodes were never checked against it.
     """
-    own = {s: _own_targets(shapes, data, ontology, s) for s in states}
     off = {s for s, state in states.items() if state == "off"}
 
     def resolve(s: Node, stack: frozenset[Node], blocked: set[Node], memo: dict[Node, set[Node]]) -> set[Node]:
@@ -227,8 +278,9 @@ def _all_targets(
             return memo[s]
         out = set(own.get(s, ()))
         for parent in shapes.subjects(SH.property, s):
-            if parent not in stack and parent not in blocked:
-                out |= resolve(parent, stack | {s}, blocked, memo)
+            if parent not in stack and parent not in blocked and parent != s:
+                for focus in resolve(parent, stack | {s}, blocked, memo):
+                    out |= values(parent, focus)
         if not stack:
             memo[s] = out
         return out
@@ -379,6 +431,7 @@ def _read_results(report: Graph, label: _Labels, report_label: _Labels) -> list[
         msg = report.value(res, SH.resultMessage)
         focus = report.value(res, SH.focusNode)
         source = report.value(res, SH.sourceShape)
+        value = report.value(res, SH.value)
         row: dict[str, Any] = {
             "shape": label(source) if source is not None else None,
             "focus_node": report_label(focus) if focus is not None else None,
@@ -386,9 +439,12 @@ def _read_results(report: Graph, label: _Labels, report_label: _Labels) -> list[
             "component": _component(report.value(res, SH.sourceConstraintComponent)),
             "severity": _severity(report.value(res, SH.resultSeverity)),
             "_focus": focus,
+            "_source": source,
         }
         if msg is not None:
             row["message"] = str(msg)
+        # equal keys are copies of one finding, reached by different routes (or indistinguishable to a reader)
+        row["_key"] = (source, focus, report_label(value) if value is not None else None, *_sort_key(row))
         results.append(row)
     return results
 
@@ -401,19 +457,106 @@ def _ancestors(shapes: Graph, shape: Node, not_run: set[Node]) -> set[Node]:
             if parent not in out and parent not in not_run:
                 out.add(parent)
                 stack.append(parent)
+    out.discard(shape)
     return out
 
 
+# For one shape: how many times pyshacl evaluates it on each focus node, and the focus nodes the walk started from
+# that lead there.
+_Reached = dict[Node, tuple[int, set[Node]]]
+
+
+class _Routes:
+    """The ``sh:property`` graph of the shapes pyshacl runs, walked parents first."""
+
+    def __init__(self, shapes: Graph, run: set[Node], own: dict[Node, set[Node]], values: _ValueNodes) -> None:
+        self.shapes = shapes
+        self.own = own
+        self._values = values
+        self.children = {s: sorted(set(shapes.objects(s, SH.property)) & run, key=str) for s in run}
+        self.cyclic = False
+        order: list[Node] = []
+        done: dict[Node, bool] = {}  # False while the shape is on the stack
+        for root in sorted(run, key=str):
+            stack = [(root, iter(self.children[root]))] if root not in done else []
+            done.setdefault(root, False)
+            while stack:
+                shape, rest = stack[-1]
+                child = next(rest, None)
+                if child is None:
+                    stack.pop()
+                    done[shape] = True
+                    order.append(shape)
+                elif child not in done:
+                    done[child] = False
+                    stack.append((child, iter(self.children[child])))
+                elif not done[child]:
+                    self.cyclic = True  # a recursive shape: SHACL leaves its validation undefined
+        self._rank = {s: n for n, s in enumerate(reversed(order))}
+
+    def walk(self, starts: dict[Node, _Reached]) -> dict[Node, _Reached]:
+        below: set[Node] = set(starts)
+        stack = list(below)
+        while stack:
+            new = set(self.children.get(stack.pop(), ())) - below
+            below |= new
+            stack.extend(new)
+        reached = {s: {f: (n, set(o)) for f, (n, o) in starts.get(s, {}).items()} for s in below}
+        order = sorted(below, key=lambda s: self._rank.get(s, -1))
+        # Parents come first, so one pass is exact. A recursive shape feeds itself: follow it as far as pyshacl can
+        # report a result (it cuts recursion off after a few levels). Counts are then unused, only who leads where.
+        for shape in order * (_RECURSION_PASSES if self.cyclic else 1):
+            for focus, (times, origins) in list(reached[shape].items()):
+                for child in self.children.get(shape, ()):
+                    for value in self._values(shape, focus):
+                        before, seen = reached[child].get(value) or (0, set())
+                        seen |= origins  # in place: a value shared by many focus nodes must not copy the set each time
+                        reached[child][value] = (before + times, seen)
+        return reached
+
+
 def _attribute(
-    shapes: Graph, label: _Labels, results: list[dict[str, Any]], shape_nodes: set[Node], not_run: set[Node]
-) -> dict[str, list[dict[str, Any]]]:
-    """Group results by source shape and roll them up to ancestor node shapes (via sh:property)."""
-    ancestors = {label(s): [label(a) for a in _ancestors(shapes, s, not_run)] for s in shape_nodes}
-    by_shape: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    routes: _Routes, results: list[dict[str, Any]], not_run: set[Node], targets: set[Node]
+) -> tuple[dict[Node, list[dict[str, Any]]], list[dict[str, Any]]]:
+    """Results per shape, and for the graph, each with the focus nodes (``_nodes``) it makes non-conforming.
+
+    A result belongs to its source shape and to each shape above it (through ``sh:property``) that handed the focus
+    node down; an ancestor gets as many copies as its own evaluations produced.
+    """
+    everywhere = routes.walk({s: {t: (1, {t}) for t in routes.own[s]} for s in routes.children})
+    copies: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
     for r in results:
-        for sid in (r["shape"], *ancestors.get(r["shape"], [])):
-            by_shape[sid].append(r)
-    return by_shape
+        copies[r["_key"]].append(r)
+
+    above: dict[Node, set[Node]] = {}
+    under: dict[Node, dict[Node, _Reached]] = {}
+    by_shape: dict[Node, list[dict[str, Any]]] = defaultdict(list)
+    at_graph: list[dict[str, Any]] = []
+    for rows in copies.values():
+        source, focus = rows[0]["_source"], rows[0]["_focus"]
+        times, origins = everywhere.get(source, {}).get(focus, (0, set()))
+        at_graph.extend(_marked(rows, ({focus} | origins) & targets))
+        by_shape[source].extend(_marked(rows, {focus}))
+        if source not in above:
+            above[source] = _ancestors(routes.shapes, source, not_run)
+        for ancestor in above[source]:
+            if ancestor not in under:
+                seed = {f: (n, {f}) for f, (n, _) in everywhere.get(ancestor, {}).items()}
+                under[ancestor] = routes.walk({ancestor: seed})
+            if not times:  # untraceable: better on every ancestor than reading as valid
+                by_shape[ancestor].extend(_marked(rows, {focus}))
+                continue
+            mine, seen = under[ancestor].get(source, {}).get(focus, (0, set()))
+            if not mine:
+                continue
+            share, rest = divmod(len(rows) * mine, times)
+            by_shape[ancestor].extend(_marked(rows if rest or routes.cyclic else rows[:share], seen))
+    return by_shape, at_graph
+
+
+def _marked(rows: list[dict[str, Any]], nodes: set[Node]) -> list[dict[str, Any]]:
+    """``rows`` with ``nodes`` recorded on the first one only: copies share a component, and unions stay linear."""
+    return [{**r, "_nodes": nodes if n == 0 else set()} for n, r in enumerate(rows)]
 
 
 def _run_pyshacl(data: Graph, shapes: Graph, ontology: Graph | None) -> tuple[Graph | None, str | None]:
@@ -470,13 +613,17 @@ def _empty_graph_summary() -> dict[str, Any]:
 _BUCKETS = (("missing_property", _MISSING), ("invalid_value", _INVALID), ("excess_value", _EXCESS))
 
 
+def _nodes_of(results: Iterable[dict[str, Any]]) -> set[Node]:
+    return set[Node]().union(*(r["_nodes"] for r in results))
+
+
 def _bucket_stats(
     results: list[dict[str, Any]], targets: set[Node], *, evaluated: bool, failed: bool = False
 ) -> dict[str, Any]:
     """Distinct target focus nodes with >= 1 violation per bucket, and their share of the targets."""
     out: dict[str, Any] = {}
     for name, components in _BUCKETS:
-        nodes = {r["_focus"] for r in results if r["component"] in components and r["_focus"] in targets}
+        nodes = _nodes_of(r for r in results if r["component"] in components) & targets
         out[f"{name}_node_count"] = None if failed else len(nodes)
         out[f"{name}_rate"] = len(nodes) / len(targets) if targets and evaluated else None
     return out
@@ -497,7 +644,7 @@ def _shape_entry(  # noqa: PLR0913
     unevaluable: bool,
     failed: bool,
 ) -> dict[str, Any]:
-    violating = {r["_focus"] for r in results if r["_focus"] in targets}
+    violating = _nodes_of(results) & targets
     sev = Counter(r["severity"] for r in results)
     if excluded:
         status = "excluded_by_scope"
@@ -533,7 +680,7 @@ def _graph_summary(
 ) -> dict[str, Any]:
     """Graph-level numbers. Shape counts leave nested and excluded shapes out; result and node counts are apart."""
     own = {k: e for k, e in entries.items() if not e["nested"] and e["status"] != "excluded_by_scope"}
-    violating = {r["_focus"] for r in results if r["_focus"] in targets}
+    violating = _nodes_of(results) & targets
     comp = Counter(r["component"] for r in results)
     sev = Counter(r["severity"] for r in results)
     with_targets = sum(1 for e in own.values() if e["target_node_count"] > 0)
@@ -572,14 +719,18 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     states = {s: _deactivation(shapes, s) for s in shape_nodes}
     deactivated = {s for s, state in states.items() if state == "off"}
     excluded, broken = _not_run(shapes, states)
-    targets = _all_targets(shapes, data, ont, states, excluded | broken)
+    own = {s: _own_targets(shapes, data, ont, s) for s in shape_nodes}
+    values = _ValueNodes(shapes, data, ont)
+    targets = _all_targets(shapes, own, states, excluded | broken, values)
     report, error = _run_pyshacl(data, shapes, ontology)
 
     results: list[dict[str, Any]] = []
     if report is not None:
         results = _read_results(report, label, _Labels(report))
-        # pyshacl may re-mint blank nodes: map result focus nodes back by label
-    by_shape = _attribute(shapes, label, results, shape_nodes, excluded | broken)
+    run = {s for s in shape_nodes - excluded - broken if states[s] == "on"}
+    # graph-level nodes are the declared targets; value nodes handed down a property path are not added to them
+    all_targets: set[Node] = set[Node]().union(*(own[s] for s in shape_nodes - excluded - broken))
+    by_shape, at_graph = _attribute(_Routes(shapes, run, own, values), results, excluded | broken, all_targets)
 
     skipped: list[dict[str, str]] = []
     unevaluable: set[str] = set()
@@ -596,7 +747,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     entries = {
         label(s): _shape_entry(
             targets[s],
-            by_shape.get(label(s), []),
+            by_shape.get(s, []),
             kind="property" if (s, SH.path, None) in shapes else "node",
             nested=s in nested,
             deactivated=s in deactivated,
@@ -607,13 +758,12 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
         for s in shape_nodes
     }
     ordered = dict(sorted(entries.items()))
-    all_targets: set[Node] = set[Node]().union(*(t for s, t in targets.items() if s not in excluded | broken))
     graph_summary = {
-        **_graph_summary(ordered, results, all_targets, failed=error is not None),
+        **_graph_summary(ordered, at_graph, all_targets, failed=error is not None),
         "skipped_constraints": sorted(skipped, key=lambda d: (d["shape"], d["construct"])),
     }
 
-    samples = sorted(({k: v for k, v in r.items() if k != "_focus"} for r in results), key=_sort_key)
+    samples = sorted(({k: v for k, v in r.items() if not k.startswith("_")} for r in results), key=_sort_key)
     out: dict[str, Any] = {
         "shapes": ordered,
         "graph": graph_summary,
