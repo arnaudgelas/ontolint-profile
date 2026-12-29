@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from rdflib import RDF, XSD, BNode, Graph, Literal, Namespace
+from rdflib import RDF, XSD, BNode, Dataset, Graph, Literal, Namespace, URIRef
 
-from ontolint_profile import profile_population
+from ontolint_profile import population, profile_population
 from ontolint_profile.cli import main
 from ontolint_profile.population import ProfileOptions
+from ontolint_profile.provenance import profile_named_graphs
 
 EX = Namespace("https://example.test/")
 PREFIXES = (
@@ -306,3 +307,43 @@ def test_the_command_line_shapes_reach_the_main_and_the_per_graph_profiles(
     assert _cells(result["graph"]["class_property_coverage"]) == expected
     per_graph = result["provenance"]["graphs"][str(EX.g)]["profile"]["graph"]["class_property_coverage"]
     assert _cells(per_graph) == expected
+
+
+def test_a_thing_and_a_resource_domain_reach_every_class() -> None:
+    ontology = _ttl("ex:t rdfs:domain owl:Thing . ex:r rdfs:domain rdfs:Resource .")
+    assert _cells(_coverage(_ttl("ex:a a ex:Person ."), ontology)) == {
+        ("Person", "r"): (0, 1, 0.0, True),
+        ("Person", "t"): (0, 1, 0.0, True),
+    }
+
+
+def test_a_deprecated_property_known_only_from_a_shape_gets_no_column() -> None:
+    ontology = _ttl("ex:old owl:deprecated true .")
+    shapes = _ttl("ex:S sh:targetClass ex:Person ; sh:property [ sh:path ex:old ] .")
+    data = _ttl("ex:a a ex:Person .")
+    assert _coverage(data, ontology, shapes)["properties"] == []
+    assert _coverage(data, ontology, shapes, include_deprecated=True)["properties"] == [str(EX.old)]
+    used = _ttl('ex:a a ex:Person ; ex:old "1" .')
+    assert _cells(_coverage(used, ontology, shapes))["Person", "old"] == (1, 1, 1.0, True)
+
+
+@pytest.mark.parametrize("graphs", [1, 7])
+def test_the_shapes_are_read_once_however_many_named_graphs_there_are(
+    graphs: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads: list[Graph] = []
+    real = population.properties_by_target_class
+
+    def counting(shapes: Graph) -> dict[URIRef, set[URIRef]]:
+        reads.append(shapes)
+        return real(shapes)
+
+    monkeypatch.setattr(population, "properties_by_target_class", counting)
+    dataset = Dataset()
+    for index in range(graphs):
+        dataset.graph(EX[f"g{index}"]).add((EX[f"a{index}"], RDF.type, EX.Person))
+    shapes = _ttl("ex:S sh:targetClass ex:Person ; sh:property [ sh:path ex:p ] .")
+    result = profile_named_graphs(Graph(), dataset, shapes=shapes)
+    assert len(reads) == 1
+    for entry in result["graphs"].values():
+        assert _cells(entry["profile"]["graph"]["class_property_coverage"]) == {("Person", "p"): (0, 1, 0.0, True)}

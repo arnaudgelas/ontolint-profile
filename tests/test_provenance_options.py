@@ -12,7 +12,7 @@ from rdflib import Dataset, Graph, URIRef
 
 from ontolint_profile import ProfileOptions, profile_files, provenance
 from ontolint_profile.identity import IdentityConfig
-from ontolint_profile.population import profile_population
+from ontolint_profile.population import profile_with_model
 
 EX = "https://example.test/"
 G1, G2, G3 = EX + "g/1", EX + "g/2", EX + "g/3"
@@ -169,9 +169,9 @@ def test_every_option_is_inherited_or_deliberately_reset(monkeypatch: pytest.Mon
 
     def spy(*args: Any, **kwargs: Any) -> Any:
         seen.append(kwargs["options"])
-        return profile_population(*args, **kwargs)
+        return profile_with_model(*args, **kwargs)
 
-    monkeypatch.setattr(provenance, "profile_population", spy)
+    monkeypatch.setattr(provenance, "profile_with_model", spy)
     data = _dataset()
     result = provenance.profile_named_graphs(Graph(), data, options=options)
 
