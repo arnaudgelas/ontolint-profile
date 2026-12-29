@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 from datetime import date
@@ -191,6 +192,33 @@ def test_an_ignored_fragment_is_refused_and_kept(repo: Path) -> None:
     with pytest.raises(bump.BumpError, match="untracked"):
         bump.apply(repo, "patch", today=TODAY)
     assert stray.is_file()
+
+
+def test_an_entry_that_was_already_released_stops_the_release(repo: Path) -> None:
+    (repo / ".changelog.d" / "again.added.md").write_text("- the old thing\n")
+    _git(repo, "add", ".")
+    _commit(repo, "docs: came back with a squash merge")
+    with pytest.raises(bump.BumpError, match="again.added.md"):
+        bump.apply(repo, "patch", today=TODAY)
+    assert _git(repo, "status", "--porcelain") == ""
+
+
+def test_a_preview_includes_an_uncommitted_entry(repo: Path) -> None:
+    (repo / ".changelog.d" / "mine.added.md").write_text("- not committed yet\n")
+    assert "- not committed yet" in bump.apply(repo, "patch", today=TODAY, dry_run=True).section
+
+
+def test_a_preview_survives_an_output_encoding_that_lacks_a_character(repo: Path) -> None:
+    (repo / ".changelog.d" / "arrow.added.md").write_text("- a \u2192 b\n", encoding="utf-8")
+    script = _install_scripts(repo)
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, str(script / "bump_version.py"), "patch", "--dry-run"],
+        capture_output=True,
+        check=False,
+        env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert b"- a ? b" in result.stdout
 
 
 def test_a_misnamed_fragment_stops_the_release_before_anything_is_written(repo: Path) -> None:

@@ -17,7 +17,7 @@ A change that needs two categories gets two files.
 ## Content
 
 The markdown list item exactly as it should appear in the changelog. Indent continuation lines and
-sub-items. Headings are not allowed. Start a breaking change with `**Breaking ...**` and say how to migrate.
+sub-items by at least two spaces. Do not use headings. Start a breaking change with `**Breaking ...**` and say how to migrate.
 
 ```markdown
 - **Short summary** (#93): what a user sees, and what to do about it.
@@ -29,4 +29,4 @@ A test checks the names and the content, so a mistake fails the pull request ins
 ## Release
 
 `scripts/bump_version.py` assembles these files into the new section of `CHANGELOG.md` and deletes them.
-`--dry-run` shows the section without writing anything. See `docs/releasing.md`.
+`--dry-run` shows the section, your uncommitted file included, without writing anything. See `docs/releasing.md`.

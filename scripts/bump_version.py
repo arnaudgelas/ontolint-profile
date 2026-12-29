@@ -18,6 +18,7 @@ release (see ``docs/releasing.md``). Only final ``X.Y.Z`` versions are produced;
 from __future__ import annotations
 
 import argparse
+import io
 import re
 import subprocess
 import sys
@@ -143,6 +144,10 @@ def build_changelog(
         raise BumpError(f"CHANGELOG.md already has a section for {version}")
     if changelog_fragments.unreleased_entries(existing):
         raise BumpError("CHANGELOG.md has entries under [Unreleased]; move them to files in .changelog.d/")
+    # A stacked branch that is squash-merged after a release brings back files that release had consumed.
+    released = [f.path.name for f in fragments if f"\n{f.text}\n" in f"\n{existing}\n"]
+    if released:
+        raise BumpError(f"already in CHANGELOG.md, delete these files: {', '.join(released)}")
     return _insert_link(_insert_section(existing, section), definition), section
 
 
@@ -189,11 +194,11 @@ def require_tracked(root: Path, fragments: Sequence[Path]) -> None:
 def apply(
     root: Path, request: str, *, today: date | None = None, dry_run: bool = False, changelog: bool = True
 ) -> Plan:
-    """Validate, then write the edits (unless ``dry_run``); tracked files must be clean, fragments tracked."""
+    """Validate, then write the edits (unless ``dry_run``); nothing is deleted that git does not hold."""
     require_clean_tree(root)
     plan = plan_bump(root, request, today or date.today(), changelog=changelog)
-    require_tracked(root, plan.consumed)
     if not dry_run:
+        require_tracked(root, plan.consumed)  # not for a preview, which deletes nothing
         for path, content in plan.files.items():
             path.write_text(content, encoding="utf-8")
         for path in plan.consumed:
@@ -207,6 +212,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="show what would change and write nothing")
     parser.add_argument("--no-changelog", action="store_true", help="leave CHANGELOG.md alone")
     args = parser.parse_args(argv)
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")  # an entry may hold characters a Windows pipe cannot encode
     root = Path(__file__).resolve().parent.parent
     try:
         plan = apply(root, args.version, dry_run=args.dry_run, changelog=not args.no_changelog)

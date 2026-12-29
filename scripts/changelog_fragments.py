@@ -26,7 +26,10 @@ CATEGORIES = {
 NAME = re.compile(rf"[a-z0-9][a-z0-9-]*\.(?P<category>{'|'.join(CATEGORIES)})\.md")
 # The whole content of the [Unreleased] section of CHANGELOG.md.
 POINTER = "Pending entries are in [`.changelog.d/`](.changelog.d/). Do not add them here."
-_UNRELEASED = re.compile(r"^## \[Unreleased\][^\n]*\n(?P<body>.*?)(?=^## \[|^\[[^\]\n]+\]:\s|\Z)", re.M | re.S)
+# Any spelling, every occurrence. A section ends at the next one or at the version link definitions.
+_UNRELEASED = re.compile(
+    r"^## \[?unreleased\]?[^\n]*(?P<body>.*?)(?=^## |^\[\d+\.\d+\.\d+[^\]\n]*\]:\s|\Z)", re.M | re.S | re.I
+)
 
 
 @dataclass(frozen=True)
@@ -57,9 +60,10 @@ def _problem(path: Path) -> str | None:
         return "is not UTF-8"
     if not text.startswith("- ") or not text[2:].strip():
         return "must start with a list item ('- ') that says something"
-    # A heading or a link definition at the margin would cut or corrupt the assembled release section.
-    if any(line.strip() and not line.startswith(("- ", " ", "\t")) for line in text.split("\n")):
-        return "every line must be a list item or be indented under one"
+    # Less than two spaces is outside the list item: a heading or an open code fence there would cut or
+    # swallow the rest of CHANGELOG.md. splitlines(), because release_check reads the lines that way.
+    if any(line.strip() and not line.startswith(("- ", "  ", "\t")) for line in text.splitlines()):
+        return "every line must be a list item or be indented under one by two spaces"
     return None
 
 
@@ -72,7 +76,7 @@ def load(root: Path) -> list[Fragment]:
     problems: list[str] = []
     for path in sorted(directory.iterdir(), key=_order):
         # Editor and operating system droppings are hidden files; a hidden .md file is a mistake.
-        if path.name == "README.md" or (path.name.startswith(".") and path.suffix != ".md"):
+        if path.name == "README.md" or (path.name.startswith(".") and path.suffix.lower() != ".md"):
             continue
         problem = _problem(path)
         if problem is not None:
@@ -96,6 +100,8 @@ def render(fragments: Sequence[Fragment]) -> list[str]:
 
 
 def unreleased_entries(changelog: str) -> str:
-    """What was written by hand under [Unreleased], where it would never be released."""
-    match = _UNRELEASED.search(changelog)
-    return match["body"].replace(POINTER, "").strip() if match else ""
+    """What was written by hand where it would never be released: under [Unreleased], or above every section."""
+    intro = re.split(r"^## ", changelog, maxsplit=1, flags=re.M)[0]
+    stray = [line for line in intro.splitlines() if line.startswith(("- ", "### "))]
+    stray += [match["body"].replace(POINTER, "").strip() for match in _UNRELEASED.finditer(changelog)]
+    return "\n".join(filter(None, stray))

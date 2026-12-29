@@ -66,6 +66,27 @@ def test_a_byte_order_mark_is_accepted_and_another_encoding_is_named(tmp_path: P
         fragments.load(tmp_path)
 
 
+@pytest.mark.parametrize("text", ["- ok\n ```\n", "- ok\n ## [9.9.9]\n", "- ok\u2028## [0.0.1]\n", "- ok\f## x\n"])
+def test_text_outside_the_list_item_is_refused(tmp_path: Path, text: str) -> None:
+    _write(tmp_path, "x.added.md", text)
+    with pytest.raises(ValueError, match="x.added.md"):
+        fragments.load(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "changelog",
+    [
+        "## [unreleased]\n\n- x\n",
+        "## Unreleased\n\n- x\n",
+        "## [Unreleased]\n\n## [Unreleased]\n\n- x\n",
+        "## [Unreleased]\n\n[#1]: https://x\n- x\n",
+        "# Changelog\n\n- x\n\n## [Unreleased]\n",
+    ],
+)
+def test_a_hand_written_entry_is_found_wherever_it_hides(changelog: str) -> None:
+    assert "- x" in fragments.unreleased_entries(changelog)
+
+
 def test_every_problem_is_reported_at_once(tmp_path: Path) -> None:
     _write(tmp_path, "a.fix.md", "- a\n")
     _write(tmp_path, "b.added.md", "b\n")
