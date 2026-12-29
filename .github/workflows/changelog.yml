@@ -1,0 +1,26 @@
+name: Changelog
+
+# No concurrency group: the job takes seconds, and a cancelled run would show on the pull request as not passing.
+# Kept apart from CI: adding or removing the opt-out label must not rerun the whole test matrix.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled] # edited: a new base branch
+
+permissions:
+  contents: read
+
+jobs:
+  entry:
+    name: Changelog entry
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'no-changelog') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the merge commit that is checked out, and its two parents
+          persist-credentials: false
+      - name: A change to the package has an entry in .changelog.d/
+        # What merging would add to the base branch. Comparing with the head of a stacked branch would count the
+        # entries of a parent that has already been squashed into the base.
+        run: python3 scripts/check_changelog_entry.py HEAD^1 HEAD
