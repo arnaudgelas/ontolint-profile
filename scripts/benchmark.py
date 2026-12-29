@@ -6,7 +6,8 @@ Not a unit test and not a gate: run it to see what a change costs.
     uv run --locked python scripts/benchmark.py --shapes typed --hot-spots
 
 Each run is a fresh Python process, so its CPU time and peak resident memory are its own. CPU time is reported beside
-wall time because it moves less when the machine is busy. Peak memory is not available on Windows.
+wall time because it moves less when the machine is busy. Both clocks start after the imports, so the interpreter's
+start-up is not in them. Peak memory is not available on Windows.
 """
 
 from __future__ import annotations
@@ -146,9 +147,16 @@ def cli_arguments(configuration: str, inputs: dict[str, Path]) -> list[str]:
 
 
 def peak_mib() -> float | None:
-    """Peak resident memory of this process. `ru_maxrss` is in bytes on macOS and in KiB on Linux."""
+    """Peak resident memory of this process.
+
+    Linux keeps `ru_maxrss` across `exec`, so there a child would report at least its parent's peak; `VmHWM` belongs
+    to the running program alone. `ru_maxrss` is in bytes on macOS and in KiB on the other Unix systems.
+    """
     if sys.platform == "win32":
         return None
+    if sys.platform == "linux":
+        status = Path("/proc/self/status").read_text(encoding="utf-8", errors="replace")
+        return next(int(line.split()[1]) for line in status.splitlines() if line.startswith("VmHWM:")) / 1024
     import resource  # noqa: PLC0415 - does not exist on Windows
 
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
@@ -177,8 +185,10 @@ def measure(arguments: Sequence[str]) -> dict[str, float | None]:
 def measure_in_child(configuration: str, inputs: dict[str, Path]) -> dict[str, float | None]:
     arguments = ["parse", str(inputs["data"])] if configuration == "parse" else cli_arguments(configuration, inputs)
     child = subprocess.run(  # noqa: S603 - this interpreter and this file, no shell
-        [sys.executable, __file__, "--child", json.dumps(arguments)], capture_output=True, text=True, check=True
+        [sys.executable, __file__, "--child", json.dumps(arguments)], capture_output=True, text=True, check=False
     )
+    if child.returncode != 0:  # the reason is in the captured output, which a CalledProcessError would not show
+        raise RuntimeError(f"the {configuration} run exited {child.returncode}:\n{child.stderr}")
     return json.loads(child.stdout.splitlines()[-1])
 
 
