@@ -82,6 +82,10 @@ uv pip install --python "$RUNNER_TEMP/sdist-venv/bin/python" --no-deps .
 Do not edit `CHANGELOG.md`. Add one file to `.changelog.d/`; see [its README](.changelog.d/README.md). A change users
 cannot notice needs no file.
 
+The `Changelog entry` check fails when a pull request changes `src/`, the schema version or what installing the
+package requires, and adds no file there. If users cannot notice the change, or a pending entry already covers it,
+add the `no-changelog` label instead. That takes triage or write access, so without it, ask a maintainer.
+
 ## Commits and history
 
 `main` has a linear history: pull requests are merged with *Squash and merge* or *Rebase and merge*.
@@ -117,7 +121,8 @@ cannot notice needs no file.
 
 Fill in [the template](.github/pull_request_template.md). Keep the headings of its required sections; the comments
 under each say what to write and what to do when a section does not apply. Keep one pull request to one concern. Say
-what you ran and what you did not. All checks must pass.
+what you ran and what you did not. All checks must pass. `Changelog entry` does not block merging, but do not
+leave it failing: see [Changelog](#changelog).
 
 ## Releases
 
