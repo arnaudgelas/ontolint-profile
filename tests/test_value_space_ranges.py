@@ -238,6 +238,25 @@ def test_an_owl_data_range_without_a_definition_is_a_datatype() -> None:
     assert _verdict("e:D a owl:DataRange .", "1") == "incompatible"
 
 
+@pytest.mark.parametrize(
+    "ontology",
+    [
+        "e:D owl:onDatatype xsd:integer .",
+        "e:D owl:equivalentClass xsd:integer .",
+        "e:D a owl:DataRange .",
+    ],
+)
+def test_a_resource_is_not_a_value_of_a_datatype_that_is_not_declared_rdfs_datatype(ontology: str) -> None:
+    assert _verdict(ontology, "e:x") == "incompatible"
+
+
+def test_a_resource_is_not_a_value_of_an_owl_datatype_range() -> None:
+    for range_ in ("owl:real", "owl:rational", "rdf:PlainLiteral"):
+        graph = Graph().parse(data=f"{PREFIXES}{OWL2_PREFIXES}e:p rdfs:range {range_} .", format="turtle")
+        data = Graph().parse(data=f"{PREFIXES}e:s e:p e:x .", format="turtle")
+        assert evaluate_domain_range(graph, data, {})["range"]["incompatible"] == 1, range_
+
+
 def test_a_class_defined_by_a_union_stays_a_class() -> None:
     definition = "e:D a owl:Class ; owl:unionOf ( e:A e:B ) ; owl:equivalentClass e:E ."
     assert _verdict(definition, "1") == "incompatible"
