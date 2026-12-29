@@ -108,6 +108,25 @@ def test_numeric_range_beyond_the_int_conversion_limit() -> None:
     ]
 
 
+def test_numeric_range_many_padded_bytes_and_malformed_integers() -> None:
+    g = Graph()
+    zeros = "0" * 5000
+    for i in range(24):
+        text = f" \t+{zeros}{116 + i}\n"
+        g.add((EX[f"s{i}"], EX.p, Literal(text, datatype=XSD.byte, normalize=False)))
+    for i, suffix in enumerate(("1e2", "1 2", "1x")):
+        g.add((EX[f"bad{i}"], EX.p, Literal(zeros + suffix, datatype=XSD.byte, normalize=False)))
+
+    report = profile_literals(g)
+    for block in (report, report["by_property"][str(EX.p)]):
+        nr = block["numeric_range"]
+        # The 24 integers straddle the inclusive byte maximum of 127.
+        assert nr["evaluated_count"] == 24
+        assert nr["violation_count"] == 12
+        assert nr["violation_rate"] == 0.5
+        assert {s["lexical"] for s in nr["samples"]} == {f" \t+{zeros}{n}\n" for n in range(128, 140)}
+
+
 def test_numeric_range_ill_formed_not_counted_here() -> None:
     g = _g(
         (EX.a, EX.p, _lit("abc", XSD.byte)),

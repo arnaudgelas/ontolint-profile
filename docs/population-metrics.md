@@ -207,6 +207,23 @@ Invalid lexical forms are judged on the text the author wrote, which only holds 
 
 The switch behind this, `rdflib.NORMALIZE_LITERALS`, is process-global: this package serializes its own parses, but a host thread building literals during a parse sees them un-normalized. And because `"01"^^xsd:integer` and `"1"^^xsd:integer` are different literals, a file that spells one value several ways has more triples than it would have under rdflib's defaults.
 
+#### Long integers and input limits
+
+`numeric_range` checks the value against the declared integer type's bounds. It accepts an optional sign and digits
+after trimming surrounding whitespace. An exponent, an embedded space or a trailing letter excludes the literal
+from the range check. The comparison uses the digits directly through `Decimal` and leaves Python's integer
+conversion limit in place.
+
+A 5,000-digit `xsd:integer` can count as evaluated with zero range violations because that type has no upper or
+lower bound. The same literal can also raise `invalid_lexical_form_count` if rdflib cannot convert it within
+Python's digit limit. Check both metrics when deciding whether a downstream application can read a value.
+A range violation sample retains the text supplied by the graph, including any leading zeros still present.
+
+For untrusted RDF, set limits on input bytes, the number of literals and the length of each literal before
+profiling. Reject inputs above those limits at ingestion. The profiler does not enforce a digit cap. Building
+a `Decimal` takes time and memory proportional to the number of digits, and the sample count limit
+does not bound the size of each sample.
+
 ### 7. Cardinality and shape conformance
 
 When SHACL or another constraint system is provided, report:
