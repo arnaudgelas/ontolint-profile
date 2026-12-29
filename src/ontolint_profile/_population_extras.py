@@ -517,7 +517,10 @@ class DeclaredProperties:
         return {prop for prop in self._named(cls) if self._listable(prop)}
 
     def declared(self, cls: URIRef, prop: URIRef) -> bool | None:
-        """``None`` when it cannot be ruled out: an anonymous domain, or no domain at all and unresolved imports."""
+        """``None`` for an unmatched pair whose property has an anonymous domain, or no domain and unresolved imports.
+
+        ``False`` is about what was provided: an unresolved import could still declare the pair.
+        """
         if prop in self._named(cls):
             return True
         if prop in self._unreadable or (self._imports_unresolved and prop not in self._domains):

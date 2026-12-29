@@ -664,6 +664,29 @@ def _declared_class_entity_rate(scan: _Scan, declared_classes: set[URIRef]) -> f
     return extras.ratio(len(entities), len(scan.typed_subjects))
 
 
+def declared_model(
+    ontology: Graph, options: ProfileOptions, exclusions: Exclusions, shapes: Graph | None
+) -> extras.DeclaredProperties:
+    """What the model declares per class, for ``graph.class_property_coverage``.
+
+    It depends on the ontology, the shapes and the scope options, never on the data, so one serves every profile of
+    the parts of a dataset.
+    """
+    classes, properties = _declared_terms(ontology)
+    named = {} if shapes is None else properties_by_target_class(shapes)
+    # A shape may name a property the ontology only deprecates, without declaring it.
+    deprecated = _deprecated(ontology, classes | properties | set().union(*named.values()))
+    hidden = {URIRef(term) for term in options.abstract_terms}
+    if not options.include_deprecated:
+        hidden |= deprecated
+    return extras.DeclaredProperties(
+        ontology,
+        named,
+        listable=lambda term: term != RDF.type and not exclusions.excludes(term) and term not in hidden,
+        imports_unresolved=bool(unresolved_imports(ontology)),
+    )
+
+
 def profile_population(  # noqa: PLR0913
     ontology: Graph,
     data: Graph,
@@ -689,6 +712,32 @@ def profile_population(  # noqa: PLR0913
     ``graph.class_property_coverage``. The ``shapes`` section is not computed here, and ``options.shapes_path`` is not
     read.
     """
+    return profile_with_model(
+        ontology,
+        data,
+        context=context,
+        include_deprecated=include_deprecated,
+        include_terms=include_terms,
+        reasoning=reasoning,
+        options=options,
+        model=None,
+        shapes=shapes,
+    )
+
+
+def profile_with_model(  # noqa: PLR0913
+    ontology: Graph,
+    data: Graph,
+    *,
+    context: ObservationContext | None,
+    options: ProfileOptions | None,
+    model: extras.DeclaredProperties | None,
+    shapes: Graph | None = None,
+    include_deprecated: bool = False,
+    include_terms: bool = True,
+    reasoning: Mode = "asserted",
+) -> PopulationProfile:
+    """:func:`profile_population`, reusing a :func:`declared_model`; ``shapes`` is read only without one."""
     opts = _resolve_options(
         options, include_deprecated=include_deprecated, include_terms=include_terms, reasoning=reasoning
     )
@@ -723,12 +772,8 @@ def profile_population(  # noqa: PLR0913
     )
     inventory = _term_inventory(env)
     used = extras.predicates_by_subject(data)
-    model = extras.DeclaredProperties(
-        ontology,
-        {} if shapes is None else properties_by_target_class(shapes),
-        listable=lambda term: term != RDF.type and not ctx.exclusions.excludes(term) and term not in skipped_classes,
-        imports_unresolved=bool(unresolved_imports(ontology)),
-    )
+    if model is None:
+        model = declared_model(ontology, opts, ctx.exclusions, shapes)
     limit = opts.terms_limit
     page = inventory[opts.terms_offset : None if limit is None else opts.terms_offset + limit]
 
