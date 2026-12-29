@@ -10,6 +10,9 @@ nothing here tests named graphs as a publisher wrote them (the [LOV dump](lov-du
 Measured with a local merge of the pending 0.4.0 branches, commit `5a98c97bf209266762685e380eb76dfd03e94b9c` (not a
 commit of `main`; some keys below do not exist in 0.3.0), Python 3.13.7, rdflib 7.6.0, pyshacl 0.40.2.
 
+That commit is not in the repository. It merges, on `main` at `56d5b5f`, the commits `a5b5048` (#115), `91d72f3` (#116),
+`777df07` (#125), `c942c11` (#124), `346522d` (#130) and `822d81d` (#128).
+
 ## Inputs
 
 None of these files is stored here. All were fetched on 2026-12-29. The portals regenerate their catalogues, and
