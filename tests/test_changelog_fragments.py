@@ -39,6 +39,18 @@ def test_a_directory_is_an_error(tmp_path: Path) -> None:
         fragments.load(tmp_path)
 
 
+def test_a_symbolic_link_is_refused(tmp_path: Path) -> None:
+    # A link could publish the text of a file outside the folder, and releasing would delete only the link.
+    (tmp_path / ".changelog.d").mkdir()
+    (tmp_path / "elsewhere").write_text("- not an entry\n")
+    try:
+        (tmp_path / ".changelog.d" / "x.added.md").symlink_to(tmp_path / "elsewhere")
+    except OSError:
+        pytest.skip("this account cannot create symbolic links")
+    with pytest.raises(ValueError, match="symbolic link"):
+        fragments.load(tmp_path)
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -85,6 +97,11 @@ def test_text_outside_the_list_item_is_refused(tmp_path: Path, text: str) -> Non
 )
 def test_a_hand_written_entry_is_found_wherever_it_hides(changelog: str) -> None:
     assert "- x" in fragments.unreleased_entries(changelog)
+
+
+@pytest.mark.parametrize("bullet", ["*", "+"])
+def test_any_bullet_above_the_first_section_is_found(bullet: str) -> None:
+    assert fragments.unreleased_entries(f"# Changelog\n\n{bullet} x\n\n## [Unreleased]\n") == f"{bullet} x"
 
 
 def test_every_problem_is_reported_at_once(tmp_path: Path) -> None:

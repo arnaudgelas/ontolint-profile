@@ -163,13 +163,14 @@ missing, that would succeed. Until all of this is applied, issue #21 stays open.
      [`.changelog.d/`](../.changelog.d/README.md);
    - deletes those files.
 
-   It stops if `.changelog.d/` holds an untracked or misnamed file or one whose text is already released, or if
+   It stops if `.changelog.d/` holds an untracked or misnamed file or one whose text is already in a final release, or if
    `[Unreleased]` holds an entry.
 4. Run `uv sync --reinstall-package ontolint-profile`. The version is dynamic, so an editable install keeps the
    old one in its metadata until reinstalled, and `tests/test_release.py` would fail until then. A fresh install, as
    in CI, is not affected.
 5. Review `git diff`. Parallel pull requests cannot see each other's entries, so merge duplicates and remove
-   claims that a later change made untrue. Nothing requires a pull request to add an entry, so also read
+   claims that a later change made untrue. The script only recognises an already released entry when its text is
+   unchanged, so look for reworded repeats too. Nothing requires a pull request to add an entry, so also read
    `git log` since the previous tag for a change that has none. The release page is generated from this section, and an empty or
    undated section blocks the release.
 6. Commit and merge to `main` through your normal review: `git commit -am "chore: release X.Y.Z"`.
@@ -182,7 +183,7 @@ missing, that would succeed. Until all of this is applied, issue #21 stays open.
 
 The bump script only produces final versions. For a pre-release, edit `_version.py` and `CHANGELOG.md` by hand, and
 leave the files in `.changelog.d/` for the final release. To cut that release, first set `_version.py` back to the
-last final version (the script does not read a pre-release version) and move the new section above the pre-release.
+last final version and commit that (the script reads neither a pre-release version nor a dirty tree), then move the new section above the pre-release.
 
 Pre-releases use PEP 440 suffixes in both the version and the tag (`1.0.0rc1`, tag `v1.0.0rc1`) and are marked as
 pre-releases on GitHub.

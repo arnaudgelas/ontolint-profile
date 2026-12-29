@@ -52,6 +52,8 @@ def _read(path: Path) -> str:
 
 def _problem(path: Path) -> str | None:
     """Why ``path`` is not a usable fragment, or ``None``."""
+    if path.is_symlink():
+        return "is a symbolic link; write the entry in the file itself"
     if not path.is_file() or NAME.fullmatch(path.name) is None:
         return f"not named <name>.<category>.md (lower case; category one of {', '.join(CATEGORIES)})"
     try:
@@ -102,6 +104,6 @@ def render(fragments: Sequence[Fragment]) -> list[str]:
 def unreleased_entries(changelog: str) -> str:
     """What was written by hand where it would never be released: under [Unreleased], or above every section."""
     intro = re.split(r"^## ", changelog, maxsplit=1, flags=re.M)[0]
-    stray = [line for line in intro.splitlines() if line.startswith(("- ", "### "))]
+    stray = [line for line in intro.splitlines() if line.startswith(("- ", "* ", "+ ", "### "))]
     stray += [match["body"].replace(POINTER, "").strip() for match in _UNRELEASED.finditer(changelog)]
     return "\n".join(filter(None, stray))

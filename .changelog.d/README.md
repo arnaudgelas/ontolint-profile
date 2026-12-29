@@ -16,7 +16,7 @@ A change that needs two categories gets two files.
 
 ## Content
 
-The markdown list item exactly as it should appear in the changelog. Indent continuation lines and
+The markdown list item (or items, each starting with `- `) exactly as it should appear in the changelog. Indent continuation lines and
 sub-items by at least two spaces. Do not use headings. Start a breaking change with `**Breaking ...**` and say how to migrate.
 
 ```markdown
@@ -29,4 +29,5 @@ A test checks the names and the content, so a mistake fails the pull request ins
 ## Release
 
 `scripts/bump_version.py` assembles these files into the new section of `CHANGELOG.md` and deletes them.
-`--dry-run` shows the section, your uncommitted file included, without writing anything. See `docs/releasing.md`.
+`uv run python scripts/bump_version.py patch --dry-run` shows the section without writing anything. It includes a
+new file that is not committed yet, but stops if a tracked file has uncommitted changes. See `docs/releasing.md`.

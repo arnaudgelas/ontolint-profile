@@ -203,6 +203,27 @@ def test_an_entry_that_was_already_released_stops_the_release(repo: Path) -> Non
     assert _git(repo, "status", "--porcelain") == ""
 
 
+@pytest.mark.parametrize("suffix", ["a1", "b2", "rc1"])
+def test_an_entry_listed_under_a_pre_release_still_goes_into_the_final_release(repo: Path, suffix: str) -> None:
+    # docs/releasing.md: a pre-release section is written by hand and the files stay for the final release.
+    pre = f"## [0.2.0{suffix}] - 2026-02-02\n\n### Fixed\n\n- repair it\n\n"
+    (repo / "CHANGELOG.md").write_text(CHANGELOG.replace("## [0.1.0]", f"{pre}## [0.1.0]", 1), encoding="utf-8")
+    _git(repo, "add", ".")
+    _commit(repo, "chore: pre-release")
+    plan = bump.apply(repo, "minor", today=TODAY)
+    assert "- repair it" in release_check.release_notes(plan.files[repo / "CHANGELOG.md"], "0.2.0")
+
+
+def test_a_final_release_below_a_pre_release_still_counts_as_released(repo: Path) -> None:
+    pre = "## [0.2.0rc1] - 2026-02-02\n\n- something else\n\n"
+    (repo / "CHANGELOG.md").write_text(CHANGELOG.replace("## [0.1.0]", f"{pre}## [0.1.0]", 1), encoding="utf-8")
+    (repo / ".changelog.d" / "again.added.md").write_text("- the old thing\n")
+    _git(repo, "add", ".")
+    _commit(repo, "docs: came back")
+    with pytest.raises(bump.BumpError, match=r"again\.added\.md"):
+        bump.apply(repo, "minor", today=TODAY)
+
+
 def test_a_preview_includes_an_uncommitted_entry(repo: Path) -> None:
     (repo / ".changelog.d" / "mine.added.md").write_text("- not committed yet\n")
     assert "- not committed yet" in bump.apply(repo, "patch", today=TODAY, dry_run=True).section

@@ -35,6 +35,10 @@ VERSION_LINE = re.compile(r'^__version__ = "([^"]+)"$', re.MULTILINE)
 VERSION_FILE = Path("src/ontolint_profile/_version.py")
 RELEASE_HEADING = re.compile(r"^## \[\d+\.\d+\.\d+\]", re.MULTILINE)
 LINK_DEFINITION = re.compile(r"^\[\d+\.\d+\.\d+\]: ", re.MULTILINE)
+# A pre-release section is written by hand and leaves the files in place for the final release.
+PRERELEASE_SECTION = re.compile(
+    r"^## \[\d+\.\d+\.\d+(?:a|b|rc)\d+\].*?(?=^## |^\[\d+\.\d+\.\d+[^\]\n]*\]:\s|\Z)", re.M | re.S
+)
 CHANGELOG_HEADER = "# Changelog\n\nAll notable changes to ontolint-profile, assembled from `.changelog.d/`.\n"
 
 Version = tuple[int, int, int]
@@ -145,9 +149,12 @@ def build_changelog(
     if changelog_fragments.unreleased_entries(existing):
         raise BumpError("CHANGELOG.md has entries under [Unreleased]; move them to files in .changelog.d/")
     # A stacked branch that is squash-merged after a release brings back files that release had consumed.
-    released = [f.path.name for f in fragments if f"\n{f.text}\n" in f"\n{existing}\n"]
+    # Verbatim only, so an entry that was reworded in CHANGELOG.md is not recognised.
+    finals = f"\n{PRERELEASE_SECTION.sub('', existing)}\n"
+    released = [f.path.name for f in fragments if f"\n{f.text}\n" in finals]
     if released:
-        raise BumpError(f"already in CHANGELOG.md, delete these files: {', '.join(released)}")
+        names = ", ".join(released)
+        raise BumpError(f"already in CHANGELOG.md, delete these files (or reword, if the change is new): {names}")
     return _insert_link(_insert_section(existing, section), definition), section
 
 
