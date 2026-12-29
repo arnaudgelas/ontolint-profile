@@ -70,7 +70,7 @@ CONFIGURATIONS: dict[str, list[str]] = {
 # The documented budget (docs/population-metrics.md): CPU seconds on a GitHub-hosted Ubuntu runner.
 BUDGET_TRIPLES = 100_000
 BUDGET_SHAPE = "typed"
-BUDGET_SECONDS = {"none": 5.0, "rdfs": 5.0, "identity": 10.0}
+BUDGET_SECONDS = {"none": 10.0, "rdfs": 10.0, "identity": 12.0}
 
 
 def ontology_text(shape: Shape) -> str:

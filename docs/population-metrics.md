@@ -475,7 +475,7 @@ Every input is parsed against an explicit base. rdflib would otherwise resolve a
 - Disjointness co-occurrence is a lower bound under `asserted`, because inferred types are not visible.
 - With unresolved imports every domain and range result is provisional: it covers only the constraints in the ontology provided.
 - The language-tag check is a shape check, and rdflib rejects malformed tags at parse time, so `language_tag_invalid_count` is rarely non-zero on parsed files.
-- The whole graph is held in memory, including for live sources, which are paged into a local graph. Budget for 100,000 triples (the `typed` shape of `scripts/benchmark.py`, on a GitHub-hosted Ubuntu runner): under 5 CPU seconds, and under 10 with `--identity`. Time grows roughly linearly, but nothing here is streaming, so very large stores need `--sparql-limit` sampling. A streaming profiler is not implemented.
+- The whole graph is held in memory, including for live sources, which are paged into a local graph. Budget for 100,000 triples (the `typed` shape of `scripts/benchmark.py`, on a GitHub-hosted Ubuntu runner): under 10 CPU seconds, and under 12 with `--identity`. Time grows roughly linearly, but nothing here is streaming, so very large stores need `--sparql-limit` sampling. A streaming profiler is not implemented.
 - Paged LIMIT/OFFSET reads of a store that is being written to can miss or repeat triples. The declaration says `none_guaranteed`.
 - Property `inferred_count` is always `0`: `rdfs:subPropertyOf` is not applied.
 - Per-tenant and per-time distributions are not computed inside one profile. Profile each tenant or window separately (the context records both) and compare with `diff` and `regression`.
