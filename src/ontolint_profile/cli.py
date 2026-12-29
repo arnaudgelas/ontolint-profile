@@ -114,7 +114,10 @@ def _add_output_arguments(population: argparse.ArgumentParser) -> None:
         "--distribution-limit",
         type=int,
         default=DEFAULT_DISTRIBUTION_LIMIT,
-        help="entries kept in each capped list (types, namespaces, degree by class, authorities, rejection reasons)",
+        help=(
+            "entries kept in each capped list (types, namespaces, degree by class, edge signatures, authorities, "
+            "rejection reasons)"
+        ),
     )
     group.add_argument(
         "--terms-offset", type=int, default=0, help="skip this many terms of the stable-ordered inventory"

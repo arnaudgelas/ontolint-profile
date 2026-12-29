@@ -49,7 +49,6 @@ _PROPERTY_TYPES = frozenset(
         OWL.ReflexiveProperty,
     }
 )
-_XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
 
 
 # Relative IRIs must resolve the same way on every machine and from every directory. With no base, rdflib would
@@ -208,11 +207,9 @@ class _PropertyStats:
             self.resources += 1
 
     def _add_literal(self, literal: Literal) -> None:
+        self.datatypes[extras.datatype_of(literal)] += 1
         if literal.language:
-            self.datatypes[str(RDF.langString)] += 1
             self.languages[literal.language] += 1
-        else:  # RDF 1.1: a plain literal is xsd:string
-            self.datatypes[str(literal.datatype) if literal.datatype else _XSD_STRING] += 1
 
     @property
     def assertions(self) -> int:
@@ -728,6 +725,7 @@ def profile_population(  # noqa: PLR0913
             "degree_by_class": extras.degree_by_class(
                 data, scan.out_degree, scan.in_degree, types, opts.distribution_limit
             ),
+            "edge_signatures": extras.edge_signatures(data, types, opts.distribution_limit),
             **_graph_extras(data, ctx, inferred, excluded_triples),
         },
         terms=page if opts.include_terms else (),

@@ -57,6 +57,13 @@ def _data() -> Graph:
     g.add((EX.alice, EX.address, box))
     g.add((box, EX.city, Literal("Paris")))
     g.add((box, EX.zip, Literal("75001")))
+    # Typed and untyped blank nodes at both ends, and a multi-typed entity, for the class-by-class sections.
+    office = BNode()
+    g.add((office, RDF.type, EX.Org))
+    g.add((office, RDF.type, EX.Unused))
+    g.add((EX.bob, EX.address, office))
+    g.add((office, EX.near, box))
+    g.add((box, EX.near, BNode()))
     return g
 
 
