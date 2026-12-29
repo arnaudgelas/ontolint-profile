@@ -1,0 +1,143 @@
+"""Lexical spaces of XSD 1.1 datatypes that rdflib does not check, or checks wrongly.
+
+The rules are transcribed from the productions and regular expressions of XML Schema 1.1 Part 2
+(https://www.w3.org/TR/xmlschema11-2/); the section of each datatype is named beside its rule. For the datatypes listed
+here they replace rdflib's ``ill_typed`` flag in both directions: rdflib 7.6.0 accepts ``"2020-01-01 00:00:00"`` as an
+``xsd:dateTime`` and rejects the valid ``"24:00:00"`` as an ``xsd:time`` and ``"-0044-03-15"`` as an ``xsd:date``.
+
+``whiteSpace`` is ``collapse`` for every datatype here, so XML whitespace (space, tab, line feed, carriage return)
+around a value is removed before the text is judged.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+
+from rdflib import XSD
+
+_NS = str(XSD)
+_XML_SPACE = " \t\n\r"
+
+# Date and time fragments, XSD 1.1 Part 2 sections 3.3.7 to 3.3.14. ASCII digits only.
+_YEAR = r"-?(?:[1-9][0-9]{3,}|0[0-9]{3})"
+_MONTH = r"(?:0[1-9]|1[0-2])"
+_DAY = r"(?:0[1-9]|[12][0-9]|3[01])"
+_TIME = r"(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?|24:00:00(?:\.0+)?)"
+_TZ = r"(?:Z|[+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00))"
+
+# Durations, section 3.3.6.2. The section states the language as regular expressions, which want a digit on both sides
+# of a decimal point in the seconds, as XSD 1.0 did. Its production [11] would also admit ``1.S`` and ``.5S`` through a
+# generic numeral; the regular expressions are followed, so those stay invalid, as rdflib already had them.
+_SECONDS = r"[0-9]+(?:\.[0-9]+)?S"
+_YEAR_MONTH = r"(?:[0-9]+Y(?:[0-9]+M)?|[0-9]+M)"
+_TIME_PART = rf"T(?:[0-9]+H(?:[0-9]+M)?(?:{_SECONDS})?|[0-9]+M(?:{_SECONDS})?|{_SECONDS})"
+_DAY_TIME = rf"(?:[0-9]+D(?:{_TIME_PART})?|{_TIME_PART})"
+
+_PATTERNS: dict[str, re.Pattern[str]] = {
+    _NS + name: re.compile(pattern)
+    for name, pattern in {
+        "gYear": rf"{_YEAR}{_TZ}?",
+        "gYearMonth": rf"{_YEAR}-{_MONTH}{_TZ}?",
+        "gMonth": rf"--{_MONTH}{_TZ}?",
+        "gDay": rf"---{_DAY}{_TZ}?",
+        "time": rf"{_TIME}{_TZ}?",
+        "duration": rf"-?P(?:{_YEAR_MONTH}(?:{_DAY_TIME})?|{_DAY_TIME})",
+        # sections 3.4.26 and 3.4.27
+        "yearMonthDuration": rf"-?P{_YEAR_MONTH}",
+        "dayTimeDuration": rf"-?P{_DAY_TIME}",
+    }.items()
+}
+
+# Datatypes with a day of the month, which must also exist in that month ("Day-of-month Representations").
+_CALENDAR: dict[str, re.Pattern[str]] = {
+    _NS + name: re.compile(pattern)
+    for name, pattern in {
+        "date": rf"(?P<year>{_YEAR})-(?P<month>{_MONTH})-(?P<day>{_DAY}){_TZ}?",
+        "dateTime": rf"(?P<year>{_YEAR})-(?P<month>{_MONTH})-(?P<day>{_DAY})T{_TIME}{_TZ}?",
+        # section 3.4.28: the time zone is required
+        "dateTimeStamp": rf"(?P<year>{_YEAR})-(?P<month>{_MONTH})-(?P<day>{_DAY})T{_TIME}{_TZ}",
+        "gMonthDay": rf"--(?P<month>{_MONTH})-(?P<day>{_DAY}){_TZ}?",
+    }.items()
+}
+_DAYS_IN_MONTH = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+_FEBRUARY = 2
+
+
+def _calendar(match: re.Match[str]) -> bool:
+    month, day = int(match["month"]), int(match["day"])
+    if day > _DAYS_IN_MONTH[month - 1]:
+        return False
+    year = match.groupdict().get("year")
+    if year is None or month != _FEBRUARY or day < _DAYS_IN_MONTH[1]:
+        return True
+    # 10000 is a multiple of 400, so the last four digits decide, whatever the sign and however long the year.
+    last = int(year[-4:])
+    return last % 4 == 0 and (last % 100 != 0 or last % 400 == 0)
+
+
+# base64Binary, section 3.3.16.2. Collapsing whitespace leaves single spaces, which the grammar allows between any two
+# characters, so whitespace is removed and the rest is checked: groups of four, padding only at the end, and the last
+# character before the padding must have its unused bits zero (productions [36] and [38]).
+_BASE64 = re.compile(r"[A-Za-z0-9+/]*(?:(?<=[AEIMQUYcgkosw048])=|(?<=[AQgw])==)?")
+
+
+# hexBinary, section 3.3.15.2: pairs of hex digits. Counted rather than matched pair by pair, which would cost memory on
+# a large value.
+_HEX = re.compile(r"[0-9a-fA-F]*")
+
+
+def _hex(text: str) -> bool:
+    return len(text) % 2 == 0 and _HEX.fullmatch(text) is not None
+
+
+def _base64(text: str) -> bool:
+    # Only XML whitespace: str.split() would also drop a no-break space or a form feed.
+    packed = re.sub(f"[{_XML_SPACE}]+", "", text)
+    return len(packed) % 4 == 0 and _BASE64.fullmatch(packed) is not None
+
+
+def _pattern(datatype: str) -> Callable[[str], bool]:
+    pattern = _PATTERNS[datatype]
+    return lambda text: pattern.fullmatch(text) is not None
+
+
+def _dated(datatype: str) -> Callable[[str], bool]:
+    pattern = _CALENDAR[datatype]
+
+    def check(text: str) -> bool:
+        match = pattern.fullmatch(text)
+        return match is not None and _calendar(match)
+
+    return check
+
+
+_CHECKS: dict[str, Callable[[str], bool]] = {
+    **{datatype: _pattern(datatype) for datatype in _PATTERNS},
+    **{datatype: _dated(datatype) for datatype in _CALENDAR},
+    _NS + "hexBinary": _hex,
+    _NS + "base64Binary": _base64,
+}
+
+# What rdflib's normalization writes although it is outside the lexical space: any zero duration becomes "P0D", also
+# for xsd:yearMonthDuration. In a graph the caller parsed it cannot be told from the author's own text.
+_WRITTEN_BY_RDFLIB = frozenset({(_NS + "yearMonthDuration", "P0D")})
+
+
+def is_checked(datatype: str) -> bool:
+    """True when :func:`lexical_validity` judges this datatype."""
+    return datatype in _CHECKS
+
+
+def lexical_validity(datatype: str, text: str, *, exact: bool) -> bool | None:
+    """Whether ``text`` is in the lexical space of ``datatype``; ``None`` for a datatype this module does not check.
+
+    ``exact`` is as for :func:`ontolint_profile.xsd.is_ill_typed`: whether the text is the author's own.
+    """
+    check = _CHECKS.get(datatype)
+    if check is None:
+        return None
+    collapsed = text.strip(_XML_SPACE)
+    if not exact and (datatype, collapsed) in _WRITTEN_BY_RDFLIB:
+        return True
+    return check(collapsed)

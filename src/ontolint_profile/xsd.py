@@ -33,6 +33,8 @@ from decimal import Decimal
 import rdflib
 from rdflib import RDF, RDFS, XSD, Literal, URIRef
 
+from ._lexical import lexical_validity
+
 XSD_NS = str(XSD)
 XSD_STRING = str(XSD.string)
 LANG_STRING = str(RDF.langString)
@@ -134,23 +136,6 @@ _FLOAT_LEXICAL_NORMALIZED = re.compile(rf"(?:{_FLOAT_NUMBER}|[+-]?(?:INF|inf)|Na
 _FLOAT_TYPES = frozenset({XSD_NS + "float", XSD_NS + "double"})
 _BOOLEAN = XSD_NS + "boolean"
 _BOOLEAN_LEXICAL = frozenset({"true", "false", "0", "1"})
-_PADDED_LEXICAL_TYPES = frozenset(
-    XSD_NS + name
-    for name in ("date", "time", "dateTime", "duration", "dayTimeDuration", "yearMonthDuration", "hexBinary")
-)
-
-
-# rdflib uses the general duration parser for both XML Schema duration restrictions.
-# Their lexical spaces are defined by XSD 1.1 Part 2, sections 3.4.26 and 3.4.27:
-# https://www.w3.org/TR/xmlschema11-2/#yearMonthDuration and https://www.w3.org/TR/xmlschema11-2/#dayTimeDuration
-_PADDED_DURATION_SUBTYPES = {
-    XSD_NS + "dayTimeDuration": re.compile(
-        r"-?P(?=[0-9T])(?:[0-9]+D)?(?:T(?=[0-9])(?:[0-9]+H)?(?:[0-9]+M)?(?:[0-9]+(?:\.[0-9]+)?S)?)?"
-    ),
-    XSD_NS + "yearMonthDuration": re.compile(r"-?P(?:[0-9]+Y(?:[0-9]+M)?|[0-9]+M)"),
-}
-
-
 # ``rdflib.NORMALIZE_LITERALS`` is process-global and read each time a Literal is built, so it is switched under a lock
 # and restored on exit. The lock serializes this package's own parses; it cannot stop other threads of the host program
 # from building literals un-normalized while a parse is running (see :func:`exact_lexical_forms`).
@@ -205,8 +190,9 @@ def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
     the XSD lexical space is also checked here, because rdflib accepts what Python's number parsers accept
     (``"NaN"``, ``"1e3"``, ``"1_000"``, non-ASCII digits), none of which is a valid ``xsd:decimal``. The same goes for
     ``xsd:float`` and ``xsd:double``, where Python also takes ``"1_0"``, ``"Inf"`` and ``"Infinity"`` (the XSD
-    spellings are ``INF``, ``-INF`` and ``NaN``). A datatype rdflib cannot check (``ill_typed`` is ``None``) is not
-    called ill-typed: unknown is not invalid.
+    spellings are ``INF``, ``-INF`` and ``NaN``). The date, time, duration and binary datatypes are judged by their
+    XSD 1.1 rules alone (``_lexical``): rdflib's flag is wrong for them in both directions. A datatype rdflib
+    cannot check (``ill_typed`` is ``None``) is not called ill-typed: unknown is not invalid.
 
     ``exact`` says where the text came from, and has no default so that no caller can forget to decide. It is true when
     the literal was parsed inside :func:`exact_lexical_forms`, i.e. the text is the author's own: lower-case ``inf`` and
@@ -214,9 +200,10 @@ def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
     forms while parsing (``"1e3"^^xsd:decimal`` became ``"1000"``, ``INF``, ``NaN`` and ``"1e400"`` became ``"inf"`` and
     ``"nan"``), the original is gone, and the spellings rdflib itself writes must not be reported as invalid.
     """
-    if lit.language is not None:
-        return False
-    datatype = literal_datatype(lit)
+    datatype = literal_datatype(lit)  # a tagged literal is rdf:langString, which no rule below judges
+    # Temporal and binary datatypes: the XSD rule decides, not rdflib's flag (issue #46).
+    if (valid := lexical_validity(datatype, str(lit), exact=exact)) is not None:
+        return not valid
     if datatype == _BOOLEAN:
         # rdflib does not collapse whitespace for booleans, so its flag cannot be used on a padded spelling. It can on a
         # bare one, and must be: a normalizing parse rewrites "yes", "abc" and " true " to "false" and keeps only the
@@ -225,16 +212,7 @@ def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
         collapsed = text.strip(" \t\n\r")
         return collapsed not in _BOOLEAN_LEXICAL or (collapsed == text and lit.ill_typed is True)
     if lit.ill_typed is True:
-        text = str(lit)
-        stripped = text.strip(" \t\n\r")
-        restriction = _PADDED_DURATION_SUBTYPES.get(datatype)
-        # rdflib keeps failed input text even when normalization was requested. Recheck just the spelling.
-        return (
-            datatype not in _PADDED_LEXICAL_TYPES
-            or stripped == text
-            or (restriction is not None and restriction.fullmatch(stripped) is None)
-            or Literal(stripped, datatype=lit.datatype, normalize=False).ill_typed is not False
-        )
+        return True
     if datatype in _FLOAT_TYPES:
         pattern = _FLOAT_LEXICAL if exact else _FLOAT_LEXICAL_NORMALIZED
         return pattern.fullmatch(str(lit).strip(" \t\n\r")) is None
