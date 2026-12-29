@@ -108,3 +108,12 @@ def test_a_provenance_section_without_the_count_reconciles_with_it_unknown() -> 
     # reconcile_manifest is public and may be handed a saved, older provenance section.
     rows = reconcile_manifest({"sources": {"s": {"triples_generated": 1}}}, {"sources": {"s": {"triples": 1}}})
     assert (rows["s"]["relation"], rows["s"][KEY]) == ("matches", None)
+
+
+def test_sources_with_different_triples_are_each_counted_against_their_own_union() -> None:
+    other = ("https://e.test/g3", "https://e.test/g4")
+    trig = f"<{G1}> {{ e:a e:p e:o }} <{G2}> {{ e:a e:p e:o }} " + " ".join(
+        f"<{g}> {{ e:b e:p e:o . e:c e:p e:o }}" for g in other
+    )
+    sources = _sources(_parse(trig), one=[G1, G2], two=list(other))
+    assert [sources[name][KEY] for name in ("one", "two")] == [1, 2]
