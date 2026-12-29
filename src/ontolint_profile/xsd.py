@@ -30,9 +30,8 @@ import re
 import threading
 from collections.abc import Generator
 from contextlib import contextmanager
-from decimal import Decimal
+from decimal import MAX_EMAX, MAX_PREC, MIN_EMIN, Context, Decimal, Inexact, localcontext
 from fractions import Fraction
-from math import gcd
 
 import rdflib
 from rdflib import OWL, RDF, RDFS, XSD, Literal, URIRef
@@ -281,18 +280,22 @@ def _from_plain_literal(lit: Literal) -> Literal:
 
 def _rational_in(lit: Literal, range_: str) -> bool:
     """Whether the value of a well-formed ``owl:rational`` is in the value space of the XSD datatype ``range_``."""
-    # Through Decimal, because int() refuses strings of thousands of digits.
+    decimals = (_DECIMAL, XSD_NS + "anyAtomicType", XSD_NS + "anySimpleType")
+    if range_ not in INT_BOUNDS and range_ not in decimals:
+        return False
+    # All in Decimal: int() refuses thousands of digits, and int arithmetic (converting, gcd) is quadratic in them.
     top, _, bottom = str(lit).partition("/")  # no "/" only for a whole Fraction that rdflib wrote
-    numerator, denominator = int(Decimal(top)), int(Decimal(bottom or "1"))
-    divisor = gcd(numerator, denominator)
-    numerator, denominator = numerator // divisor, denominator // divisor
-    if denominator == 1 and range_ in INT_BOUNDS:
-        low, high = INT_BOUNDS[range_]
-        return (low is None or numerator >= low) and (high is None or numerator <= high)
-    # An xsd:decimal is a fraction over a power of ten: the denominator's only primes are 2 and 5, and neither can
-    # occur more often than the denominator has bits.
-    terminates = pow(10, denominator.bit_length(), denominator) == 0
-    return terminates and range_ in (_DECIMAL, XSD_NS + "anyAtomicType", XSD_NS + "anySimpleType")
+    with localcontext(Context(prec=MAX_PREC, Emax=MAX_EMAX, Emin=MIN_EMIN, traps=[Inexact])):
+        numerator, denominator = Decimal(top), Decimal(bottom or "1")
+        if range_ in INT_BOUNDS:
+            if numerator % denominator:
+                return False
+            value = numerator // denominator
+            low, high = INT_BOUNDS[range_]
+            return (low is None or value >= low) and (high is None or value <= high)
+        # An xsd:decimal is a fraction over a power of ten. Neither 2 nor 5 can occur in the denominator more than four
+        # times per digit of it, so if any power of ten makes the division exact, this one does.
+        return not numerator.scaleb(4 * len(denominator.as_tuple().digits)) % denominator
 
 
 def satisfies_range(lit: Literal, range_: URIRef, *, exact: bool) -> bool:
