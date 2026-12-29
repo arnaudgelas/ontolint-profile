@@ -13,9 +13,10 @@ Two notions are kept apart because they answer different questions:
   value space of the range. Inside the decimal family the value space is shared, so ``"3"^^xsd:integer`` satisfies
   a range of ``xsd:int`` (3 is an ``xsd:int`` value) and ``"-3"^^xsd:integer`` does not satisfy
   ``xsd:nonNegativeInteger``.
-  Outside the decimal family only derivation is used: a value-based test for strings, durations or dates is not
-  implemented, so for example ``"abc"`` (an ``xsd:string``) is not accepted for a range of ``xsd:token`` even though
-  that value is a valid token.
+  The other shared value spaces are tested the same way: the string family (``"abc"``, an ``xsd:string``, is an
+  ``xsd:token`` value; ``" a "`` is not), ``xsd:dateTimeStamp`` (an ``xsd:dateTime`` with a time zone) and the two
+  duration subtypes (``"P1Y"``, an ``xsd:duration``, is an ``xsd:yearMonthDuration`` value). Primitive datatypes have
+  disjoint value spaces: a string is not an ``xsd:anyURI``, nor a ``float`` a ``decimal``.
 
 An ill-typed literal (a lexical form outside its datatype's lexical space, such as ``"abc"^^xsd:integer`` or
 ``"300"^^xsd:unsignedByte``) has no value in the datatype's value space, so it satisfies no datatype range other than
@@ -33,7 +34,13 @@ from decimal import Decimal
 import rdflib
 from rdflib import RDF, RDFS, XSD, Literal, URIRef
 
-from ._lexical import lexical_validity
+from ._lexical import (
+    is_duration_value_of,
+    is_string_datatype,
+    is_string_value_of,
+    lexical_validity,
+    string_value,
+)
 
 XSD_NS = str(XSD)
 XSD_STRING = str(XSD.string)
@@ -245,6 +252,15 @@ def _value_in_integer_range(lit: Literal, datatype: str, range_: str) -> bool:
     return (low is None or value >= low) and (high is None or value <= high)
 
 
+def _value_in_other_range(lit: Literal, datatype: str, range_: str, *, exact: bool) -> bool:
+    """Value tests outside the decimal family: the string family, ``dateTimeStamp`` and the two duration subtypes."""
+    if is_string_datatype(range_):
+        return is_string_datatype(datatype) and is_string_value_of(string_value(datatype, str(lit)), range_)
+    if range_ == XSD_NS + "dateTimeStamp":
+        return derives_from(datatype, XSD_NS + "dateTime") and lexical_validity(range_, str(lit), exact=exact) is True
+    return derives_from(datatype, XSD_NS + "duration") and is_duration_value_of(str(lit), range_)
+
+
 def satisfies_range(lit: Literal, range_: URIRef, *, exact: bool) -> bool:
     """Whether a literal's value is in the value space of the datatype ``range_`` (see the module docstring).
 
@@ -255,4 +271,8 @@ def satisfies_range(lit: Literal, range_: URIRef, *, exact: bool) -> bool:
     if is_ill_typed(lit, exact=exact):
         return False
     datatype, target = literal_datatype(lit), str(range_)
-    return derives_from(datatype, target) or _value_in_integer_range(lit, datatype, target)
+    return (
+        derives_from(datatype, target)
+        or _value_in_integer_range(lit, datatype, target)
+        or _value_in_other_range(lit, datatype, target, exact=exact)
+    )

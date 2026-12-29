@@ -158,6 +158,70 @@ def has_no_lexical_rule(datatype: str) -> bool:
     return datatype in _NO_LEXICAL_RULE
 
 
+# The string family: what whitespace processing does (whiteSpace facet: preserve, replace or collapse) and, below
+# ``token``, the pattern of the value space. Sections 3.3.1 and 3.4.1 to 3.4.11.
+_STRING_FAMILY = tuple(
+    _NS + name
+    for name in (
+        "string",
+        "normalizedString",
+        "token",
+        "language",
+        "NMTOKEN",
+        "Name",
+        "NCName",
+        "ID",
+        "IDREF",
+        "ENTITY",
+    )
+)
+_DURATION_PARTS = re.compile(r"-?P([0-9]+Y)?([0-9]+M)?(?P<day_time>.*)")
+
+
+def string_value(datatype: str, text: str) -> str:
+    """The value of a valid literal of a string datatype: ``text`` after that datatype's whitespace processing."""
+    if datatype == _NS + "string":
+        return text
+    replaced = text.translate(str.maketrans("\t\n\r", "   "))
+    if datatype == _NS + "normalizedString":
+        return replaced
+    return " ".join(part for part in replaced.split(" ") if part)
+
+
+def is_string_value_of(value: str, datatype: str) -> bool:
+    """Whether the string ``value``, taken as it is, is in the value space of the string datatype ``datatype``."""
+    if datatype == _NS + "string":
+        return True
+    if any(character in value for character in "\t\n\r"):
+        return False
+    if datatype == _NS + "normalizedString":
+        return True
+    if datatype == _NS + "token":
+        return value == string_value(datatype, value)
+    return _CHECKS[datatype](value)
+
+
+def is_string_datatype(datatype: str) -> bool:
+    """True for ``xsd:string`` and the atomic datatypes derived from it."""
+    return datatype in _STRING_FAMILY
+
+
+def is_duration_value_of(text: str, datatype: str) -> bool:
+    """Whether a valid ``xsd:duration`` lexical form denotes a value of ``datatype``.
+
+    A duration value is a number of months and a number of seconds. ``yearMonthDuration`` holds those with no seconds,
+    ``dayTimeDuration`` those with no months, so the zero duration is in both (sections 3.4.26 and 3.4.27).
+    """
+    match = _DURATION_PARTS.fullmatch(text.strip(_XML_SPACE))
+    if match is None:
+        return False
+    if datatype == _NS + "yearMonthDuration":
+        return not re.search("[1-9]", match["day_time"])
+    if datatype == _NS + "dayTimeDuration":
+        return not re.search("[1-9]", f"{match[1]}{match[2]}")
+    return False
+
+
 def lexical_validity(datatype: str, text: str, *, exact: bool) -> bool | None:
     """Whether ``text`` is in the lexical space of ``datatype``; ``None`` for a datatype this module does not check.
 
