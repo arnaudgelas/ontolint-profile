@@ -459,7 +459,7 @@ def predicates_per_entity(
 ) -> dict[str, Any]:
     """How many distinct predicates a subject uses: all, per class, untyped, and typed ones in no listed class."""
     ranked = _ranked_classes(types)
-    listed: set[Node] = set().union(*(group for _, group in ranked[:limit]))
+    listed: set[Node] = set(chain.from_iterable(group for _, group in ranked[:limit]))
 
     def summary(nodes: Iterable[Node]) -> dict[str, Any]:
         return summarize(len(used[node]) for node in nodes)
@@ -510,7 +510,7 @@ class DeclaredProperties:
         found = self._cache.get(cls)
         if found is None:
             classes = {cls, OWL.Thing, RDFS.Resource} | self._ancestors.get(cls, frozenset())
-            found = self._cache[cls] = set().union(*(self._by_class.get(c, set()) for c in classes))
+            found = self._cache[cls] = set(chain.from_iterable(self._by_class.get(c, ()) for c in classes))
         return found
 
     def candidates(self, cls: URIRef) -> set[URIRef]:
@@ -547,7 +547,7 @@ def class_property_coverage(
     ranked = _ranked_classes(types)
     rows = ranked[:limit]
     holders: Counter[URIRef] = Counter()
-    for node in set().union(*(group for _, group in rows)):
+    for node in set(chain.from_iterable(group for _, group in rows)):
         holders.update(used[node])
     candidates = set(holders).union(*(model.candidates(cls) for cls, _ in rows))
     columns = sorted(candidates, key=lambda prop: (-holders[prop], str(prop)))[:limit]
