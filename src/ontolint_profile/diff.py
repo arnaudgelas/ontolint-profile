@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from statistics import median
-from typing import Any
+from typing import Any, TypeGuard
 
 # ``input_inference`` is implied by ``data_status`` and ``reasoning`` together; it is gated on its own as well so
 # that a profile whose fields disagree, or a future status that maps two declarations to one label, is still refused.
@@ -30,14 +30,19 @@ _UNRECORDED_DISTRIBUTION_LIMIT = 10
 _NO_ENTITY_SETS = "profiles carry aggregate counts, not entity sets or per-entity timestamps"
 
 
+def _is_mapping(value: object) -> TypeGuard[Mapping[str, Any]]:
+    """``isinstance(value, Mapping)`` for a parsed profile, whose keys are strings."""
+    return isinstance(value, Mapping)
+
+
 def _ctx(profile: Mapping[str, Any]) -> Mapping[str, Any]:
     value = profile.get("context")
-    return value if isinstance(value, Mapping) else {}
+    return value if _is_mapping(value) else {}
 
 
 def _digest(profile: Mapping[str, Any], key: str) -> Any:
     info = _ctx(profile).get(key)
-    return info.get("digest") if isinstance(info, Mapping) else None
+    return info.get("digest") if _is_mapping(info) else None
 
 
 def check_comparable(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
@@ -67,7 +72,7 @@ def check_comparable(before: Mapping[str, Any], after: Mapping[str, Any]) -> dic
 def _term_selection_reasons(before: object, after: object) -> set[str]:
     """Explain a known policy change without printing an unbounded list of IRIs."""
     reasons: set[str] = set()
-    if isinstance(before, Mapping) and isinstance(after, Mapping):
+    if _is_mapping(before) and _is_mapping(after):
         old_flag, new_flag = before.get("include_deprecated"), after.get("include_deprecated")
         if isinstance(old_flag, bool) and isinstance(new_flag, bool) and old_flag != new_flag:
             reasons.add("term_selection.include_deprecated differs")
@@ -139,7 +144,7 @@ def _rate(before: Any, after: Any) -> dict[str, Any]:
 
 def _get(mapping: Any, *path: str) -> Any:
     for key in path:
-        if not isinstance(mapping, Mapping):
+        if not _is_mapping(mapping):
             return None
         mapping = mapping.get(key)
     return mapping
@@ -151,7 +156,7 @@ def _inventory_complete(profile: Mapping[str, Any]) -> bool:
     A profile without a page descriptor (an older or hand-built one) is assumed complete.
     """
     page = profile.get("terms_page")
-    if not isinstance(page, Mapping):
+    if not _is_mapping(page):
         return True
     return page.get("returned") == page.get("total")
 
@@ -174,11 +179,7 @@ TermKey = tuple[str, str]
 
 
 def _records(profile: Mapping[str, Any]) -> dict[TermKey, Mapping[str, Any]]:
-    return {
-        (str(r.get("kind")), str(r["term"])): r
-        for r in profile.get("terms", ())
-        if isinstance(r, Mapping) and "term" in r
-    }
+    return {(str(r.get("kind")), str(r["term"])): r for r in profile.get("terms", ()) if _is_mapping(r) and "term" in r}
 
 
 def _iris(keys: Iterable[TermKey]) -> list[str]:
@@ -278,8 +279,8 @@ def _terms(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any
 def _distribution_drift(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
     changed: dict[str, Any] = {}
     for prop in sorted(set(before) | set(after)):
-        b = before.get(prop) or {}
-        a = after.get(prop) or {}
+        b: Mapping[str, Any] = before.get(prop) or {}
+        a: Mapping[str, Any] = after.get(prop) or {}
         counts = {k: _change(int(b.get(k, 0)), int(a.get(k, 0))) for k in sorted(set(b) | set(a))}
         counts = {k: {"before": c["before"], "after": c["after"], "delta": c["delta"]} for k, c in counts.items()}
         if any(c["delta"] for c in counts.values()):
@@ -293,9 +294,9 @@ def _distribution_drift(before: Mapping[str, Any], after: Mapping[str, Any]) -> 
 
 def _literal_distributions(profile: Mapping[str, Any]) -> dict[str, Mapping[str, Any]] | None:
     by_property = _get(profile, "semantic", "literals", "by_property")
-    if not isinstance(by_property, Mapping):
+    if not _is_mapping(by_property):
         return None
-    return {p: v.get("datatype_distribution", {}) for p, v in by_property.items() if isinstance(v, Mapping)}
+    return {p: v.get("datatype_distribution", {}) for p, v in by_property.items() if _is_mapping(v)}
 
 
 _NOT_EVALUABLE: dict[str, Any] = {"status": "not_evaluable"}
@@ -309,7 +310,7 @@ def _provenance_sources(profile: Mapping[str, Any]) -> Mapping[str, Mapping[str,
     sources = _get(profile, "provenance", "sources")
     if not isinstance(sources, Mapping):
         return None
-    return {str(k): v for k, v in sources.items() if isinstance(v, Mapping)}  # pyright: ignore[reportUnknownVariableType]
+    return {str(k): v for k, v in sources.items() if _is_mapping(v)}  # pyright: ignore[reportUnknownVariableType]
 
 
 def _triple_shares(sources: Mapping[str, Mapping[str, Any]]) -> dict[str, float | None]:

@@ -90,7 +90,7 @@ def test_the_command_line_option_reaches_terms_and_identity(tmp_path: Path, caps
 
 def _warnings(before: int | None, after: int | None) -> list[str]:
     ontology, data = _graphs()
-    profiles = []
+    profiles: list[dict[str, Any]] = []
     for limit in (before, after):
         profile = profile_population(ontology, data, options=ProfileOptions(distribution_limit=limit or 10)).as_dict()
         if limit is None:

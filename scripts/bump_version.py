@@ -27,6 +27,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Any, cast
 
 import changelog_fragments
 
@@ -82,6 +83,11 @@ def _pyproject(root: Path) -> dict[str, object]:
         raise BumpError(f"cannot read pyproject.toml: {error}") from error
 
 
+def _table(value: object) -> dict[str, Any]:
+    """``value`` if it is a TOML table, else an empty one."""
+    return cast("dict[str, Any]", value) if isinstance(value, dict) else {}
+
+
 def read_version(root: Path) -> Version:
     """The version in ``_version.py``; ``pyproject.toml`` must take it from there, not repeat it."""
     project = _pyproject(root).get("project")
@@ -96,8 +102,7 @@ def read_version(root: Path) -> Version:
 def repository_url(root: Path) -> str:
     """The project homepage from ``[project.urls]``, used to build the changelog link definitions."""
     project = _pyproject(root).get("project")
-    urls = project.get("urls") if isinstance(project, dict) else None
-    homepage = urls.get("Homepage") if isinstance(urls, dict) else None
+    homepage = _table(_table(project).get("urls")).get("Homepage")
     if not isinstance(homepage, str) or not homepage.startswith("https://"):
         raise BumpError("pyproject.toml needs an https [project.urls] Homepage to build the changelog links")
     return homepage.rstrip("/")
@@ -220,7 +225,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--no-changelog", action="store_true", help="leave CHANGELOG.md alone")
     args = parser.parse_args(argv)
     if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(errors="replace")  # an entry may hold characters a Windows pipe cannot encode
+        # An entry may hold characters a Windows pipe cannot encode. typeshed leaves the buffer type of stdout open.
+        sys.stdout.reconfigure(errors="replace")  # pyright: ignore[reportUnknownMemberType]
     root = Path(__file__).resolve().parent.parent
     try:
         plan = apply(root, args.version, dry_run=args.dry_run, changelog=not args.no_changelog)

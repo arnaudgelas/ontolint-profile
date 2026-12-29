@@ -24,7 +24,7 @@ _WORD = re.compile(r"\basserted\b", re.IGNORECASE)
 
 
 def _rows() -> list[tuple[str, list[str]]]:
-    rows = []
+    rows: list[tuple[str, list[str]]] = []
     for line in CATALOG.read_text(encoding="utf-8").splitlines():
         if line.startswith("| `"):
             cells = [cell.strip() for cell in line.strip().strip("|").split("|")]

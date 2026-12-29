@@ -42,7 +42,7 @@ def test_the_profile_does_not_depend_on_the_working_directory(tmp_path: Path, mo
     here, elsewhere = tmp_path / "here", tmp_path / "elsewhere" / "deeper"
     here.mkdir()
     elsewhere.mkdir(parents=True)
-    results = []
+    results: list[Any] = []
     for cwd in (here, elsewhere):
         monkeypatch.chdir(cwd)
         results.append(profile_files(onto, data, observed_at=None)["terms"])
@@ -83,7 +83,7 @@ def test_context_says_which_base_was_used_and_whether_it_was_supplied(tmp_path: 
 def test_a_supplied_base_resolves_relative_references(tmp_path: Path, name: str, content: str) -> None:
     onto, data = _files(tmp_path, content, name)
     out = profile_files(onto, data, options=ProfileOptions(data_base_iri="https://w3.test/dir/"))
-    namespaces = {n["namespace"] for t in out["terms"] for n in t.get("object_namespaces") or []}
+    namespaces: set[str] = {n["namespace"] for t in out["terms"] for n in t.get("object_namespaces") or []}
     assert all(not ns.startswith(PLACEHOLDER_BASE) for ns in namespaces)
     assert any(ns.startswith("https://w3.test/dir/") for ns in namespaces)
 
@@ -131,7 +131,7 @@ def test_text_report_tells_the_reader_what_to_do(tmp_path: Path, capsys: pytest.
 
 def test_the_cwd_is_really_irrelevant_to_the_cli_too(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     onto, data = _files(tmp_path, RELATIVE_TTL)
-    outputs = []
+    outputs: list[Any] = []
     previous = Path.cwd()
     try:
         for sub in ("a", "b/c"):

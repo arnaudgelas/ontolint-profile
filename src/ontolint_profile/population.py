@@ -181,7 +181,7 @@ def _ratio(numerator: int, denominator: int) -> float | None:
 
 
 def _deprecated(ontology: Graph, terms: set[URIRef]) -> set[URIRef]:
-    flagged = set()
+    flagged: set[URIRef] = set()
     for term in terms:
         value = ontology.value(term, OWL.deprecated)
         if isinstance(value, Literal) and value.toPython() is True:

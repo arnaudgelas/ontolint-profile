@@ -105,7 +105,7 @@ _PARAMETERS = tuple(
 
 @contextmanager
 def _quiet_logging() -> Generator[None]:
-    saved = []
+    saved: list[tuple[logging.Logger, int, bool, bool]] = []
     for name in _LOGGERS:
         log = logging.getLogger(name)
         saved.append((log, log.level, log.disabled, log.propagate))
