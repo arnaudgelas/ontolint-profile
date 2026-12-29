@@ -5,7 +5,7 @@ Each data triple whose predicate (``rdf:type`` excluded) has ``rdfs:domain`` /
 
 ``compatible``, ``incompatible``, ``unknown`` (node absent from ``types``),
 ``not_applicable`` (no constraint declared) or ``not_evaluable`` (a constraint is a
-blank node, restriction or union that cannot be evaluated here).
+blank node, restriction, union or defined datatype that cannot be evaluated here).
 
 Semantics:
 
@@ -23,8 +23,10 @@ Semantics:
   and an ill-typed literal satisfies none. Plain literal = ``xsd:string``,
   language-tagged = ``rdf:langString``. ``rdfs:Literal`` and ``rdfs:Resource`` accept
   any literal (``owl:Thing`` does not). A range the ontology declares ``a rdfs:Datatype`` outside those namespaces
-  is satisfied only by a literal of exactly that datatype (its definition and facets are not read). Resources never
-  satisfy a datatype range; literals never satisfy a class range and, having no types, are never ``unknown``.
+  is satisfied by a literal of exactly that datatype. Its definition (facets, ``owl:equivalentClass``) is not
+  interpreted, so where it has one, a well-formed literal of another datatype is ``not_evaluable``; without one it is
+  ``incompatible``. Resources never satisfy a datatype range; literals never satisfy a class range and, having no
+  types, are never ``unknown``.
 * Rates use ``applicable`` (compatible + incompatible + unknown + not_evaluable) as
   denominator and are ``None`` when it is zero. ``unknown`` is never merged into
   ``incompatible``.
@@ -40,7 +42,7 @@ from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 from rdflib.namespace import OWL
 from rdflib.term import Node
 
-from .xsd import satisfies_range
+from .xsd import is_ill_typed, satisfies_range
 
 MAX_VIOLATIONS = 100
 _STATES = (
@@ -64,13 +66,33 @@ def _is_datatype(uri: URIRef) -> bool:
     return str(uri).startswith(_XSD) or uri in (RDF.langString, RDF.XMLLiteral, RDF.HTML, RDF.JSON, RDFS.Literal)
 
 
-def _check_literal(constraint: URIRef, lit: Literal, is_range: bool, is_datatype: bool, *, exact: bool) -> str:
+def _defined_datatypes(ontology: Graph, declared: frozenset[URIRef]) -> frozenset[URIRef]:
+    """Datatypes the ontology defines in terms of something else, a definition this module does not interpret.
+
+    A name is such a datatype when it has ``owl:onDatatype`` or ``owl:datatypeComplementOf``, or is equivalent to one
+    that does, to a declared or built-in datatype, or (being declared a datatype itself) to anything at all.
+    """
+    direct = {s for p in (OWL.onDatatype, OWL.datatypeComplementOf) for s in ontology.subjects(p)}
+    data_ranges = direct | set(ontology.subjects(RDF.type, RDFS.Datatype))  # blank data ranges included
+    defined = {node for node in direct if isinstance(node, URIRef)}
+    for left, right in ontology.subject_objects(OWL.equivalentClass):
+        for name, other in ((left, right), (right, left)):
+            known = other in data_ranges or (isinstance(other, URIRef) and _is_datatype(other))
+            if isinstance(name, URIRef) and not _is_datatype(name) and (known or name in declared):
+                defined.add(name)
+    return frozenset(defined)
+
+
+def _check_literal(  # noqa: PLR0913
+    constraint: URIRef, lit: Literal, is_range: bool, is_datatype: bool, *, is_defined: bool, exact: bool
+) -> str:
     if not is_range:
         return "incompatible"
     # In RDFS every literal value is a resource; owl:Thing holds individuals only.
     if constraint == RDFS.Resource or (is_datatype and satisfies_range(lit, constraint, exact=exact)):
         return "compatible"
-    return "incompatible"
+    # An ill-typed literal has no value, so no definition can admit it.
+    return "not_evaluable" if is_defined and not is_ill_typed(lit, exact=exact) else "incompatible"
 
 
 def _check_one(  # noqa: PLR0913
@@ -80,11 +102,12 @@ def _check_one(  # noqa: PLR0913
     is_range: bool,
     datatypes: frozenset[URIRef] = frozenset(),
     *,
+    defined: frozenset[URIRef] = frozenset(),
     exact: bool,
 ) -> str:
-    is_datatype = _is_datatype(constraint) or constraint in datatypes
+    is_datatype = _is_datatype(constraint) or constraint in datatypes or constraint in defined
     if isinstance(node, Literal):
-        return _check_literal(constraint, node, is_range, is_datatype, exact=exact)
+        return _check_literal(constraint, node, is_range, is_datatype, is_defined=constraint in defined, exact=exact)
     if is_range and is_datatype:
         return "incompatible"
     if constraint in _ANY_RESOURCE:
@@ -112,11 +135,14 @@ def _classify(  # noqa: PLR0913
     is_range: bool,
     datatypes: frozenset[URIRef] = frozenset(),
     *,
+    defined: frozenset[URIRef] = frozenset(),
     exact: bool,
 ) -> str:
     """The state of a node against a non-empty list of constraints."""
     results = {
-        _check_one(c, node, types, is_range, datatypes, exact=exact) if isinstance(c, URIRef) else "not_evaluable"
+        _check_one(c, node, types, is_range, datatypes, defined=defined, exact=exact)
+        if isinstance(c, URIRef)
+        else "not_evaluable"
         for c in constraints
     }
     for state in ("incompatible", "not_evaluable", "unknown"):
@@ -169,6 +195,8 @@ def evaluate_domain_range(
         ranges[p].append(o)
     datatypes = frozenset(d for d in ontology.subjects(RDF.type, RDFS.Datatype) if isinstance(d, URIRef))
 
+    defined = _defined_datatypes(ontology, datatypes)
+
     totals = {"domain": _empty(), "range": _empty()}
     per_prop: dict[str, dict[str, dict[str, int]]] = {}
     violations: list[tuple[str, str, str, str]] = []
@@ -182,7 +210,10 @@ def evaluate_domain_range(
             if not constraints:
                 state = _UNRESOLVED if imports_unresolved else "not_applicable"
             else:
-                state = _classify(constraints, node, types, side == "range", datatypes, exact=exact_lexical_forms)
+                is_range = side == "range"
+                state = _classify(
+                    constraints, node, types, is_range, datatypes, defined=defined, exact=exact_lexical_forms
+                )
             totals[side][state] += 1
             props[side][state] += 1
             if state == "incompatible":

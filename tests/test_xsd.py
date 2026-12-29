@@ -115,7 +115,7 @@ def test_satisfied_ranges(literal: Literal, range_: URIRef) -> None:
         (Literal(3), XSD.double),  # float and double value spaces are separate from decimal
         (Literal("3"), XSD.integer),  # a plain string is not a number
         (Literal("x", lang="en"), XSD.string),
-        (Literal("abc"), XSD.token),  # value-based tests outside the decimal family are not implemented
+        (Literal(" abc"), XSD.token),  # a leading space: not a token value
         (_lit("2026-01-01", XSD.date), XSD.dateTime),
         (_lit("true", XSD.boolean), XSD.integer),
     ],
