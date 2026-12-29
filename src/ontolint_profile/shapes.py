@@ -289,25 +289,25 @@ def _all_targets(
     does not run (``not_run``): those nodes were never checked against it.
     """
     off = {s for s, state in states.items() if state == "off"}
+    children = {s: [c for c in shapes.objects(s, SH.property) if c in states] for s in states}
 
-    def resolve(s: Node, stack: frozenset[Node], blocked: set[Node], memo: dict[Node, set[Node]]) -> set[Node]:
-        if s in memo:
-            return memo[s]
-        out = set(own.get(s, ()))
-        for parent in shapes.subjects(SH.property, s):
-            if parent not in stack and parent not in blocked and parent != s:
-                for focus in resolve(parent, stack | {s}, blocked, memo):
-                    out |= values(parent, focus)
-        if not stack:
-            memo[s] = out
-        return out
+    def closure(blocked: set[Node]) -> dict[Node, set[Node]]:
+        # A least fixed point, not a walk of the paths to each shape: with recursive shapes such a walk depends on
+        # the order shapes are visited in, which changes from run to run.
+        found = {s: set(own.get(s, ())) for s in states}
+        todo = [(s, f) for s, nodes in found.items() for f in nodes]
+        while todo:
+            shape, focus = todo.pop()
+            if shape in blocked:
+                continue
+            for child in children[shape]:
+                new = values(shape, focus) - found[child]
+                found[child] |= new
+                todo.extend((child, node) for node in new)
+        return found
 
-    declared: dict[Node, set[Node]] = {}
-    checked: dict[Node, set[Node]] = {}
-    return {
-        s: resolve(s, frozenset(), off, declared) if s in not_run else resolve(s, frozenset(), off | not_run, checked)
-        for s in states
-    }
+    declared, checked = closure(off), closure(off | not_run)
+    return {s: declared[s] if s in not_run else checked[s] for s in states}
 
 
 def _list_members(shapes: Graph, head: Node) -> list[Node]:
@@ -546,6 +546,8 @@ def _attribute(
     A result belongs to its source shape and to each shape above it (through ``sh:property``) that handed the focus
     node down; an ancestor gets as many copies as its own evaluations produced.
     """
+    if not results:
+        return {}, []  # nothing to trace: spare the walk, which keeps a set of starting nodes per node reached
     everywhere = routes.walk({s: {t: (1, {t}) for t in routes.own[s]} for s in routes.children})
     copies: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
     for r in results:

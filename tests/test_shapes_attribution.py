@@ -276,3 +276,26 @@ def test_a_result_that_cannot_be_traced_is_put_on_every_shape_above_it(monkeypat
     r = run(_SHARED, "ex:a a ex:C . ex:b a ex:D ; ex:p 1 .")
     assert (shape(r, "A")["status"], shape(r, "B")["status"]) == ("observed_invalid", "observed_invalid")
     assert numbers(r["graph"]) == (2, 1, 1)
+
+
+@pytest.mark.filterwarnings("ignore::pyshacl.errors.ShapeRecursionWarning")
+def test_focus_nodes_of_mutually_recursive_shapes_do_not_depend_on_visiting_order() -> None:
+    # a walk that remembered what it found for one shape while looking for another gave counts that changed per run
+    r = run(
+        "ex:S sh:targetNode ex:a ; sh:property ex:A . ex:A sh:path ex:p ; sh:property ex:B . "
+        "ex:B sh:path ex:q ; sh:property ex:A .",
+        "ex:a ex:p ex:b . ex:b ex:q ex:c . ex:c ex:p ex:d . ex:d ex:q ex:e .",
+    )
+    assert shape(r, "A")["target_node_count"] == 3  # a, c, e
+    assert shape(r, "B")["target_node_count"] == 2  # b, d
+
+
+@pytest.mark.filterwarnings("ignore::pyshacl.errors.ShapeRecursionWarning")
+def test_a_shape_that_is_its_own_property_shape_counts_the_nodes_it_hands_itself() -> None:
+    # its results are on those nodes: left out of its focus nodes, it read invalid with no violating node
+    r = run(
+        "ex:S sh:targetNode ex:a ; sh:property ex:P . ex:P sh:path ex:p ; sh:property ex:P, ex:M . "
+        "ex:M sh:path ex:ok ; sh:minCount 1 .",
+        "ex:a ex:p ex:b ; ex:ok 1 . ex:b ex:p ex:c .",
+    )
+    assert numbers(shape(r, "P")) == (3, 2, 2)  # a, b, c; b and c lack ex:ok
