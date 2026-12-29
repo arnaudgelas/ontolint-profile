@@ -6,11 +6,12 @@ Every pass is near-linear in the number of triples.
 
 from __future__ import annotations
 
+import heapq
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from rdflib import RDF, RDFS, Graph, Literal, URIRef
+from rdflib import RDF, RDFS, XSD, BNode, Graph, Literal, URIRef
 from rdflib.namespace import OWL
 from rdflib.term import Node
 
@@ -66,6 +67,13 @@ def connected_components(data: Graph) -> dict[str, Any]:
         "largest_size": max(values) if values else None,
         "size_distribution": summarize(values),
     }
+
+
+def datatype_of(literal: Literal) -> str:
+    """The datatype a literal is counted under: ``rdf:langString`` when language-tagged, ``xsd:string`` when plain."""
+    if literal.language:
+        return str(RDF.langString)
+    return str(literal.datatype or XSD.string)  # RDF 1.1: a plain literal is xsd:string
 
 
 def namespace_of(iri: str) -> str:
@@ -297,4 +305,72 @@ def degree_by_class(
         "untyped": summaries(untyped),
         "other": summaries(nodes - untyped - listed),
         "truncated": len(ranked) > limit,
+    }
+
+
+# (kind, class IRI or "", datatype IRI or "") of one end of an edge. "" sorts first and is reported as null.
+_End = tuple[str, str, str]
+
+
+def _ends(node: Node, types: Mapping[Node, frozenset[URIRef]]) -> tuple[_End, ...]:
+    """What one end of an edge counts as: each of its classes, else its literal datatype, else untyped."""
+    if isinstance(node, Literal):
+        return (("literal", "", datatype_of(node)),)
+    classes = types.get(node)
+    if classes:
+        return tuple(("class", str(cls), "") for cls in classes)
+    return (("blank_node" if isinstance(node, BNode) else "untyped", "", ""),)
+
+
+def edge_signatures(data: Graph, types: Mapping[Node, frozenset[URIRef]], limit: int) -> dict[str, Any]:
+    """Assertions per (source class, predicate, target class), ``rdf:type`` edges left out.
+
+    A source is a class or ``untyped`` (blank nodes included); a target is a class, ``literal`` with its datatype,
+    ``blank_node`` (a blank node with no IRI class) or ``untyped``. A multi-typed end counts once for each class, so
+    counts can sum to more than the assertions.
+
+    Triples are grouped by their two type sets before the class pairs are expanded, so the cost is one pass over the
+    triples plus, for each distinct (type set, predicate, type set), the product of the two set sizes. Memory holds
+    every distinct signature, which is why only ``limit`` of them are returned.
+    """
+    ends: dict[Node, tuple[_End, ...]] = {}
+
+    def ends_of(node: Node) -> tuple[_End, ...]:
+        found = ends.get(node)
+        if found is None:
+            found = ends[node] = _ends(node, types)
+        return found
+
+    grouped: Counter[tuple[tuple[_End, ...], str, tuple[_End, ...]]] = Counter()
+    for subject, predicate, obj in data:
+        if predicate == RDF.type or not isinstance(predicate, URIRef):
+            continue
+        sources = ends_of(subject)
+        if sources[0][0] == "blank_node":
+            sources = (("untyped", "", ""),)
+        grouped[sources, str(predicate), ends_of(obj)] += 1
+
+    counts: Counter[tuple[str, str, str, str, str, str]] = Counter()
+    for (sources, iri, targets), count in grouped.items():
+        for source_kind, source_class, _ in sources:
+            for target_kind, target_class, datatype in targets:
+                counts[source_kind, source_class, iri, target_kind, target_class, datatype] += count
+
+    top = heapq.nsmallest(limit, counts.items(), key=lambda item: (-item[1], item[0]))
+    return {
+        "signatures": [
+            {
+                "source_kind": source_kind,
+                "source_class": source_class or None,
+                "predicate": predicate,
+                "target_kind": target_kind,
+                "target_class": target_class or None,
+                "target_datatype": datatype or None,
+                "count": count,
+            }
+            for (source_kind, source_class, predicate, target_kind, target_class, datatype), count in top
+        ],
+        "other": sum(counts.values()) - sum(count for _, count in top),
+        "distinct_signature_count": len(counts),
+        "truncated": len(counts) > len(top),
     }
