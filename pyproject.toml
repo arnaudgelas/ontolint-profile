@@ -143,5 +143,4 @@ typeCheckingMode = "strict"
 reportPrivateUsage = false
 reportUnknownArgumentType = false
 reportUnknownMemberType = false
-reportUnknownParameterType = false
 reportUnknownVariableType = false

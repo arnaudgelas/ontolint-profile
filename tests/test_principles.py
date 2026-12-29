@@ -1,6 +1,7 @@
 """Doc principles as executable checks: no score, no silent conversions, JSON-safe."""
 
 import json
+from collections.abc import Iterator
 from typing import Any
 
 from rdflib import RDF, Literal
@@ -12,7 +13,7 @@ from tests.conftest import EX, graph
 FORBIDDEN_KEYS = {"score", "quality", "quality_score", "grade", "health", "rating"}
 
 
-def _walk_keys(value: Any):
+def _walk_keys(value: Any) -> Iterator[Any]:
     if isinstance(value, dict):
         for k, v in value.items():
             yield k
