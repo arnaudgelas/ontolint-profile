@@ -15,7 +15,7 @@ from typing import Any
 from rdflib import RDF, RDFS, Graph, Literal, URIRef
 from rdflib.term import Node
 
-from ._lexical import is_checked
+from ._lexical import has_no_lexical_rule, is_checked
 from .stats import summarize
 from .xsd import INT_BOUNDS, LANG_STRING, XSD_NS, XSD_STRING, derives_from, is_ill_typed, literal_datatype
 
@@ -196,7 +196,8 @@ def _metrics(items: list[tuple[str, str, Literal]], *, exact: bool) -> dict[str,
         # rdflib quirk: ill_typed is None both for unknown datatypes and for many well-typed
         # literals (e.g. "3"^^xsd:integer), so a parsed value also proves evaluability. A datatype
         # checked here (xsd.is_ill_typed) is evaluable whether or not rdflib knows it (e.g. xsd:gYear).
-        if not is_checked(dt) and lit.ill_typed is None and lit.value is None:
+        # xsd:anyURI, xsd:normalizedString and xsd:token convert, but there is nothing to check (issue #69).
+        if has_no_lexical_rule(dt) or (not is_checked(dt) and lit.ill_typed is None and lit.value is None):
             unevaluable += 1
             continue
         evaluable += 1
@@ -234,9 +235,10 @@ def profile_literals(
     """Profile the literals of ``data``: graph-level metrics, ``by_property`` and datatype mixing.
 
     Invalid means the lexical form is outside the datatype's lexical space (``xsd.is_ill_typed``). Datatypes that
-    neither this package nor rdflib can validate are counted in ``unevaluable_datatype_count`` and never as
-    invalid. Plain and language-tagged literals are string-like and always evaluable. Language tag checks are
-    shape-only, not registry validation. ``language_coverage_rate`` = tagged / string-like (denominator reported).
+    neither this package nor rdflib can validate, and those with nothing to check (``anyURI``, ``normalizedString``,
+    ``token``), are counted in ``unevaluable_datatype_count`` and never as invalid. Plain and language-tagged literals
+    are string-like and always evaluable. Language tag checks are shape-only, not registry validation.
+    ``language_coverage_rate`` = tagged / string-like (denominator reported).
 
     Additive metrics: ``numeric_range`` (XSD integer-family value-space violations, lexical
     form checked here, not via rdflib), ``timezone_consistency`` (lexical, dateTime /

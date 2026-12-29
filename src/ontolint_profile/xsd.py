@@ -190,8 +190,8 @@ def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
     the XSD lexical space is also checked here, because rdflib accepts what Python's number parsers accept
     (``"NaN"``, ``"1e3"``, ``"1_000"``, non-ASCII digits), none of which is a valid ``xsd:decimal``. The same goes for
     ``xsd:float`` and ``xsd:double``, where Python also takes ``"1_0"``, ``"Inf"`` and ``"Infinity"`` (the XSD
-    spellings are ``INF``, ``-INF`` and ``NaN``). The date, time, duration and binary datatypes are judged by their
-    XSD 1.1 rules alone (``_lexical``): rdflib's flag is wrong for them in both directions. A datatype rdflib
+    spellings are ``INF``, ``-INF`` and ``NaN``). The date, time, duration, binary, language and name datatypes are
+    judged by their XSD 1.1 rules alone (``_lexical``): rdflib's flag is missing or wrong for them. A datatype rdflib
     cannot check (``ill_typed`` is ``None``) is not called ill-typed: unknown is not invalid.
 
     ``exact`` says where the text came from, and has no default so that no caller can forget to decide. It is true when
@@ -201,7 +201,7 @@ def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
     ``"nan"``), the original is gone, and the spellings rdflib itself writes must not be reported as invalid.
     """
     datatype = literal_datatype(lit)  # a tagged literal is rdf:langString, which no rule below judges
-    # Temporal and binary datatypes: the XSD rule decides, not rdflib's flag (issue #46).
+    # Temporal, binary and string-derived datatypes: the XSD rule decides, not rdflib's flag (issues #46 and #69).
     if (valid := lexical_validity(datatype, str(lit), exact=exact)) is not None:
         return not valid
     if datatype == _BOOLEAN:
