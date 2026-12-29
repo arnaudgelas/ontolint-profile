@@ -31,6 +31,7 @@ import threading
 from collections.abc import Generator
 from contextlib import contextmanager
 from decimal import Decimal
+from fractions import Fraction
 from math import gcd
 
 import rdflib
@@ -192,6 +193,15 @@ def derives_from(datatype: str, base: str) -> bool:
     return False
 
 
+def _built_from_integral_fraction(lit: Literal) -> bool:
+    """Whether rdflib built this ``owl:rational`` from a whole ``fractions.Fraction``.
+
+    It then writes ``"3"`` for ``Fraction(3, 1)``, which is not a lexical form of ``owl:rational``. rdflib does not
+    convert the text of this datatype, so ``"3"`` read from a document holds no ``Fraction`` and stays invalid.
+    """
+    return isinstance(lit.value, Fraction) and lit.value.denominator == 1 and str(lit).removeprefix("-").isdigit()
+
+
 def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
     """True only when the lexical form is known to be outside its datatype's lexical space.
 
@@ -212,7 +222,7 @@ def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
     datatype = literal_datatype(lit)  # a tagged literal is rdf:langString, which no rule below judges
     # Temporal, binary and string-derived datatypes: the XSD rule decides, not rdflib's flag (issues #46 and #69).
     if (valid := lexical_validity(datatype, str(lit), exact=exact)) is not None:
-        return not valid
+        return not (valid or (not exact and datatype == str(OWL.rational) and _built_from_integral_fraction(lit)))
     if datatype == _BOOLEAN:
         # rdflib does not collapse whitespace for booleans, so its flag cannot be used on a padded spelling. It can on a
         # bare one, and must be: a normalizing parse rewrites "yes", "abc" and " true " to "false" and keeps only the
@@ -272,7 +282,8 @@ def _from_plain_literal(lit: Literal) -> Literal:
 def _rational_in(lit: Literal, range_: str) -> bool:
     """Whether the value of a well-formed ``owl:rational`` is in the value space of the XSD datatype ``range_``."""
     # Through Decimal, because int() refuses strings of thousands of digits.
-    numerator, denominator = (int(Decimal(part)) for part in str(lit).split("/"))
+    top, _, bottom = str(lit).partition("/")  # no "/" only for a whole Fraction that rdflib wrote
+    numerator, denominator = int(Decimal(top)), int(Decimal(bottom or "1"))
     divisor = gcd(numerator, denominator)
     numerator, denominator = numerator // divisor, denominator // divisor
     if denominator == 1 and range_ in INT_BOUNDS:

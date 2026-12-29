@@ -6,14 +6,15 @@ Value spaces follow XML Schema 1.1 Part 2: the string datatypes derive from ``st
 
 from __future__ import annotations
 
+from fractions import Fraction
 from typing import Any
 
 import pytest
-from rdflib import XSD, Graph, Literal
+from rdflib import OWL, XSD, Graph, Literal, URIRef
 
 from ontolint_profile.datatypes import profile_literals
 from ontolint_profile.domain_range import evaluate_domain_range
-from ontolint_profile.xsd import exact_lexical_forms, satisfies_range
+from ontolint_profile.xsd import exact_lexical_forms, is_ill_typed, satisfies_range
 
 PREFIXES = (
     "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
@@ -424,3 +425,28 @@ def test_a_long_chain_of_definitions_carries_the_base_to_its_start() -> None:
     ontology = chain + "e:D400 a rdfs:Datatype ; owl:onDatatype xsd:integer . e:p rdfs:range e:D0 ."
     assert _range_verdict(ontology, '"twenty"') == "incompatible"
     assert _range_verdict(ontology, "1") == "not_evaluable"
+
+
+@pytest.mark.parametrize(("value", "range_"), [(3, OWL.rational), (3, OWL.real), (-7, XSD.integer), (0, XSD.byte)])
+def test_a_whole_fraction_built_in_code_is_a_value(value: int, range_: URIRef) -> None:
+    # rdflib writes "3", not "3/1", for Fraction(3, 1).
+    literal = Literal(Fraction(value))
+    assert literal.datatype == OWL.rational
+    assert satisfies_range(literal, range_, exact=False)
+    assert not satisfies_range(literal, XSD.string, exact=False)
+    data = Graph()
+    data.add((URIRef("https://e.test/s"), URIRef("https://e.test/p"), literal))
+    assert profile_literals(data)["invalid_lexical_form_count"] == 0
+
+
+@pytest.mark.parametrize("exact", [True, False])
+def test_a_whole_number_read_from_a_document_is_still_not_an_owl_rational(*, exact: bool) -> None:
+    turtle = '<https://e.test/s> <https://e.test/p> "3"^^<http://www.w3.org/2002/07/owl#rational> .'
+    if exact:
+        with exact_lexical_forms():
+            data = Graph().parse(data=turtle, format="turtle")
+    else:
+        data = Graph().parse(data=turtle, format="turtle")
+    literal = next(iter(data.objects()))
+    assert isinstance(literal, Literal)
+    assert is_ill_typed(literal, exact=exact)
