@@ -137,7 +137,7 @@ def test_whole_files_with_different_names_are_not_warned_about_identity(tmp_path
 @pytest.mark.parametrize(("first", "second"), [(A, B), (A, None)])
 def test_two_live_profiles_of_different_named_graphs_are_warned(tmp_path: Path, first: str, second: str | None) -> None:
     profile = _profile(tmp_path, f"{PREFIX}e:a e:p e:o .\n", "d.ttl")
-    pair = []
+    pair: list[dict[str, Any]] = []
     for name in (first, second):
         context = {**profile["context"], "snapshot": {"named_graph": name}}
         pair.append({**profile, "context": context})
