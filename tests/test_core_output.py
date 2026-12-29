@@ -187,13 +187,12 @@ def test_options_reasoning_beats_the_legacy_keyword() -> None:
     )
     out = _run(onto, data, reasoning="asserted", options=ProfileOptions(reasoning="rdfs"))
     assert out["context"]["reasoning"] == "rdfs"
-    assert out["semantic"]["mode"] == "rdfs"
 
 
 def test_legacy_keywords_still_work_alone() -> None:
     onto, data = _fixture()
     assert not _run(onto, data, include_terms=False)["terms"]
-    assert _run(onto, data, reasoning="rdfs")["semantic"]["mode"] == "rdfs"
+    assert _run(onto, data, reasoning="rdfs")["context"]["reasoning"] == "rdfs"
 
 
 def test_new_options_have_backward_compatible_defaults() -> None:

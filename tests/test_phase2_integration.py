@@ -30,7 +30,7 @@ def _data():
 
 def test_default_mode_is_asserted_and_declared_as_such() -> None:
     d = profile_population(_ontology(), _data()).as_dict()
-    assert d["semantic"]["mode"] == "asserted"
+    assert d["context"]["reasoning"] == "none"
     assert d["context"]["reasoning"] == "none"
     assert d["context"]["data_status"] == "unknown"  # the input's own status was not declared
     declared = profile_population(_ontology(), _data(), options=ProfileOptions(input_inference="none")).as_dict()
@@ -69,7 +69,7 @@ def test_inferred_counts_never_inflate_asserted_counts() -> None:
 
 def test_semantic_sections_present() -> None:
     sem = profile_population(_ontology(), _data()).as_dict()["semantic"]
-    assert {"mode", "domain_range", "literals", "hierarchy"} <= set(sem)
+    assert {"domain_range", "literals", "hierarchy"} <= set(sem)
     assert sem["hierarchy"]["graph"]["typed_entities"] == 1
     assert "literal_count" in sem["literals"]
 
@@ -108,13 +108,13 @@ def files(tmp_path: Path) -> tuple[str, str]:
 def test_cli_reasoning_flag(files: tuple[str, str], capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["population", "--ontology", files[0], "--data", files[1], "--reasoning", "rdfs"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["semantic"]["mode"] == "rdfs"
+    assert out["context"]["reasoning"] == "rdfs"
     assert out["semantic"]["domain_range"]["domain"]["incompatible"] == 0
 
 
 def test_cli_default_is_asserted(files: tuple[str, str], capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["population", "--ontology", files[0], "--data", files[1]]) == 0
-    assert json.loads(capsys.readouterr().out)["semantic"]["mode"] == "asserted"
+    assert json.loads(capsys.readouterr().out)["context"]["reasoning"] == "none"
 
 
 def test_ill_typed_literals_are_counted_without_stderr_noise(

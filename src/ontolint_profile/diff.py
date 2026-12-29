@@ -393,7 +393,6 @@ def _semantic(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, 
         return dict(_NOT_EVALUABLE)
     graph_rates = ("multi_typing_rate", "generic_type_rate", "hierarchy_coverage_rate", "leaf_typed_entity_rate")
     return {
-        "mode": {"before": sb.get("mode"), "after": sa.get("mode")},
         "hierarchy": _rates(_get(sb, "hierarchy", "graph"), _get(sa, "hierarchy", "graph"), graph_rates),
         "disjointness": _rates(
             _get(sb, "hierarchy", "disjointness"), _get(sa, "hierarchy", "disjointness"), ("co_occurrence_rate",)

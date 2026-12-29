@@ -1,0 +1,1 @@
+- **Breaking: `semantic.mode` is removed** (#61): it repeated `context.reasoning` under another spelling. Read `context.reasoning` instead, where the mode formerly written `asserted` is `none` (`rdfs` is unchanged). `diff` no longer emits `semantic.mode.before` and `.after`; a forced diff across reasoning modes names both values in `reasons`.

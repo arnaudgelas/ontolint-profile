@@ -76,7 +76,6 @@ def make(
     }
     if semantic:
         profile["semantic"] = {
-            "mode": "asserted",
             "domain_range": {
                 "domain": {"violation_rate": 0.1, "unknown_rate": 0.0, "compatible_rate": 0.9},
                 "range": {"violation_rate": 0.2, "unknown_rate": None, "compatible_rate": None},

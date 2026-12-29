@@ -570,7 +570,6 @@ def _semantic(ontology: Graph, data: Graph, mode: Mode, *, exact: bool) -> dict[
     with quiet_rdflib():
         literals = profile_literals(data, ontology=ontology, exact_lexical_forms=exact)
     return {
-        "mode": mode,
         "domain_range": evaluate_domain_range(
             ontology, data, types, imports_unresolved=bool(unresolved_imports(ontology)), exact_lexical_forms=exact
         ),
