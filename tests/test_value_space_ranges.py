@@ -7,6 +7,7 @@ Value spaces follow XML Schema 1.1 Part 2: the string datatypes derive from ``st
 from __future__ import annotations
 
 from fractions import Fraction
+from time import perf_counter
 from typing import Any
 
 import pytest
@@ -469,3 +470,49 @@ def test_a_whole_number_read_from_a_document_is_still_not_an_owl_rational(*, exa
     literal = next(iter(data.objects()))
     assert isinstance(literal, Literal)
     assert is_ill_typed(literal, exact=exact)
+
+
+@pytest.mark.parametrize("sign", ["", "-"])
+def test_a_rational_is_placed_as_exact_arithmetic_places_it(sign: str) -> None:
+    wrong: list[str] = []
+    for top in (0, 1, 3, 7, 127, 128, 255, 256, 1000):
+        for bottom in (1, 2, 3, 4, 5, 6, 7, 8, 25, 64, 125, 128, 1024, 3**5, 2**40, 5**30):
+            text = f"{sign}{top}/0{bottom}"
+            value = Fraction(f"{sign}{top}/{bottom}")
+            with exact_lexical_forms():
+                literal = Literal(text, datatype=OWL.rational)
+            rest = value.denominator
+            for prime in (2, 5):
+                while rest % prime == 0:
+                    rest //= prime
+            expected = {
+                "decimal": rest == 1,
+                "integer": value.denominator == 1,
+                "byte": value.denominator == 1 and -128 <= value <= 127,
+                "nonNegativeInteger": value.denominator == 1 and value >= 0,
+            }
+            wrong += [
+                f"{text} {name}"
+                for name, holds in expected.items()
+                if satisfies_range(literal, XSD[name], exact=True) is not holds
+            ]
+    assert wrong == []
+
+
+def test_a_rational_of_a_million_digits_is_placed_in_time() -> None:
+    with exact_lexical_forms():
+        literal = Literal("7" * 1_000_000 + "/" + "3" * 500_000 + "1", datatype=OWL.rational)
+    start = perf_counter()
+    assert not satisfies_range(literal, XSD.decimal, exact=True)
+    assert not satisfies_range(literal, XSD.integer, exact=True)
+    # Under a second here; converting to int and taking the gcd takes most of a minute.
+    assert perf_counter() - start < 15  # noqa: PLR2004
+
+
+@pytest.mark.parametrize("text", ["P1YT0.0000001S", "-P60MT00.0000001S", "P1MT0.0000004S"])
+def test_a_fraction_below_the_microsecond_is_lost_only_in_a_caller_parsed_graph(text: str) -> None:
+    """A documented limit: rdflib's normalization drops the fraction, and the text left is a yearMonthDuration."""
+    with exact_lexical_forms():
+        written = Literal(text, datatype=XSD.duration)
+    assert not satisfies_range(written, XSD.yearMonthDuration, exact=True)
+    assert satisfies_range(Literal(text, datatype=XSD.duration), XSD.yearMonthDuration, exact=False)
