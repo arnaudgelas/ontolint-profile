@@ -10,6 +10,7 @@ import pytest
 from rdflib import RDF, XSD, BNode, Dataset, Graph, Literal, Namespace, URIRef
 
 from ontolint_profile import population, profile_population
+from ontolint_profile._population_extras import DeclaredProperties
 from ontolint_profile.cli import main
 from ontolint_profile.population import ProfileOptions
 from ontolint_profile.provenance import profile_named_graphs
@@ -347,3 +348,22 @@ def test_the_shapes_are_read_once_however_many_named_graphs_there_are(
     assert len(reads) == 1
     for entry in result["graphs"].values():
         assert _cells(entry["profile"]["graph"]["class_property_coverage"]) == {("Person", "p"): (0, 1, 0.0, True)}
+
+
+def test_only_the_pairs_listed_are_visited(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a large limit, visiting every row against every column is quadratic although the matrix is sparse."""
+    asked = 0
+    real = DeclaredProperties.declared
+
+    def counting(self: DeclaredProperties, cls: URIRef, prop: URIRef) -> bool | None:
+        nonlocal asked
+        asked += 1
+        return real(self, cls, prop)
+
+    monkeypatch.setattr(DeclaredProperties, "declared", counting)
+    data = _graph(
+        *(t for i in range(50) for t in ((EX[f"s{i}"], RDF.type, EX[f"C{i}"]), (EX[f"s{i}"], EX[f"p{i}"], EX.o)))
+    )
+    section = _coverage(data, Graph(), distribution_limit=1000)
+    assert len(section["properties"]) == 50
+    assert asked == len(section["pairs"]) == 50
