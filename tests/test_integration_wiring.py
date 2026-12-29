@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from rdflib.graph import DATASET_DEFAULT_GRAPH_ID
 
 from ontolint_profile import SCHEMA_VERSION, ProfileOptions, profile_files
 from ontolint_profile.cli import main
@@ -114,6 +115,45 @@ def test_named_graph_count_scope_and_provenance_section(files: dict[str, Path]) 
     assert plain["graph"]["named_graph_count"] == 1
     assert plain["context"]["named_graph_scope"] == "single_graph"
     assert plain["provenance"] is None
+
+
+def _trix_graph(identifier: str, subject: str) -> str:
+    # rdflib gives an anonymous TriX graph a blank node, so name its default graph explicitly.
+    return (
+        f"<graph><uri>{identifier}</uri><triple><uri>https://e.test/{subject}</uri>"
+        "<uri>https://e.test/p</uri><uri>https://e.test/o</uri></triple></graph>"
+    )
+
+
+@pytest.mark.parametrize("count", [0, 1], ids=["default-only", "mixed"])
+@pytest.mark.parametrize(
+    ("suffix", "default", "named"),
+    [
+        ("trig", PREFIXES + "e:x a e:A .\n", f"<{G_CRM}> {{ e:y a e:B . }}"),
+        (
+            "nq",
+            "<https://e.test/x> <https://e.test/p> <https://e.test/o> .\n",
+            f"<https://e.test/y> <https://e.test/p> <https://e.test/o> <{G_CRM}> .\n",
+        ),
+        ("trix", _trix_graph(str(DATASET_DEFAULT_GRAPH_ID), "x"), _trix_graph(G_CRM, "y")),
+    ],
+    ids=["TriG", "N-Quads", "TriX"],
+)
+def test_default_graph_contributes_to_union_and_provenance_but_is_not_named(
+    files: dict[str, Path], suffix: str, default: str, named: str, count: int
+) -> None:
+    data = default + (named if count else "")
+    if suffix == "trix":
+        data = f'<TriX xmlns="http://www.w3.org/2004/03/trix/trix-1/">{data}</TriX>'
+    path = files["trig"].with_suffix(f".{suffix}")
+    path.write_text(data, encoding="utf-8")
+    profile = profile_files(files["onto"], path)
+    assert profile["graph"]["named_graph_count"] == count
+    assert profile["graph"]["triples"] == count + 1
+    assert profile["provenance"]["graph_count"] == count + 1
+    assert "default" in profile["provenance"]["graphs"]
+    if count:
+        assert G_CRM in profile["provenance"]["graphs"]
 
 
 def test_identity_section_is_absent_unless_requested(files: dict[str, Path]) -> None:

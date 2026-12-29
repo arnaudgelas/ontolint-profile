@@ -171,6 +171,89 @@ def test_a_declared_excluded_property_is_excluded_by_scope_not_unused(tmp_path: 
     assert adoption["adoption_rate_by_term"] is not None
 
 
+def test_excluded_predicates_leave_zero_value_and_inverse_metrics_undefined(tmp_path: Path) -> None:
+    ontology = ONTOLOGY + "e:parent a owl:ObjectProperty ; owl:inverseOf e:child . e:child a owl:ObjectProperty ."
+    data = DATA + "e:x e:parent e:y . e:y e:child e:x ."
+    parent = "https://e.test/parent"
+    child = "https://e.test/child"
+    full = _terms(_profile(tmp_path, data, ontology))
+    assert full[parent]["inverse"]["reciprocal_rate"] == 1.0
+
+    scoped = _terms(_profile(tmp_path, data, ontology, excluded_predicates=frozenset({E_P, child})))
+    assert scoped[E_P]["zero_value_applicability"] == "not_applicable"
+    for key in ("domain_subject_count", "zero_value_subject_count", "zero_value_rate"):
+        assert scoped[E_P][key] is None
+    for prop, inverse in [(parent, child), (child, parent)]:
+        assert scoped[prop]["inverse"] == {
+            "inverse_of": [inverse],
+            "inverse_assertion_count": None,
+            "reciprocal_count": None,
+            "reciprocal_rate": None,
+        }
+
+
+def test_an_excluded_property_reports_no_usage_finding(tmp_path: Path) -> None:
+    data = DATA + 'e:p rdfs:label "p" .'
+    assert _terms(_profile(tmp_path, data))[E_P]["usage_rate"] > 0
+
+    profile = _profile(tmp_path, data, excluded_predicates=frozenset({E_P}))
+    term = _terms(profile)[E_P]
+    assert term["usage_rate"] is None  # not 0.0: its triples were left out, not absent
+    assert term["observed_only_in_metadata"] is False  # it is asserted in the input, not only mentioned
+    assert profile["adoption"]["properties"]["observed_only_in_metadata"] == 0
+
+
+def test_an_excluded_property_does_not_say_that_no_source_asserts_it(tmp_path: Path) -> None:
+    trig = PREFIXES + 'e:g1 { e:x a e:A ; e:p 1 ; e:q "kept" . }\n'
+    (tmp_path / "d.trig").write_text(trig, encoding="utf-8")
+    (tmp_path / "o.ttl").write_text(ONTOLOGY, encoding="utf-8")
+    options = ProfileOptions(excluded_predicates=frozenset({E_P}))
+    terms = _terms(profile_files(tmp_path / "o.ttl", tmp_path / "d.trig", options=options))
+
+    assert terms[E_P]["sources"] is None
+    assert terms[E_P]["source_assertion_counts"] is None
+    assert terms["https://e.test/q"]["sources"] == ["unattributed"]
+
+
+def test_an_excluded_symmetric_property_has_no_reciprocal_counts(tmp_path: Path) -> None:
+    ontology = ONTOLOGY + "e:near a owl:ObjectProperty, owl:SymmetricProperty ."
+    data = DATA + "e:x e:near e:y . e:y e:near e:x ."
+    near = "https://e.test/near"
+    assert _terms(_profile(tmp_path, data, ontology))[near]["inverse"]["reciprocal_rate"] == 1.0
+
+    scoped = _terms(_profile(tmp_path, data, ontology, excluded_predicates=frozenset({near})))
+    assert scoped[near]["inverse"] == {
+        "inverse_of": [near],
+        "inverse_assertion_count": None,
+        "reciprocal_count": None,
+        "reciprocal_rate": None,
+    }
+
+
+def test_excluded_triples_are_in_neither_side_of_adoption_by_volume(tmp_path: Path) -> None:
+    data = PREFIXES + "e:x a e:A ; e:p 1 ; e:undeclared 2 ."
+    assert _profile(tmp_path, data)["adoption"]["properties"]["adoption_rate_by_volume"] == 0.5
+    scoped = _profile(tmp_path, data, excluded_predicates=frozenset({E_P}))
+    assert scoped["adoption"]["properties"]["adoption_rate_by_volume"] == 0.0
+
+
+def test_exclusions_and_the_distribution_limit_apply_together(tmp_path: Path) -> None:
+    ontology = ONTOLOGY + "e:r a owl:ObjectProperty ."
+    data = DATA + "e:x e:r e:w . e:w a e:A ."
+    (tmp_path / "o.ttl").write_text(ontology, encoding="utf-8")
+    (tmp_path / "d.ttl").write_text(data, encoding="utf-8")
+    options = ProfileOptions(excluded_predicates=frozenset({E_P}), distribution_limit=0)
+    terms = _terms(profile_files(tmp_path / "o.ttl", tmp_path / "d.ttl", options=options))
+
+    kept = terms["https://e.test/r"]
+    assert kept["object_types"]["other"] == 1
+    assert kept["object_types"]["truncated"] is True
+    assert kept["object_namespaces_truncated"] is True
+    left_out = terms[E_P]
+    assert left_out["subject_types"] == {"classes": [], "untyped": 0, "other": 0, "truncated": False}
+    assert left_out["object_namespaces_truncated"] is False
+
+
 def test_an_unused_declared_property_outside_the_exclusions_is_still_unused(tmp_path: Path) -> None:
     profile = _profile(tmp_path, excluded_namespaces=frozenset({PROV_NS}), data=PREFIXES + "e:x a e:A .\n")
     assert "https://e.test/q" in profile["unused_properties"]

@@ -169,12 +169,18 @@ def _assemble(
 
 
 def _with_sources(terms: tuple[dict[str, Any], ...], provenance: dict[str, Any] | None) -> tuple[dict[str, Any], ...]:
-    """Say which sources observed each term. Without attribution this stays ``None``: unknown, not empty."""
+    """Say which sources observed each term.
+
+    Without attribution, and for a property the exclusions leave out, this stays ``None``: unknown, not empty.
+    """
     if provenance is None:
         return terms
     comparison = provenance["comparison"]
     enriched: list[dict[str, Any]] = []
     for term in terms:
+        if term["predicate_excluded"]:
+            enriched.append(term)
+            continue
         table = comparison["classes" if term["kind"] == "class" else "predicates"]
         counts = {
             source: count for source, count in table.get(term["term"], {}).get("assertions", {}).items() if count > 0
@@ -228,6 +234,10 @@ def profile_files_as_profile(
     ontology = _load(ontology_path, options.ontology_base_iri)
     data = _load_data(data_path, options.data_base_iri)
     dataset = data[1]
+    named_graph_count = 1
+    if dataset is not None:
+        default_id = dataset.default_graph.identifier
+        named_graph_count = sum(1 for graph in dataset.graphs() if graph.identifier != default_id and len(graph))
     context = _context(
         ontology[1],
         data[2],
@@ -235,7 +245,7 @@ def profile_files_as_profile(
         options,
         named_graph_scope="named_graphs" if dataset is not None else "single_graph",
         input_inference=options.input_inference or "unknown",
-        named_graph_count=sum(1 for named in dataset.graphs() if len(named)) if dataset is not None else 1,
+        named_graph_count=named_graph_count,
     )
     return _assemble(ontology, data, context, options, exact=True)
 
@@ -358,10 +368,12 @@ def text_report(profile: PopulationProfile) -> str:
     ]
     if profile.shapes is not None:
         shapes = profile.shapes["graph"]
+        result_count = shapes["violation_result_count"]
         lines.append(
-            f"shape violations: {shapes['violation_result_count']} results on "
+            f"shape violations: {'n/a' if result_count is None else result_count} results on "
             f"{'n/a' if shapes['violating_node_count'] is None else shapes['violating_node_count']} "
             f"of {shapes['target_node_count']} target nodes"
+            + (" (SHACL validation failed, see shapes.error)" if "error" in profile.shapes else "")
         )
         if shapes["excluded_shapes"]:
             lines.append(f"shapes excluded as deactivated: {len(shapes['excluded_shapes'])}")

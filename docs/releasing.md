@@ -129,7 +129,7 @@ gh api -X PUT "repos/$R/rulesets/<id>" --input - <<'EOF'
                    "required_status_checks": [
                      {"context": "Format, lint and types"},
                      {"context": "Tests (ubuntu-latest)"},
-                     {"context": "Tests (macos-latest)"},
+                     {"context": "Tests (macos-26-intel)"},
                      {"context": "Tests (windows-latest)"},
                      {"context": "Build and check distributions"}]}}]}
 EOF

@@ -14,6 +14,7 @@ from rdflib import RDF, RDFS, Graph, Literal, URIRef
 from rdflib.namespace import OWL
 from rdflib.term import Node
 
+from .exclusions import Exclusions
 from .stats import DEFAULT_DISTRIBUTION_LIMIT, summarize
 
 NEVER_OBSERVED_CAP = 100
@@ -116,11 +117,14 @@ class PropertyAnalyzer:
         data: Graph,
         types: Mapping[Node, frozenset[URIRef]],
         distribution_limit: int = DEFAULT_DISTRIBUTION_LIMIT,
+        *,
+        exclusions: Exclusions,
     ) -> None:
         self._ontology = ontology
         self._data = data
         self._types = types
         self._distribution_limit = distribution_limit
+        self._exclusions = exclusions
         self._pairs: defaultdict[URIRef, list[tuple[Node, Node]]] = defaultdict(list)
         for subject, predicate, obj in data:
             if predicate != RDF.type and isinstance(predicate, URIRef):
@@ -154,7 +158,7 @@ class PropertyAnalyzer:
             "zero_value_subject_count": None,
             "zero_value_rate": None,
         }
-        if not domains:
+        if not domains or self._exclusions.excludes(term):
             return result
         if len(domains) != 1 or not isinstance(domains[0], URIRef):
             result["zero_value_applicability"] = "not_evaluable"
@@ -191,11 +195,19 @@ class PropertyAnalyzer:
             inverses.add(term)
         if not inverses:
             return None
+        inverse_of = sorted(str(i) for i in inverses)
+        if self._exclusions.excludes(term) or any(self._exclusions.excludes(inv) for inv in inverses):
+            return {
+                "inverse_of": inverse_of,
+                "inverse_assertion_count": None,
+                "reciprocal_count": None,
+                "reciprocal_rate": None,
+            }
         reciprocal = sum(
             1 for s, o in pairs if not isinstance(o, Literal) and any((o, inv, s) in self._data for inv in inverses)
         )
         return {
-            "inverse_of": sorted(str(i) for i in inverses),
+            "inverse_of": inverse_of,
             "inverse_assertion_count": sum(len(self._pairs.get(i, ())) for i in inverses),
             "reciprocal_count": reciprocal,
             "reciprocal_rate": ratio(reciprocal, len(pairs)),

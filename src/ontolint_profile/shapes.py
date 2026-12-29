@@ -19,6 +19,10 @@ Semantics:
   with zero targets is ``not_observed`` (never "conforming"). Shapes using SPARQL,
   custom targets, rules or JavaScript, or any shape when pyshacl raises, are
   ``not_evaluable``.
+* When validation yields no report (pyshacl raises, or returns no report graph), everything read from the report is
+  ``None``: counts, rates, distributions, ``violations`` and ``violations_truncated`` (never 0, ``[]`` or ``False``,
+  which would say that a report was read). Excluded shapes keep their zeros. Target and shape counts are discovered
+  here, without pyshacl, and stay: they are not a count of validated nodes.
 * Violations are attributed to ``sh:sourceShape``. Results whose source shape is not a
   shape found in the graph (e.g. nested) still count at graph level.
 * Violating nodes are counted only when they are target nodes.
@@ -466,12 +470,14 @@ def _empty_graph_summary() -> dict[str, Any]:
 _BUCKETS = (("missing_property", _MISSING), ("invalid_value", _INVALID), ("excess_value", _EXCESS))
 
 
-def _bucket_stats(results: list[dict[str, Any]], targets: set[Node], *, evaluated: bool) -> dict[str, Any]:
+def _bucket_stats(
+    results: list[dict[str, Any]], targets: set[Node], *, evaluated: bool, failed: bool = False
+) -> dict[str, Any]:
     """Distinct target focus nodes with >= 1 violation per bucket, and their share of the targets."""
     out: dict[str, Any] = {}
     for name, components in _BUCKETS:
         nodes = {r["_focus"] for r in results if r["component"] in components and r["_focus"] in targets}
-        out[f"{name}_node_count"] = len(nodes)
+        out[f"{name}_node_count"] = None if failed else len(nodes)
         out[f"{name}_rate"] = len(nodes) / len(targets) if targets and evaluated else None
     return out
 
@@ -506,18 +512,19 @@ def _shape_entry(  # noqa: PLR0913
     else:
         status = "observed_valid"
     evaluated = status not in ("not_evaluable", "not_applicable", "excluded_by_scope")
+    failed = failed and not excluded
     return {
         "kind": kind,
         "nested": nested,
         "deactivated": deactivated,
         "target_node_count": len(targets),
         "conforming_node_count": len(targets) - len(violating) if evaluated else None,
-        "violation_result_count": len(results),
+        "violation_result_count": None if failed else len(results),
         "violating_node_count": len(violating) if evaluated else None,
         "violation_rate": len(violating) / len(targets) if targets and evaluated else None,
-        "severity_distribution": {s: sev.get(s, 0) for s in _SEVERITIES},
+        "severity_distribution": None if failed else {s: sev.get(s, 0) for s in _SEVERITIES},
         "status": status,
-        **_bucket_stats(results, targets, evaluated=evaluated),
+        **_bucket_stats(results, targets, evaluated=evaluated, failed=failed),
     }
 
 
@@ -538,19 +545,19 @@ def _graph_summary(
         "shape_coverage_rate": with_targets / len(own) if own else None,
         "target_node_count": len(targets),
         "conforming_node_count": None if failed else len(targets) - len(violating),
-        "violation_result_count": len(results),
+        "violation_result_count": None if failed else len(results),
         "violating_node_count": None if failed else len(violating),
         "violation_rate": len(violating) / len(targets) if targets and not failed else None,
-        "severity_distribution": {s: sev.get(s, 0) for s in _SEVERITIES},
-        "constraint_component_distribution": dict(sorted(comp.items())),
-        "missing_property_count": sum(n for c, n in comp.items() if c in _MISSING),
-        "invalid_value_count": sum(n for c, n in comp.items() if c in _INVALID),
-        "excess_value_count": sum(n for c, n in comp.items() if c in _EXCESS),
+        "severity_distribution": None if failed else {s: sev.get(s, 0) for s in _SEVERITIES},
+        "constraint_component_distribution": None if failed else dict(sorted(comp.items())),
+        "missing_property_count": None if failed else sum(n for c, n in comp.items() if c in _MISSING),
+        "invalid_value_count": None if failed else sum(n for c, n in comp.items() if c in _INVALID),
+        "excess_value_count": None if failed else sum(n for c, n in comp.items() if c in _EXCESS),
         "shapes_without_targets": sorted(k for k, e in own.items() if e["target_node_count"] == 0),
         "nested_shapes": sorted(k for k, e in entries.items() if e["nested"]),
         "excluded_shapes": sorted(k for k, e in entries.items() if e["status"] == "excluded_by_scope"),
         "unevaluable_shapes": sorted(k for k, e in entries.items() if e["status"] == "not_evaluable"),
-        **_bucket_stats(results, targets, evaluated=not failed),
+        **_bucket_stats(results, targets, evaluated=not failed, failed=failed),
     }
 
 
@@ -610,8 +617,8 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     out: dict[str, Any] = {
         "shapes": ordered,
         "graph": graph_summary,
-        "violations": samples[:MAX_VIOLATIONS],
-        "violations_truncated": len(samples) > MAX_VIOLATIONS,
+        "violations": None if error is not None else samples[:MAX_VIOLATIONS],
+        "violations_truncated": None if error is not None else len(samples) > MAX_VIOLATIONS,
     }
     if error is not None:
         out["error"] = error
