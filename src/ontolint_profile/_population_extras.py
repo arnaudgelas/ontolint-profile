@@ -535,7 +535,8 @@ def class_property_coverage(
 
     Rows are the ``limit`` classes with the most instances. Columns are the ``limit`` properties that most instances of
     those classes have, among the ones observed on them or declared for them. A pair has an entry when an instance has
-    the property or the model declares it; a listed pair with no entry is therefore 0 instances and not declared.
+    the property or the model declares it; a listed pair with no entry is therefore 0 instances, and not known to be
+    declared.
     Memory and time are linear in the triples for the ranking, plus at most ``limit`` classes times their instances'
     predicates.
     """
