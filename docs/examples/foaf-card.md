@@ -64,7 +64,7 @@ context, and you will send someone to fix correct data.
 - It is one small document by one author. Rates here say nothing about the distribution of rates on other data.
 - Nothing here validates the ontology. FOAF's 13 unused classes are not evidence about FOAF.
 - The run has no named graphs, no shapes and no manifest, so `provenance`, `shapes` and `manifest` are `null`.
-  The per-source metrics were exercised only on synthetic data.
+  The [catalogue example](dcat-catalogues.md) covers named graphs and shapes.
 - Identity metrics need configuration to say much: no identifier or fingerprint properties were given, so duplicate
   detection is `not_evaluable`, on purpose.
 

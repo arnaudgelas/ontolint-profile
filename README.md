@@ -93,7 +93,9 @@ were renamed and removed, and some numbers changed meaning: undeclared input is 
 `asserted`, datatype ranges are tested by value, and deactivated shapes no longer count as conforming. The
 [changelog](https://github.com/arnaudgelas/ontolint-profile/blob/main/CHANGELOG.md) gives the migration for each key.
 
-Treat the schema as provisional: the metrics have been checked against only one real dataset. Known gaps:
+Treat the schema as provisional: the metrics have been checked against only a few real datasets, and those runs
+[found defects](https://github.com/arnaudgelas/ontolint-profile/tree/main/docs/examples), among them a live SPARQL
+profile that is cut short while reporting itself complete. Known gaps:
 
 - the whole graph is held in memory, including for live sources;
 - paged reads of a live store that is being written to carry no consistency guarantee (the report says so);
