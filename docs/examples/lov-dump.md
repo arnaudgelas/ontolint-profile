@@ -7,6 +7,9 @@ first run did not get past parsing.
 Measured with commit `5a98c97bf209266762685e380eb76dfd03e94b9c` (a local merge of the pending 0.4.0 branches, not a
 commit of `main`), Python 3.13.7, rdflib 7.6.0, on an Apple M4 Pro with 24 GB, macOS.
 
+That commit is not in the repository. It merges, on `main` at `56d5b5f`, the commits `a5b5048` (#115), `91d72f3` (#116),
+`777df07` (#125), `c942c11` (#124), `346522d` (#130) and `822d81d` (#128).
+
 ## Inputs
 
 Not stored here. Fetched 2026-12-29. LOV rewrites the dump, so expect another digest.

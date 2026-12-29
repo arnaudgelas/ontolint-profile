@@ -10,6 +10,11 @@ data while calling itself complete.
 Measured with commit `5a98c97bf209266762685e380eb76dfd03e94b9c` (a local merge of the pending 0.4.0 branches, not a
 commit of `main`; the SPARQL adapter is the same as on `main`), Python 3.13.7, rdflib 7.6.0.
 
+That commit is not in the repository. It merges, on `main` at `56d5b5f`, the commits `a5b5048` (#115), `91d72f3` (#116),
+`777df07` (#125), `c942c11` (#124), `346522d` (#130) and `822d81d` (#128).
+
+The defects below are filed as #158 (truncation), #160 (named graphs), #161 (blank nodes) and #163 (line breaks).
+
 ## Setup
 
 Both stores ran in Docker on the same machine, bound to 127.0.0.1. No public endpoint was queried.
