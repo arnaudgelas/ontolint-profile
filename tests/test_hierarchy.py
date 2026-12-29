@@ -1,5 +1,6 @@
 import copy
 import json
+from typing import Any
 
 from rdflib import RDF, RDFS, BNode, Graph, URIRef
 from rdflib.collection import Collection
@@ -14,7 +15,7 @@ def classes(*names: URIRef) -> list[tuple[object, object, object]]:
     return [(n, RDF.type, OWL.Class) for n in names]
 
 
-def run(onto: Graph, types: dict[Node, frozenset[URIRef]]) -> dict:
+def run(onto: Graph, types: dict[Node, frozenset[URIRef]]) -> dict[str, Any]:
     return analyze_hierarchy(onto, Graph(), types)
 
 

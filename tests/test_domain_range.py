@@ -2,13 +2,14 @@ import copy
 import json
 
 from rdflib import RDF, RDFS, XSD, BNode, Graph, Literal, URIRef
+from rdflib.term import Node
 
 from ontolint_profile.domain_range import evaluate_domain_range
 
 from .conftest import EX, graph
 
 
-def _types(**kw: list[URIRef]) -> dict:
+def _types(**kw: list[URIRef]) -> dict[Node, frozenset[URIRef]]:
     return {EX[k]: frozenset(v) for k, v in kw.items()}
 
 

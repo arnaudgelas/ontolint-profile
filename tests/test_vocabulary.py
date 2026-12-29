@@ -1,5 +1,7 @@
 """Metric families 2-4: vocabulary adoption, class and property population."""
 
+from typing import Any
+
 import pytest
 from rdflib import RDF, RDFS, Literal
 from rdflib.namespace import OWL, XSD
@@ -8,7 +10,7 @@ from ontolint_profile import PopulationProfile, profile_population
 from tests.conftest import EX, graph
 
 
-def _terms(profile: PopulationProfile, kind: str) -> dict[str, dict]:
+def _terms(profile: PopulationProfile, kind: str) -> dict[str, dict[str, Any]]:
     return {t["term"]: t for t in profile.as_dict()["terms"] if t["kind"] == kind}
 
 

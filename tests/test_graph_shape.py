@@ -1,5 +1,7 @@
 """Metric family 1: scale and graph shape."""
 
+from typing import Any
+
 import pytest
 from rdflib import RDF, BNode, Graph, Literal, URIRef
 from rdflib.namespace import XSD
@@ -10,7 +12,7 @@ from tests.conftest import EX, graph
 EMPTY = Graph()
 
 
-def _shape(data: Graph) -> dict:
+def _shape(data: Graph) -> dict[str, Any]:
     return profile_population(EMPTY, data).as_dict()["graph"]
 
 

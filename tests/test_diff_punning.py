@@ -120,7 +120,7 @@ def test_end_to_end_a_punned_term_profiled_twice() -> None:
     assert (v["observed_declared_before"], v["observed_declared_after"], v["value"]) == (1, 1, 0.0)
 
 
-def _resolved(before: dict, after: dict) -> tuple[list[str], list[str]]:
+def _resolved(before: dict[str, Any], after: dict[str, Any]) -> tuple[list[str], list[str]]:
     t = diff_profiles(before, after)["terms"]
     return t["resolved_undeclared_classes"], t["resolved_undeclared_predicates"]
 
