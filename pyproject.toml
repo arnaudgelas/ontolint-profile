@@ -141,13 +141,6 @@ extraPaths = ["src", "scripts"] # setting this drops the automatic "src"
 typeCheckingMode = "strict"
 # Strict mode with these rules off. #126 lists what each would report.
 reportPrivateUsage = false
-reportUnusedFunction = false
-reportUnusedVariable = false
-reportConstantRedefinition = false
-reportPossiblyUnboundVariable = false
-reportUnnecessaryComparison = false
-reportUnnecessaryIsInstance = false
-reportUnusedImport = false
 reportMissingTypeArgument = false
 reportUnknownArgumentType = false
 reportUnknownLambdaType = false
