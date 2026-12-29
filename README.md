@@ -102,8 +102,8 @@ profile that is cut short while reporting itself complete. Known gaps:
 - operational metrics (query latency, index usage, storage cost), isomorphic-subgraph counts and broken external
   links are not measured;
 - `rdfs:subPropertyOf` is not applied to property counts or to domain and range;
-- outside the decimal family, a literal satisfies a datatype range only through XSD derivation (a plain string
-  does not satisfy `xsd:token`).
+- datatype definitions in the ontology (`owl:withRestrictions` facets and the like) are not interpreted: a literal
+  of another datatype against such a range is `not_evaluable`.
 
 See the [limitations](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/population-metrics.md#known-limitations) and the
 [open bugs](https://github.com/arnaudgelas/ontolint-profile/issues?q=is%3Aissue+is%3Aopen+label%3Abug), some of
