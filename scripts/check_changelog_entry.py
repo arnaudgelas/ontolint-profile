@@ -5,8 +5,9 @@
 Compares ``HEAD`` with its merge base with ``BASE``. An entry is asked for when the change touches the package
 (``src/``) or what installing it requires (``pyproject.toml``), so tests, CI, documentation and development
 dependencies never ask. The version number alone does not ask either, so a release passes. Only a new file in
-``.changelog.d/`` answers: editing a pending entry may be about somebody else's change. The ``no-changelog`` label
-skips the whole job (``.github/workflows/changelog.yml``). Standard library only.
+``.changelog.d/`` answers: editing a pending entry may be about somebody else's change, and one that a release
+already holds is not new. The ``no-changelog`` label skips the whole job (``.github/workflows/changelog.yml``).
+Standard library only.
 """
 
 # ruff: noqa: S603, S607 -- the argv is fixed apart from revisions and paths git reported, and git is being driven.
@@ -26,6 +27,7 @@ OPT_OUT_LABEL = "no-changelog"
 SOURCE = "src/"
 VERSION_FILE = "src/ontolint_profile/_version.py"
 PROJECT_FILE = "pyproject.toml"
+CHANGELOG = "CHANGELOG.md"
 # The keys of [project] that change what an installation gets or can run.
 INSTALLATION = ("dependencies", "optional-dependencies", "requires-python", "scripts", "gui-scripts", "entry-points")
 _VERSION_LINE = re.compile(r"^__version__ = .*$", re.M)
@@ -69,6 +71,12 @@ def _git(*args: str) -> str:
     return subprocess.run(["git", *args], capture_output=True, encoding="utf-8", check=True).stdout
 
 
+def _released(entry: str, changelog: str) -> bool:
+    """Whether a release already holds ``entry`` verbatim, the rule by which ``bump_version.py`` refuses it."""
+    text = entry.removeprefix("\ufeff").strip("\n").rstrip()
+    return f"\n{text}\n" in f"\n{changelog}\n"
+
+
 def missing_entry(base: str, head: str) -> list[str]:
     """``uncovered`` for what ``head`` changed since it left ``base``; a rename is a delete and an add."""
     start = _git("merge-base", base, head).strip()
@@ -79,6 +87,12 @@ def missing_entry(base: str, head: str) -> list[str]:
     directory = changelog_fragments.DIRECTORY
     new = _git("diff", "--name-only", "--find-renames", "--diff-filter=A", "-z", start, head, "--", directory)
     added = set(new.split("\0"))
+    # A branch stacked on one that was squashed and then released adds the consumed file again.
+    if _git("ls-tree", "--name-only", start, "--", CHANGELOG):
+        changelog = _git("show", f"{start}:{CHANGELOG}")
+        added = {
+            path for path in added if not (_is_entry(path) and _released(_git("show", f"{head}:{path}"), changelog))
+        }
     changes = [
         ("R" if letter == "A" and _is_entry(path) and path not in added else letter, path) for letter, path in changes
     ]
