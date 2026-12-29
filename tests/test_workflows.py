@@ -246,6 +246,13 @@ def test_build_job_validates_and_smoke_tests_the_artifacts() -> None:
     assert "--version" in text
 
 
+def test_build_job_runs_the_tests_from_the_sdist() -> None:
+    # MANIFEST.in decides what the sdist holds; only running the tests there shows that it is enough.
+    step = next(s for s in _steps(CI["jobs"]["build"]) if "sdist" in str(s.get("name", "")))
+    assert "tar -xzf dist/*.tar.gz" in step["run"]
+    assert "-m pytest" in step["run"]
+
+
 def test_github_release_is_created_after_pypi_with_notes_from_the_changelog() -> None:
     job = RELEASE["jobs"]["github-release"]
     assert "publish-pypi" in job["needs"]

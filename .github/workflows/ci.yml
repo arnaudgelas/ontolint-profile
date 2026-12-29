@@ -68,3 +68,13 @@ jobs:
           uv venv "$RUNNER_TEMP/smoke"
           uv pip install --python "$RUNNER_TEMP/smoke/bin/python" dist/*.whl
           "$RUNNER_TEMP/smoke/bin/ontolint-profile" --version
+      - name: Run the tests from the unpacked sdist
+        run: |
+          uv export --locked --all-groups --all-extras --no-emit-project --output-file "$RUNNER_TEMP/requirements.txt"
+          mkdir "$RUNNER_TEMP/sdist"
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP/sdist"
+          uv venv "$RUNNER_TEMP/sdist-venv"
+          uv pip install --python "$RUNNER_TEMP/sdist-venv/bin/python" -r "$RUNNER_TEMP/requirements.txt"
+          cd "$RUNNER_TEMP"/sdist/*/
+          uv pip install --python "$RUNNER_TEMP/sdist-venv/bin/python" --no-deps .
+          "$RUNNER_TEMP/sdist-venv/bin/python" -m pytest -p no:cacheprovider -n auto -W error
