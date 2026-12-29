@@ -5,7 +5,7 @@ so the design can be agreed before you write it.
 
 Report a security problem privately, with
 [*Report a vulnerability*](https://github.com/arnaudgelas/ontolint-profile/security/advisories/new), not in an issue
-or a pull request.
+or a pull request. The [security policy](SECURITY.md) says what to include and what to expect.
 
 Contributions are accepted under the [Apache License 2.0](LICENSE), the license of the project.
 

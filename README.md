@@ -112,6 +112,11 @@ which affect reported numbers.
 Neo4j and other non-SPARQL stores are intentionally not bundled. They plug in by implementing the
 `SnapshotAdapter` protocol in `ontolint_profile.adapters`.
 
+## Security
+
+Only profile input you trust. [`SECURITY.md`](https://github.com/arnaudgelas/ontolint-profile/blob/main/SECURITY.md)
+says how to use the profiler safely and how to report a vulnerability privately.
+
 ## Contributing
 
 See [`CONTRIBUTING.md`](https://github.com/arnaudgelas/ontolint-profile/blob/main/CONTRIBUTING.md) for how to set up,
