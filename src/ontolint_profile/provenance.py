@@ -118,9 +118,9 @@ def _graph_entries(data: Dataset) -> dict[str, Graph]:
 
 
 def _public_profile(
-    ontology: Graph, data: Graph, options: ProfileOptions, context: ObservationContext
+    ontology: Graph, data: Graph, options: ProfileOptions, context: ObservationContext, shapes: Graph | None = None
 ) -> dict[str, Any]:
-    profile = profile_population(ontology, data, context=context, options=options).as_dict()
+    profile = profile_population(ontology, data, context=context, options=options, shapes=shapes).as_dict()
     profile.pop("terms", None)
     return profile
 
@@ -257,6 +257,7 @@ def profile_named_graphs(  # noqa: PLR0913
     context: ObservationContext | None = None,
     exact_lexical_forms: bool = False,
     options: ProfileOptions | None = None,
+    shapes: Graph | None = None,
 ) -> dict[str, Any]:
     """Profile every graph of ``data`` and compare the sources that produced them.
 
@@ -290,6 +291,7 @@ def profile_named_graphs(  # noqa: PLR0913
     them (abstract and deprecated terms, ``top_k``, ...; see :func:`_scoped_options`). As in ``profile_population``,
     ``options`` takes precedence over the ``reasoning`` and ``exact_lexical_forms`` keywords. ``source_of``, when
     given, takes precedence over ``options.source_map``, and the options' exclusions are added to the context's.
+    ``shapes`` reaches each per-graph profile, as in :func:`profile_population`.
     """
     options_source_map = options.source_map if options else None
     options = _scoped_options(options or ProfileOptions(reasoning=reasoning, exact_lexical_forms=exact_lexical_forms))
@@ -309,7 +311,7 @@ def profile_named_graphs(  # noqa: PLR0913
         graphs[graph_id] = {
             "source": source,
             "triples": len(graph),
-            "profile": _public_profile(ontology, _copy(graph), options, _graph_context(parent, graph_id)),
+            "profile": _public_profile(ontology, _copy(graph), options, _graph_context(parent, graph_id), shapes),
         }
 
     sources: dict[str, Any] = {}

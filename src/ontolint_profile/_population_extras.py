@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import heapq
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from itertools import chain
 from typing import Any
 
@@ -17,6 +17,7 @@ from rdflib.namespace import OWL
 from rdflib.term import Node
 
 from .exclusions import Exclusions
+from .reasoning import superclasses
 from .stats import DEFAULT_DISTRIBUTION_LIMIT, summarize
 
 NEVER_OBSERVED_CAP = 100
@@ -431,4 +432,146 @@ def edge_signatures(data: Graph, types: Mapping[Node, frozenset[URIRef]], limit:
         "other": assertions - sum(count for *_, count in top),
         "distinct_signature_count": distinct,
         "truncated": distinct > len(top),
+    }
+
+
+def predicates_by_subject(data: Graph) -> dict[Node, set[URIRef]]:
+    """The distinct predicates, ``rdf:type`` left out, of every subject (an empty set for one that only has types)."""
+    used: dict[Node, set[URIRef]] = {}
+    for subject, predicate, _ in data:
+        found = used.setdefault(subject, set())
+        if predicate != RDF.type and isinstance(predicate, URIRef):
+            found.add(predicate)
+    return used
+
+
+def _ranked_classes(types: Mapping[Node, frozenset[URIRef]]) -> list[tuple[URIRef, set[Node]]]:
+    """Classes with their instances, most instances first, then by IRI."""
+    members: defaultdict[URIRef, set[Node]] = defaultdict(set)
+    for node, classes in types.items():
+        for cls in classes:
+            members[cls].add(node)
+    return sorted(members.items(), key=lambda item: (-len(item[1]), str(item[0])))
+
+
+def predicates_per_entity(
+    used: Mapping[Node, set[URIRef]], types: Mapping[Node, frozenset[URIRef]], limit: int
+) -> dict[str, Any]:
+    """How many distinct predicates a subject uses: all, per class, untyped, and typed ones in no listed class."""
+    ranked = _ranked_classes(types)
+    listed: set[Node] = set().union(*(group for _, group in ranked[:limit]))
+
+    def summary(nodes: Iterable[Node]) -> dict[str, Any]:
+        return summarize(len(used[node]) for node in nodes)
+
+    return {
+        "all": summary(used),
+        "classes": [{"class": str(cls), "predicates": summary(group)} for cls, group in ranked[:limit]],
+        "untyped": summary(node for node in used if node not in types),
+        "other": summary(node for node in types if node not in listed),
+        "truncated": len(ranked) > limit,
+    }
+
+
+class DeclaredProperties:
+    """Which properties the model attaches to a class, by ``rdfs:domain`` or by a shape targeting the class.
+
+    Both are inherited from superclasses (``rdfs:subClassOf``), in every reasoning mode: this is what the model says,
+    not what the data's types entail. ``owl:Thing`` and ``rdfs:Resource`` stand for every class.
+    """
+
+    def __init__(
+        self,
+        ontology: Graph,
+        shape_properties: Mapping[URIRef, set[URIRef]],
+        *,
+        listable: Callable[[URIRef], bool],
+        imports_unresolved: bool,
+    ) -> None:
+        """``listable`` says whether a property nothing uses may still be offered as a column."""
+        self._ancestors = superclasses(ontology)
+        self._by_class: defaultdict[URIRef, set[URIRef]] = defaultdict(set)
+        self._domains: set[Node] = set()
+        self._unreadable: set[Node] = set()
+        for prop, domain in ontology.subject_objects(RDFS.domain):
+            self._domains.add(prop)
+            if isinstance(domain, URIRef) and isinstance(prop, URIRef):
+                self._by_class[domain].add(prop)
+            else:
+                self._unreadable.add(prop)
+        for cls, props in shape_properties.items():
+            self._by_class[cls] |= props
+        self._listable = listable
+        self._imports_unresolved = imports_unresolved
+        self._cache: dict[URIRef, set[URIRef]] = {}
+
+    def _named(self, cls: URIRef) -> set[URIRef]:
+        found = self._cache.get(cls)
+        if found is None:
+            classes = {cls, OWL.Thing, RDFS.Resource} | self._ancestors.get(cls, frozenset())
+            found = self._cache[cls] = set().union(*(self._by_class.get(c, set()) for c in classes))
+        return found
+
+    def candidates(self, cls: URIRef) -> set[URIRef]:
+        """Declared properties of a class that may be listed even when no instance has them."""
+        return {prop for prop in self._named(cls) if self._listable(prop)}
+
+    def declared(self, cls: URIRef, prop: URIRef) -> bool | None:
+        """``None`` when it cannot be ruled out: an anonymous domain, or no domain at all and unresolved imports."""
+        if prop in self._named(cls):
+            return True
+        if prop in self._unreadable or (self._imports_unresolved and prop not in self._domains):
+            return None
+        return False
+
+
+def class_property_coverage(
+    used: Mapping[Node, set[URIRef]],
+    types: Mapping[Node, frozenset[URIRef]],
+    model: DeclaredProperties,
+    limit: int,
+) -> dict[str, Any]:
+    """For the largest classes and their most common properties, how many instances have each property.
+
+    Rows are the ``limit`` classes with the most instances. Columns are the ``limit`` properties that most instances of
+    those classes have, among the ones observed on them or declared for them. A pair has an entry when an instance has
+    the property or the model declares it; a listed pair with no entry is therefore 0 instances and not declared.
+    Memory and time are linear in the triples for the ranking, plus at most ``limit`` classes times their instances'
+    predicates.
+    """
+    ranked = _ranked_classes(types)
+    rows = ranked[:limit]
+    holders: Counter[URIRef] = Counter()
+    for node in set().union(*(group for _, group in rows)):
+        holders.update(used[node])
+    candidates = set(holders).union(*(model.candidates(cls) for cls, _ in rows))
+    columns = sorted(candidates, key=lambda prop: (-holders[prop], str(prop)))[:limit]
+    wanted = set(columns)
+
+    pairs: list[dict[str, Any]] = []
+    for cls, group in rows:
+        having: Counter[URIRef] = Counter()
+        for node in group:
+            having.update(used[node] & wanted)
+        for prop in columns:
+            declared = model.declared(cls, prop)
+            if having[prop] or declared:
+                pairs.append(
+                    {
+                        "class": str(cls),
+                        "property": str(prop),
+                        "entities_with": having[prop],
+                        "entities_total": len(group),
+                        "rate": ratio(having[prop], len(group)),
+                        "declared": declared,
+                    }
+                )
+    return {
+        "classes": [{"class": str(cls), "entities_total": len(group)} for cls, group in rows],
+        "properties": [str(prop) for prop in columns],
+        "pairs": pairs,
+        "class_count": len(ranked),
+        "property_count": len(candidates),
+        "classes_truncated": len(ranked) > len(rows),
+        "properties_truncated": len(candidates) > len(columns),
     }

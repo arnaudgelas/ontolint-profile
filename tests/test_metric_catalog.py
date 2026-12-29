@@ -77,6 +77,12 @@ COVERED_FIELDS: dict[str, str] = {
     "graph.degree_by_class.untyped.**": "count in_degree max mean median min out_degree p95 p99",
     "graph.edge_signatures.signatures.[].**": "count predicate source_class source_kind target_class target_datatype "
     "target_kind",
+    "graph.predicates_per_entity.all.**": "count max mean median min p95 p99",
+    "graph.predicates_per_entity.classes.**": "class count max mean median min p95 p99 predicates",
+    "graph.predicates_per_entity.untyped.**": "count max mean median min p95 p99",
+    "graph.predicates_per_entity.other.**": "count max mean median min p95 p99",
+    "graph.class_property_coverage.classes.**": "class entities_total",
+    "graph.class_property_coverage.pairs.**": "class declared entities_total entities_with property rate",
     "terms.[].subject_types.**": "class classes count other truncated untyped",
     "terms.[].object_types.**": "class classes count literal other truncated untyped",
     "terms.[].inverse.**": "inverse_assertion_count inverse_of reciprocal_count reciprocal_rate",

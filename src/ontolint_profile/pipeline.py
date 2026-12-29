@@ -133,7 +133,8 @@ def _assemble(
     """Profile parsed graphs. ``exact`` says whether the data graph was parsed by this package, with the text kept."""
     options = dataclasses.replace(options, exact_lexical_forms=options.exact_lexical_forms or exact)
     (ontology_graph, _), (data_graph, dataset, _) = ontology, data
-    profile = profile_population(ontology_graph, data_graph, context=context, options=options)
+    shapes_graph = None if options.shapes_path is None else _load(options.shapes_path, options.data_base_iri)[0]
+    profile = profile_population(ontology_graph, data_graph, context=context, options=options, shapes=shapes_graph)
     scoped = dataclasses.replace(context, exclusions=effective_exclusions(context, options))
     provenance = (
         profile_named_graphs(
@@ -141,15 +142,12 @@ def _assemble(
             dataset,
             context=scoped,
             options=options,
+            shapes=shapes_graph,
         )
         if dataset is not None
         else None
     )
-    shapes = None
-    if options.shapes_path is not None:
-        shapes = profile_shapes(
-            data_graph, _load(options.shapes_path, options.data_base_iri)[0], ontology=ontology_graph
-        )
+    shapes = None if shapes_graph is None else profile_shapes(data_graph, shapes_graph, ontology=ontology_graph)
     manifest = None
     if options.manifest_path is not None:
         summary = summarize_manifest(
