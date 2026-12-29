@@ -1,11 +1,14 @@
 """Which shapes a result counts for: SHACL's focus nodes, followed through ``sh:property`` (issue #71)."""
 
+import random
+import sys
 from typing import Any
 
 import pytest
-from rdflib import Graph
+from rdflib import Graph, URIRef
+from rdflib.term import Node
 
-from ontolint_profile.shapes import profile_shapes
+from ontolint_profile.shapes import _cyclic, profile_shapes  # pyright: ignore[reportPrivateUsage]
 
 _PREFIXES = """
 @prefix ex: <https://example.test/> .
@@ -299,3 +302,27 @@ def test_a_shape_that_is_its_own_property_shape_counts_the_nodes_it_hands_itself
         "ex:a ex:p ex:b ; ex:ok 1 . ex:b ex:p ex:c .",
     )
     assert numbers(shape(r, "P")) == (3, 2, 2)  # a, b, c; b and c lack ex:ok
+
+
+def test_the_shapes_on_a_cycle_are_those_that_reach_themselves() -> None:
+    rng = random.Random(0)  # noqa: S311 - reproducible graphs, not secrets
+    for _ in range(500):
+        nodes: list[Node] = [URIRef(f"{_EX}{n}") for n in range(rng.randint(1, 8))]
+        graph = {n: [c for c in nodes if rng.random() < 0.2] for n in nodes}
+        expected: set[Node] = set()
+        for start in nodes:
+            seen: set[Node] = set()
+            todo = list(graph[start])
+            while todo:
+                node = todo.pop()
+                if node not in seen:
+                    seen.add(node)
+                    todo.extend(graph[node])
+            if start in seen:
+                expected.add(start)
+        assert _cyclic(graph) == expected
+
+
+def test_a_cycle_longer_than_the_recursion_limit_is_found() -> None:
+    nodes: list[Node] = [URIRef(f"{_EX}{n}") for n in range(sys.getrecursionlimit() * 2)]
+    assert _cyclic({n: [nodes[(i + 1) % len(nodes)]] for i, n in enumerate(nodes)}) == set(nodes)
