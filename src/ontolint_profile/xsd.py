@@ -31,6 +31,7 @@ import threading
 from collections.abc import Generator
 from contextlib import contextmanager
 from decimal import Decimal
+from math import gcd
 
 import rdflib
 from rdflib import OWL, RDF, RDFS, XSD, Literal, URIRef
@@ -262,6 +263,27 @@ def _value_in_other_range(lit: Literal, datatype: str, range_: str, *, exact: bo
     return derives_from(datatype, XSD_NS + "duration") and is_duration_value_of(str(lit), range_)
 
 
+def _from_plain_literal(lit: Literal) -> Literal:
+    """The string or tagged string that a well-formed ``rdf:PlainLiteral`` denotes (``text@tag``)."""
+    text, _, tag = str(lit).rpartition("@")
+    return Literal(text, lang=tag) if tag else Literal(text)
+
+
+def _rational_in(lit: Literal, range_: str) -> bool:
+    """Whether the value of a well-formed ``owl:rational`` is in the value space of the XSD datatype ``range_``."""
+    # Through Decimal, because int() refuses strings of thousands of digits.
+    numerator, denominator = (int(Decimal(part)) for part in str(lit).split("/"))
+    divisor = gcd(numerator, denominator)
+    numerator, denominator = numerator // divisor, denominator // divisor
+    if denominator == 1 and range_ in INT_BOUNDS:
+        low, high = INT_BOUNDS[range_]
+        return (low is None or numerator >= low) and (high is None or numerator <= high)
+    # An xsd:decimal is a fraction over a power of ten: the denominator's only primes are 2 and 5, and neither can
+    # occur more often than the denominator has bits.
+    terminates = pow(10, denominator.bit_length(), denominator) == 0
+    return terminates and range_ in (_DECIMAL, XSD_NS + "anyAtomicType", XSD_NS + "anySimpleType")
+
+
 def satisfies_range(lit: Literal, range_: URIRef, *, exact: bool) -> bool:
     """Whether a literal's value is in the value space of the datatype ``range_`` (see the module docstring).
 
@@ -271,14 +293,18 @@ def satisfies_range(lit: Literal, range_: URIRef, *, exact: bool) -> bool:
         return True
     if is_ill_typed(lit, exact=exact):
         return False
+    if literal_datatype(lit) == str(RDF.PlainLiteral):
+        lit = _from_plain_literal(lit)
     datatype, target = literal_datatype(lit), str(range_)
+    if datatype == str(OWL.rational) and target.startswith(XSD_NS):
+        return _rational_in(lit, target)
+    if target == str(RDF.PlainLiteral):
+        # OWL 2 section 4.3: the strings and the language-tagged strings.
+        return datatype == LANG_STRING or derives_from(datatype, XSD_STRING)
     if range_ in (OWL.real, OWL.rational):
         # OWL 2 section 4.1: every decimal is a rational and every rational a real; float and double are disjoint.
         rationals = (str(OWL.rational), _DECIMAL)
         return datatype == target or any(derives_from(datatype, base) for base in rationals)
-    if range_ == RDF.PlainLiteral:
-        # OWL 2 section 4.3: the strings and the language-tagged strings.
-        return datatype in (target, LANG_STRING) or derives_from(datatype, XSD_STRING)
     return (
         derives_from(datatype, target)
         or _value_in_integer_range(lit, datatype, target)
