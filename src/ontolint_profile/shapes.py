@@ -254,15 +254,26 @@ class _ValueNodes:
         return self._cache[shape, focus]
 
 
-def _validated_graph(data: Graph, ontology: Graph) -> Graph:
+def _failure(exc: Exception) -> str:
+    first = str(exc).splitlines()[0] if str(exc) else ""
+    first = re.sub(r"'n[0-9a-f]{16,}'", "'<blank node>'", first)
+    return f"shacl_validation_failed: {type(exc).__name__}: {first}"
+
+
+def _validated_graph(data: Graph, ontology: Graph) -> tuple[Graph, str | None]:
     """The data plus the ontology's axioms and named individuals, as pyshacl would mix them for ``ont_graph``.
 
     Built once and handed to pyshacl, so that what is validated and what results are traced through are one graph,
-    blank nodes of the ontology included.
+    blank nodes of the ontology included. An ontology pyshacl cannot mix in (a cyclic RDF list) is an error of this
+    section, returned with the data alone.
     """
     if not len(ontology):
-        return data
-    return inoculate(cast("Any", _copy(data)), ontology)
+        return data, None
+    try:
+        with _quiet_logging():
+            return inoculate(cast("Any", _copy(data)), ontology), None
+    except Exception as exc:  # noqa: BLE001 - pyshacl raises many types on a malformed ontology
+        return data, _failure(exc)
 
 
 def _all_targets(
@@ -590,9 +601,7 @@ def _run_pyshacl(data: Graph, shapes: Graph) -> tuple[Graph | None, str | None]:
                 debug=False,
             )[1]
     except Exception as exc:  # noqa: BLE001 - pyshacl raises many types on malformed shapes
-        first = str(exc).splitlines()[0] if str(exc) else ""
-        first = re.sub(r"'n[0-9a-f]{16,}'", "'<blank node>'", first)
-        return None, f"shacl_validation_failed: {type(exc).__name__}: {first}"
+        return None, _failure(exc)
     if not isinstance(report, Graph):
         return None, "shacl_validation_failed: no report graph"
     return report, None
@@ -734,13 +743,13 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     deactivated = {s for s, state in states.items() if state == "off"}
     excluded, broken = _not_run(shapes, states)
     own = {s: _own_targets(shapes, data, ont, s) for s in shape_nodes}
-    validated = _validated_graph(data, ont)
+    validated, mix_error = _validated_graph(data, ont)
     # What pyshacl selects, to trace results: it can exceed ``own`` (the data's targets, which are what is reported)
     # where the ontology types a named individual.
     selected = own if validated is data else {s: _own_targets(shapes, validated, Graph(), s) for s in shape_nodes}
     values = _ValueNodes(shapes, validated)
     targets = _all_targets(shapes, own, states, excluded | broken, values)
-    report, error = _run_pyshacl(validated, shapes)
+    report, error = (None, mix_error) if mix_error else _run_pyshacl(validated, shapes)
 
     results: list[dict[str, Any]] = []
     if report is not None:

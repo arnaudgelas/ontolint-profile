@@ -3,6 +3,7 @@ import json
 import textwrap
 from typing import Any
 
+import pytest
 from rdflib import Graph
 
 from ontolint_profile.shapes import profile_shapes
@@ -191,3 +192,27 @@ def test_json_deterministic_unmutated_no_score() -> None:
         assert "score" not in e
         for name in _RATE_KEYS:
             assert f"{name}_rate" in e and f"{name}_node_count" in e
+
+
+_OWL = "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n"
+_ANY_SHAPE = "ex:S a sh:NodeShape ; sh:targetClass ex:C ; sh:property [ sh:path ex:p ; sh:minCount 1 ] ."
+
+
+def test_an_ontology_that_cannot_be_mixed_in_is_an_error_in_the_section_not_a_crash() -> None:
+    cyclic = ttl(_OWL + "ex:U a owl:Class ; owl:unionOf _:l . _:l rdf:first ex:C ; rdf:rest _:l .")
+
+    result = profile_shapes(ttl("ex:a a ex:C ."), ttl(_ANY_SHAPE), ontology=cyclic)
+
+    assert result["error"].startswith("shacl_validation_failed: ValueError: List contains a recursive")
+    assert result["graph"]["conforming_node_count"] is None
+    assert result["violations"] is None
+
+
+def test_mixing_in_the_ontology_logs_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    ontology = ttl(_OWL + 'ex:k a owl:NamedIndividual ; ex:p "abc"^^xsd:dateTime .')
+    data = ttl("ex:a a ex:C .")
+    caplog.clear()
+
+    profile_shapes(data, ttl(_ANY_SHAPE), ontology=ontology)
+
+    assert caplog.records == []
