@@ -93,9 +93,10 @@ def _copy(graph: Graph) -> Graph:
 def _graph_id(identifier: Node) -> str:
     """The id of a named graph: a function of its name alone, and different for any two names.
 
-    An IRI with a scheme and a blank node label without ``:`` are written as they are. Anything else could be read as
-    another graph's id, so it is marked: ``<iri>`` for a relative IRI (or one starting like a mark), ``_:label`` for
-    a blank node. ``default`` is left to the default graph. Only TriX, or a caller's own dataset, names graphs so.
+    An IRI with ``:`` and a blank node label without one are written as they are. Anything else could be read as
+    another graph's id, so it is marked: ``<iri>`` for an IRI without ``:`` (or one starting like a mark),
+    ``_:label`` for a blank node. ``default`` is left to the default graph. Only TriX, or a caller's own dataset,
+    names graphs so.
     """
     name = str(identifier)
     if isinstance(identifier, BNode):
