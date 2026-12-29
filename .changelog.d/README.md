@@ -10,7 +10,7 @@ timeline records who did.
 
 The check does not block merging. One new file satisfies it for the whole pull request, and it cannot tell whether
 that file describes your change: that is for the review. A change outside what it looks at can still need an entry,
-for example one to which files are packaged.
+for example one to `MANIFEST.in` or to the package's name or license files.
 
 ## Name
 

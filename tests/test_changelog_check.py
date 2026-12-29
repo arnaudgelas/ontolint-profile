@@ -258,7 +258,10 @@ def test_the_workflow_runs_the_check_and_honours_the_label() -> None:
     workflow: dict[Any, Any] = yaml.safe_load((ROOT / ".github" / "workflows" / "changelog.yml").read_text("utf-8"))
     triggers = workflow.get("on", workflow.get(True))  # YAML 1.1 reads a bare `on` as True
     assert isinstance(triggers, dict)
-    assert {"edited", "labeled", "unlabeled", "synchronize"} <= set(triggers["pull_request"]["types"])
+    # exactly this: dropping "opened" skips new pull requests, a branch or path filter skips some altogether
+    assert triggers == {
+        "pull_request": {"types": ["opened", "synchronize", "reopened", "edited", "labeled", "unlabeled"]}
+    }
     assert "concurrency" not in workflow  # a cancelled run reads as not passing
     job = workflow["jobs"]["entry"]
     # the whole condition: without the "!", only labelled pull requests would be checked
