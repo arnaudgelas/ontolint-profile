@@ -79,3 +79,39 @@ def test_checked_datatypes_are_evaluable_and_strings_stay_so() -> None:
     assert result["unevaluable_datatype_count"] == 0
     assert result["evaluable_literal_count"] == len(VALID) + 2
     assert [s["lexical"] for s in result["invalid_lexical_form_samples"]] == ["!!"]
+
+
+# Production [4] NameStartChar of XML 1.0 fifth edition above ASCII, inclusive ranges, as the specification prints them.
+NAME_START_RANGES = (
+    (0xC0, 0xD6),
+    (0xD8, 0xF6),
+    (0xF8, 0x2FF),
+    (0x370, 0x37D),
+    (0x37F, 0x1FFF),
+    (0x200C, 0x200D),
+    (0x2070, 0x218F),
+    (0x2C00, 0x2FEF),
+    (0x3001, 0xD7FF),
+    (0xF900, 0xFDCF),
+    (0xFDF0, 0xFFFD),
+    (0x10000, 0xEFFFF),
+)
+# What production [4a] NameChar adds above ASCII: allowed in a name, not as its first character.
+NAME_REST_ONLY = ((0xB7, 0xB7), (0x300, 0x36F), (0x203F, 0x2040))
+
+
+def test_the_name_productions_hold_at_every_range_boundary() -> None:
+    def contains(ranges: tuple[tuple[int, int], ...], code: int) -> bool:
+        return any(low <= code <= high for low, high in ranges)
+
+    edges = {edge for bounds in NAME_START_RANGES + NAME_REST_ONLY for edge in bounds}
+    wrong: list[str] = []
+    for code in sorted({edge + step for edge in edges for step in (-1, 0, 1)}):
+        start = contains(NAME_START_RANGES, code)
+        rest = start or contains(NAME_REST_ONLY, code)
+        for text, allowed in ((chr(code), start), ("a" + chr(code), rest)):
+            with exact_lexical_forms():
+                literal = Literal(text, datatype=XSD.Name)
+            if is_ill_typed(literal, exact=True) is allowed:
+                wrong.append(f"U+{code:04X} after {len(text) - 1} characters")
+    assert wrong == []
