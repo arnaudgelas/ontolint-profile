@@ -301,6 +301,7 @@ def test_reconcile_match_mismatch_missing() -> None:
         "observed_triples": 4,
         "delta": 0,
         "relation": "matches",
+        "cross_graph_duplicate_triple_count": 0,
     }
     assert result["beta"]["delta"] == -3
     assert result["beta"]["relation"] == "delta_nonzero"
@@ -309,6 +310,7 @@ def test_reconcile_match_mismatch_missing() -> None:
         "observed_triples": None,
         "delta": None,
         "relation": "unknown",
+        "cross_graph_duplicate_triple_count": None,
     }
     assert result["unattributed"]["manifest_triples"] is None
     assert result["unattributed"]["observed_triples"] == 2

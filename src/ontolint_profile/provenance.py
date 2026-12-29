@@ -254,7 +254,9 @@ def profile_named_graphs(  # noqa: PLR0913
     The context's exclusions apply to every per-graph, per-source and pooled statistic, as they do to the main
     profile: ``graphs.*.triples`` and ``sources.*.excluded_triple_count`` say how much was left out. Per-source
     counts are over the **union** of the source's graphs, so a triple repeated in two of its graphs counts once, in
-    ``triples`` or in ``excluded_triple_count``.
+    ``triples`` or in ``excluded_triple_count``. ``cross_graph_duplicate_triple_count`` is the number of further
+    copies the union dropped, over all triples, excluded ones included. A repeat inside one graph is never seen
+    (the parsed graph holds one copy), so it is not in this count.
 
     Reasoning follows the main profile's rule: presence and counts of terms (``comparison``,
     ``observed_*`` and ``unused_*`` counts, ``typed_*``) count the input in every mode, as
@@ -304,6 +306,8 @@ def profile_named_graphs(  # noqa: PLR0913
                 union.add(triple)
                 pooled.add(triple)
         sources[source] = _source_summary(_public_profile(ontology, union, options, scoped), ids)
+        # Counted before the exclusions, like the graphs' own ``triples``: they never change a reconciliation.
+        sources[source]["cross_graph_duplicate_triple_count"] = sum(len(entries[g]) for g in ids) - len(union)
         profiled, _ = excluded.apply(union)
         sources[source]["domain_range"] = _source_domain_range(ontology, profiled, reasoning, exact=exact_lexical_forms)
         literals = profile_literals(profiled, exact_lexical_forms=exact_lexical_forms)
@@ -551,5 +555,6 @@ def reconcile_manifest(summary: Mapping[str, Any], named_graph_profile: Mapping[
             "observed_triples": observed,
             "delta": delta,
             "relation": relation,
+            "cross_graph_duplicate_triple_count": read.get("cross_graph_duplicate_triple_count"),
         }
     return result

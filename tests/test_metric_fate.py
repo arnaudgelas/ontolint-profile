@@ -412,7 +412,13 @@ def test_reconciliation_keeps_relation_which_says_more_than_the_dropped_status(t
     rows = rich_profile(tmp_path)["manifest"]["reconciliation"]
     assert rows
     for row in rows.values():
-        assert set(row) == {"manifest_triples", "observed_triples", "delta", "relation"}
+        assert set(row) == {
+            "manifest_triples",
+            "observed_triples",
+            "delta",
+            "relation",
+            "cross_graph_duplicate_triple_count",
+        }
         assert row["relation"] in {"matches", "delta_nonzero", "unknown"}
 
 
