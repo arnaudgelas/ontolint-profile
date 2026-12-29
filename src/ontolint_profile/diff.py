@@ -50,6 +50,29 @@ def _digest(profile: Mapping[str, Any], key: str) -> Any:
     return info.get("digest") if _is_mapping(info) else None
 
 
+def _named_graph(context: Mapping[str, Any]) -> Any:
+    """The one named graph a profile describes (a per-graph profile, or a live read restricted to a graph), or ``None``.
+
+    The identifier of a whole input is a path or an endpoint, which may differ between runs of the same data.
+    """
+    if context.get("named_graph_scope") == "single_named_graph":
+        return _get(context, "dataset", "identifier")
+    return _get(context, "snapshot", "named_graph")
+
+
+def _same_graph_of_same_bytes(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
+    """Whether both profiles are of one named graph, read the same way from byte-identical containers.
+
+    This shows only that a graph is unchanged: containers that differ say nothing about one of their graphs.
+    """
+    contexts = [_ctx(before), _ctx(after)]
+    if any(c.get("named_graph_scope") != "single_named_graph" for c in contexts):
+        return False
+    keys = ("container_digest", "identifier", "format", "base_iri")
+    b, a = ([_get(c, "dataset", key) for key in keys] for c in contexts)
+    return None not in b and b == a
+
+
 def check_comparable(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
     """Decide whether two profiles may be compared; blocking ``reasons`` and non-blocking ``warnings``."""
     reasons: set[str] = set()
@@ -109,16 +132,11 @@ def _check_term_selection(
 
 
 def _warnings(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
-    warnings: list[str] = []
+    warnings = _digest_warnings(before, after)
     cb, ca = _ctx(before), _ctx(after)
-    for key in ("ontology", "dataset"):
-        db, da = _digest(before, key), _digest(after, key)
-        if db is None:
-            warnings.append(f"{key} digest missing in before: change cannot be attributed")
-        if da is None:
-            warnings.append(f"{key} digest missing in after: change cannot be attributed")
-        if db is not None and da is not None and db != da:
-            warnings.append(f"{key} digest changed")
+    graph_before, graph_after = _named_graph(cb), _named_graph(ca)
+    if graph_before != graph_after:
+        warnings.append(f"named graph differs: {graph_before!r} vs {graph_after!r}")
     for key in ("source_system", "tenant"):
         if cb.get(key) != ca.get(key):
             warnings.append(f"{key} changed: {cb.get(key)!r} vs {ca.get(key)!r}")
@@ -130,6 +148,21 @@ def _warnings(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
     limit_after = ca.get("distribution_limit", _UNRECORDED_DISTRIBUTION_LIMIT)
     if limit_before != limit_after:
         warnings.append(f"distribution limit differs: {limit_before!r} vs {limit_after!r}")
+    return warnings
+
+
+def _digest_warnings(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    warnings: list[str] = []
+    for key in ("ontology", "dataset"):
+        if key == "dataset" and _same_graph_of_same_bytes(before, after):
+            continue
+        db, da = _digest(before, key), _digest(after, key)
+        if db is None:
+            warnings.append(f"{key} digest missing in before: change cannot be attributed")
+        if da is None:
+            warnings.append(f"{key} digest missing in after: change cannot be attributed")
+        if db is not None and da is not None and db != da:
+            warnings.append(f"{key} digest changed")
     return warnings
 
 
@@ -439,7 +472,9 @@ def _attribution(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[st
     inference = [tuple(c.get(k) for k in ("reasoning", "input_inference", "data_status")) for c in (cb, ca)]
     return {
         "ontology": _status(_digest(before, "ontology"), _digest(after, "ontology")),
-        "dataset": _status(_digest(before, "dataset"), _digest(after, "dataset")),
+        "dataset": "unchanged"
+        if _same_graph_of_same_bytes(before, after)
+        else _status(_digest(before, "dataset"), _digest(after, "dataset")),
         "source_system": _status(cb.get("source_system"), ca.get("source_system")),
         "tenant": _status(cb.get("tenant"), ca.get("tenant")),
         "mapper": _status(cb.get("pipeline_version"), ca.get("pipeline_version")),

@@ -68,6 +68,9 @@ class InputInfo:
     version: str | None = None
     base_iri: str | None = None
     base_iri_supplied: bool = False
+    container_digest: str | None = field(default=None, kw_only=True)
+    """For one named graph of a dataset: the digest of the bytes the dataset was parsed from. ``digest`` stays
+    ``None``, the graph has none. It is left out of the output when ``None``."""
 
 
 @dataclass(frozen=True)
@@ -431,6 +434,13 @@ def _term_inventory(env: _TermEnv) -> tuple[dict[str, Any], ...]:
     return tuple(sorted(records, key=lambda r: (r["kind"], r["term"])))
 
 
+def _input_dict(info: InputInfo) -> dict[str, Any]:
+    values = asdict(info)
+    if info.container_digest is None:  # only a part of a parsed container has one
+        del values["container_digest"]
+    return values
+
+
 def _context_dict(
     ontology: Graph,
     data: Graph,
@@ -444,10 +454,10 @@ def _context_dict(
         "profiler_version": __version__,
         "observed_at": observed_at.isoformat() if observed_at else None,
         "ontology": {
-            **asdict(context.ontology),
+            **_input_dict(context.ontology),
             "version": context.ontology.version or extras.ontology_version(ontology),
         },
-        "dataset": asdict(context.dataset),
+        "dataset": _input_dict(context.dataset),
         "reasoning": "none" if mode == "asserted" else mode,
         "input_inference": context.input_inference,
         "data_status": data_status(context.input_inference, mode),
