@@ -26,6 +26,7 @@ from collections import defaultdict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from rdflib import Graph
 
@@ -186,7 +187,11 @@ def hot_spots(arguments: Sequence[str], limit: int = 8) -> list[tuple[str, float
     profile = cProfile.Profile()
     profile.runcall(run_here, arguments)
     spent: defaultdict[str, float] = defaultdict(float)
-    for (path, _, _), (_, _, own, _, _) in pstats.Stats(profile).stats.items():  # type: ignore[attr-defined]
+    # `stats` is not in the type stubs: (file, line, function) -> (calls, calls, own time, cumulative, callers)
+    timings = cast(
+        "dict[tuple[str, int, str], tuple[int, int, float, float, object]]", vars(pstats.Stats(profile))["stats"]
+    )
+    for (path, _, _), (_, _, own, _, _) in timings.items():
         parts = Path(path).parts
         for package in ("ontolint_profile", "rdflib", "pyshacl"):
             if package in parts:
