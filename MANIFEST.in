@@ -1,4 +1,4 @@
-include CHANGELOG.md LICENSE NOTICE README.md
+include CHANGELOG.md CONTRIBUTING.md LICENSE NOTICE README.md
 recursive-include docs *.md
 graft tests
 # The tests also check the release scripts, the workflows and the pending changelog entries.

@@ -110,15 +110,10 @@ which affect reported numbers.
 Neo4j and other non-SPARQL stores are intentionally not bundled. They plug in by implementing the
 `SnapshotAdapter` protocol in `ontolint_profile.adapters`.
 
-## Development
+## Contributing
 
-```bash
-uv sync
-uv run ruff format --check && uv run ruff check && uv run pyright && uv run mypy \
-    && uv run mypy --platform win32 && uv run pytest -n auto -W error
-```
-
-Keep the core dependency set small; database-specific adapters should be separate packages.
+See [`CONTRIBUTING.md`](https://github.com/arnaudgelas/ontolint-profile/blob/main/CONTRIBUTING.md) for how to set up,
+check and submit a change.
 
 ## License
 
