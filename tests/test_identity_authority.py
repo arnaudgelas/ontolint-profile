@@ -45,10 +45,11 @@ def test_a_non_default_port_is_a_different_authority() -> None:
 
 def test_credentials_inside_an_iri_never_reach_the_report() -> None:
     graph = Graph().parse(data=PREFIX + "e:a e:p <https://alice:s3cret@other.test/x> .", format="turtle")
-    text = json.dumps(profile_identity(graph))
+    result = profile_identity(graph)
+    text = json.dumps(result)
     assert "s3cret" not in text
     assert "alice" not in text
-    assert "https://other.test" in text
+    assert result["links"]["external_authorities"] == [{"authority": "https://other.test", "count": 1}]
 
 
 def test_non_hierarchical_iris_keep_their_scheme_only_authority() -> None:
