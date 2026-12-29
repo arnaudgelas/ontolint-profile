@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import heapq
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
+from itertools import chain
 from typing import Any
 
 from rdflib import RDF, RDFS, XSD, BNode, Graph, Literal, URIRef
@@ -322,22 +323,22 @@ def _ends(node: Node, types: Mapping[Node, frozenset[URIRef]]) -> tuple[_End, ..
     return (("blank_node" if isinstance(node, BNode) else "untyped", "", ""),)
 
 
-_Signature = tuple[_End, str, _End]  # source, predicate, target
+_Ends = tuple[_End, ...]
+# (predicate, what the subject counts as, what the object counts as) -> number of triples
+_Grouped = Counter[tuple[str, _Ends, _Ends]]
 
 
-def _grouped_edges(
-    data: Graph, types: Mapping[Node, frozenset[URIRef]]
-) -> Counter[tuple[str, tuple[_End, ...], tuple[_End, ...]]]:
+def _grouped_edges(data: Graph, types: Mapping[Node, frozenset[URIRef]]) -> _Grouped:
     """Edges per (predicate, what the subject counts as, what the object counts as): class pairs not yet expanded."""
-    ends: dict[Node, tuple[_End, ...]] = {}
+    ends: dict[Node, _Ends] = {}
 
-    def ends_of(node: Node) -> tuple[_End, ...]:
+    def ends_of(node: Node) -> _Ends:
         found = ends.get(node)
         if found is None:
             found = ends[node] = _ends(node, types)
         return found
 
-    grouped: Counter[tuple[str, tuple[_End, ...], tuple[_End, ...]]] = Counter()
+    grouped: _Grouped = Counter()
     for subject, predicate, obj in data:
         if predicate == RDF.type or not isinstance(predicate, URIRef):
             continue
@@ -348,26 +349,46 @@ def _grouped_edges(
     return grouped
 
 
-def _signature_counts(
-    grouped: Counter[tuple[str, tuple[_End, ...], tuple[_End, ...]]], totals: Counter[str]
-) -> Iterator[tuple[_Signature, int]]:
-    """Every signature with its count, one (predicate, source) pair at a time, so only one pair's targets are held.
-
-    ``totals`` receives ``distinct`` (signatures) and ``assertions`` (the sum of their counts).
-    """
-    pairs: defaultdict[tuple[str, _End], list[tuple[tuple[_End, ...], int]]] = defaultdict(list)
-    for (iri, sources, targets), count in grouped.items():
-        for source in sources:
-            pairs[iri, source].append((targets, count))
-    for (iri, source), entries in pairs.items():
-        counts: Counter[_End] = Counter()
-        for targets, count in entries:
+def _target_counts(entries: list[tuple[tuple[int, ...], int]]) -> Counter[int]:
+    """Assertions per target over one (source, predicate) pair's groups."""
+    # Most groups hold a single triple; counting those together is done in C.
+    counts = Counter(chain.from_iterable(targets for targets, count in entries if count == 1))
+    for targets, count in entries:
+        if count != 1:
             for target in targets:
                 counts[target] += count
-        totals["distinct"] += len(counts)
-        totals["assertions"] += sum(counts.values())
-        for target, count in counts.items():
-            yield (source, iri, target), count
+    return counts
+
+
+def _top_signatures(grouped: _Grouped, limit: int) -> tuple[list[tuple[_End, str, _End, int]], int, int]:
+    """The ``limit`` largest signatures, the number of distinct ones and the sum of all their counts.
+
+    One (source, predicate) pair is counted at a time, so only its targets and the best ``limit`` rows so far are held.
+    Ends are replaced by their rank in sorted order, which keeps the order of ties and makes them cheap to compare.
+    """
+    order = sorted({end for _, sources, targets in grouped for end in chain(sources, targets)})
+    rank = {end: index for index, end in enumerate(order)}
+    pairs: defaultdict[tuple[int, str], list[tuple[tuple[int, ...], int]]] = defaultdict(list)
+    for (iri, sources, targets), count in grouped.items():
+        entry = (tuple(rank[end] for end in targets), count)  # one object, shared by every source
+        for end in sources:
+            pairs[rank[end], iri].append(entry)
+
+    best: list[tuple[int, tuple[int, str, int]]] = []  # (-count, signature), smallest first
+    distinct = assertions = 0
+    for (source, iri), entries in pairs.items():
+        counts = _target_counts(entries)
+        distinct += len(counts)
+        assertions += sum(counts.values())
+        # With the list full, a signature below its last count cannot enter it, nor one equal to it that sorts later.
+        floor = 0
+        if best and len(best) == limit:
+            worst, (worst_source, worst_iri, _) = best[-1]
+            floor = -worst + ((source, iri) > (worst_source, worst_iri))
+        found = [(-count, (source, iri, target)) for target, count in counts.items() if count >= floor]
+        if found:
+            best = heapq.nsmallest(limit, best + found)
+    return [(order[s], iri, order[t], -count) for count, (s, iri, t) in best], distinct, assertions
 
 
 def edge_signatures(data: Graph, types: Mapping[Node, frozenset[URIRef]], limit: int) -> dict[str, Any]:
@@ -378,14 +399,11 @@ def edge_signatures(data: Graph, types: Mapping[Node, frozenset[URIRef]], limit:
     counts can sum to more than the assertions.
 
     The signatures can outnumber the triples by far (classes of the subject times classes of the object, on every
-    triple), so they are never all held at once: they are counted for one (predicate, source) pair at a time, and only
-    the ``limit`` largest are kept. Time is linear in the triples plus, for each distinct (type set, predicate, type
-    set), the product of the two set sizes; memory is linear in the triples.
+    triple), so they are never all held at once. Time is linear in the triples plus, for each distinct (type set,
+    predicate, type set), the product of the two set sizes; memory is linear in the triples plus the rows kept,
+    ``min(limit, distinct signatures)``.
     """
-    totals: Counter[str] = Counter()
-    signatures = _signature_counts(_grouped_edges(data, types), totals)
-    # nsmallest reads nothing when asked for nothing, and the totals are needed all the same.
-    top = heapq.nsmallest(max(limit, 1), signatures, key=lambda item: (-item[1], item[0]))[:limit]
+    top, distinct, assertions = _top_signatures(_grouped_edges(data, types), limit)
     return {
         "signatures": [
             {
@@ -397,9 +415,9 @@ def edge_signatures(data: Graph, types: Mapping[Node, frozenset[URIRef]], limit:
                 "target_datatype": datatype or None,
                 "count": count,
             }
-            for ((source_kind, source_class, _), predicate, (target_kind, target_class, datatype)), count in top
+            for (source_kind, source_class, _), predicate, (target_kind, target_class, datatype), count in top
         ],
-        "other": totals["assertions"] - sum(count for _, count in top),
-        "distinct_signature_count": totals["distinct"],
-        "truncated": totals["distinct"] > len(top),
+        "other": assertions - sum(count for *_, count in top),
+        "distinct_signature_count": distinct,
+        "truncated": distinct > len(top),
     }
