@@ -371,29 +371,33 @@ def _top_signatures(grouped: _Grouped, limit: int) -> tuple[list[tuple[_End, str
     """
     order = sorted({end for _, sources, targets in grouped for end in chain(sources, targets)})
     rank = {end: index for index, end in enumerate(order)}
-    pairs: defaultdict[tuple[int, str], list[tuple[tuple[int, ...], int]]] = defaultdict(list)
+    predicates: defaultdict[str, list[tuple[_Ends, tuple[tuple[int, ...], int]]]] = defaultdict(list)
     for (iri, sources, targets), count in grouped.items():
-        entry = (tuple(rank[end] for end in targets), count)  # one object, shared by every source
-        for end in sources:
-            pairs[rank[end], iri].append(entry)
+        predicates[iri].append((sources, (tuple(rank[end] for end in targets), count)))
 
     best: list[tuple[int, tuple[int, str, int]]] = []  # (-count, signature)
     cut: tuple[int, tuple[int, str, int]] | None = None  # the last row kept by the latest cut
     distinct = assertions = 0
-    for (source, iri), entries in pairs.items():
-        counts = _target_counts(entries)
-        distinct += len(counts)
-        assertions += sum(counts.values())
-        # Once ``limit`` rows have been kept, a signature below the last of them cannot enter the list, nor one with
-        # its count that sorts later.
-        floor = 0
-        if cut is not None:
-            worst, (worst_source, worst_iri, _) = cut
-            floor = -worst + ((source, iri) > (worst_source, worst_iri))
-        best.extend((-count, (source, iri, target)) for target, count in counts.items() if count >= floor)
-        if len(best) >= 2 * limit:
-            best = heapq.nsmallest(limit, best)
-            cut = best[-1] if best else None
+    for iri, groups in predicates.items():
+        # Split by source one predicate at a time: for all predicates at once this is as large as sources x predicates.
+        by_source: defaultdict[int, list[tuple[tuple[int, ...], int]]] = defaultdict(list)
+        for sources, entry in groups:  # one entry object, shared by every source
+            for end in sources:
+                by_source[rank[end]].append(entry)
+        for source, entries in by_source.items():
+            counts = _target_counts(entries)
+            distinct += len(counts)
+            assertions += sum(counts.values())
+            # Once ``limit`` rows have been kept, a signature below the last of them cannot enter the list, nor one
+            # with its count that sorts later.
+            floor = 0
+            if cut is not None:
+                worst, (worst_source, worst_iri, _) = cut
+                floor = -worst + ((source, iri) > (worst_source, worst_iri))
+            best.extend((-count, (source, iri, target)) for target, count in counts.items() if count >= floor)
+            if len(best) >= 2 * limit:
+                best = heapq.nsmallest(limit, best)
+                cut = best[-1] if best else None
     top = heapq.nsmallest(limit, best)
     return [(order[s], iri, order[t], -count) for count, (s, iri, t) in top], distinct, assertions
 
@@ -407,8 +411,8 @@ def edge_signatures(data: Graph, types: Mapping[Node, frozenset[URIRef]], limit:
 
     The signatures can outnumber the triples by far (classes of the subject times classes of the object, on every
     triple), so they are never all held at once. Time is linear in the triples plus, for each distinct (type set,
-    predicate, type set), the product of the two set sizes, then sorting of the candidate rows; memory is linear in the
-    triples plus the rows kept, ``min(limit, distinct signatures)``.
+    predicate, type set), the product of the two set sizes, then sorting of the candidate rows. Memory is that of the
+    distinct groups, of one predicate's groups repeated per subject class, and of the rows kept.
     """
     top, distinct, assertions = _top_signatures(_grouped_edges(data, types), limit)
     return {

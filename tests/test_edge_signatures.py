@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import heapq
 import random
+import tracemalloc
 from collections.abc import Callable, Iterable
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from rdflib import OWL, RDF, RDFS, XSD, BNode, Graph, Literal, Namespace, URIRef
+from rdflib.term import Node
 
 from ontolint_profile import _population_extras, profile_population
 from ontolint_profile.population import ProfileOptions
@@ -243,3 +245,21 @@ def test_the_work_to_keep_the_best_rows_does_not_grow_with_pairs_times_limit(
     section = _section(data, limit=limit)
     assert [row[2] for row in _rows(section)] == [f"p{i:03}" for i in range(min(limit, signatures))]
     assert handled <= 3 * signatures
+
+
+def test_memory_does_not_grow_with_subject_classes_times_predicates() -> None:
+    """One node of 300 classes using 300 predicates has 90,000 signatures from 600 triples."""
+    size = 300
+    data = _graph(
+        *((EX.s, RDF.type, EX[f"C{i:03}"]) for i in range(size)),
+        *((EX.s, EX[f"p{i:03}"], Literal("x")) for i in range(size)),
+    )
+    types: dict[Node, frozenset[URIRef]] = {EX.s: frozenset(EX[f"C{i:03}"] for i in range(size))}
+    tracemalloc.start()
+    try:
+        section = _population_extras.edge_signatures(data, types, 1)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert section["distinct_signature_count"] == size * size
+    assert peak < 3_000_000  # about 20 MB when every (source, predicate) pair was held at once
