@@ -214,6 +214,9 @@ ALIKE = (
     ("<id>_:default</id>", 6),
     ("<id>g</id>", 7),
     ("<uri>g</uri>", 8),
+    ("<id>&lt;g&gt;</id>", 9),
+    ("<uri>_:default</uri>", 10),
+    ("<uri>&lt;_:default&gt;</uri>", 11),
 )
 ALIKE_IDS = {
     "_:urn:g": 1,
@@ -224,6 +227,9 @@ ALIKE_IDS = {
     "_:_:default": 6,
     "g": 7,
     "<g>": 8,
+    "_:<g>": 9,
+    "<_:default>": 10,
+    "<<_:default>>": 11,
 }
 
 
