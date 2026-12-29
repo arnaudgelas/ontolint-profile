@@ -343,7 +343,8 @@ def _grouped_edges(data: Graph, types: Mapping[Node, frozenset[URIRef]]) -> _Gro
         if predicate == RDF.type or not isinstance(predicate, URIRef):
             continue
         sources = ends_of(subject)
-        if sources[0][0] == "blank_node":
+        # A blank source is untyped. So is a literal one, which N3 allows: a source has no kind of its own for it.
+        if sources[0][0] != "class":
             sources = (("untyped", "", ""),)
         grouped[str(predicate), sources, ends_of(obj)] += 1
     return grouped
@@ -363,8 +364,10 @@ def _target_counts(entries: list[tuple[tuple[int, ...], int]]) -> Counter[int]:
 def _top_signatures(grouped: _Grouped, limit: int) -> tuple[list[tuple[_End, str, _End, int]], int, int]:
     """The ``limit`` largest signatures, the number of distinct ones and the sum of all their counts.
 
-    One (source, predicate) pair is counted at a time, so only its targets and the best ``limit`` rows so far are held.
-    Ends are replaced by their rank in sorted order, which keeps the order of ties and makes them cheap to compare.
+    One (source, predicate) pair is counted at a time, so only its targets and fewer than ``2 * limit`` candidate rows
+    are held between pairs. The candidates are cut back to ``limit`` only once they have doubled: cutting after every
+    pair would cost the pairs times ``limit``, quadratic in the rows when the limit is large. Ends are replaced by their
+    rank in sorted order, which keeps the order of ties and makes them cheap to compare.
     """
     order = sorted({end for _, sources, targets in grouped for end in chain(sources, targets)})
     rank = {end: index for index, end in enumerate(order)}
@@ -374,21 +377,25 @@ def _top_signatures(grouped: _Grouped, limit: int) -> tuple[list[tuple[_End, str
         for end in sources:
             pairs[rank[end], iri].append(entry)
 
-    best: list[tuple[int, tuple[int, str, int]]] = []  # (-count, signature), smallest first
+    best: list[tuple[int, tuple[int, str, int]]] = []  # (-count, signature)
+    cut: tuple[int, tuple[int, str, int]] | None = None  # the last row kept by the latest cut
     distinct = assertions = 0
     for (source, iri), entries in pairs.items():
         counts = _target_counts(entries)
         distinct += len(counts)
         assertions += sum(counts.values())
-        # With the list full, a signature below its last count cannot enter it, nor one equal to it that sorts later.
+        # Once ``limit`` rows have been kept, a signature below the last of them cannot enter the list, nor one with
+        # its count that sorts later.
         floor = 0
-        if best and len(best) == limit:
-            worst, (worst_source, worst_iri, _) = best[-1]
+        if cut is not None:
+            worst, (worst_source, worst_iri, _) = cut
             floor = -worst + ((source, iri) > (worst_source, worst_iri))
-        found = [(-count, (source, iri, target)) for target, count in counts.items() if count >= floor]
-        if found:
-            best = heapq.nsmallest(limit, best + found)
-    return [(order[s], iri, order[t], -count) for count, (s, iri, t) in best], distinct, assertions
+        best.extend((-count, (source, iri, target)) for target, count in counts.items() if count >= floor)
+        if len(best) >= 2 * limit:
+            best = heapq.nsmallest(limit, best)
+            cut = best[-1] if best else None
+    top = heapq.nsmallest(limit, best)
+    return [(order[s], iri, order[t], -count) for count, (s, iri, t) in top], distinct, assertions
 
 
 def edge_signatures(data: Graph, types: Mapping[Node, frozenset[URIRef]], limit: int) -> dict[str, Any]:
@@ -400,8 +407,8 @@ def edge_signatures(data: Graph, types: Mapping[Node, frozenset[URIRef]], limit:
 
     The signatures can outnumber the triples by far (classes of the subject times classes of the object, on every
     triple), so they are never all held at once. Time is linear in the triples plus, for each distinct (type set,
-    predicate, type set), the product of the two set sizes; memory is linear in the triples plus the rows kept,
-    ``min(limit, distinct signatures)``.
+    predicate, type set), the product of the two set sizes, then sorting of the candidate rows; memory is linear in the
+    triples plus the rows kept, ``min(limit, distinct signatures)``.
     """
     top, distinct, assertions = _top_signatures(_grouped_edges(data, types), limit)
     return {
