@@ -60,6 +60,37 @@ def test_a_failing_run_is_an_error_not_a_timing(tmp_path: Path) -> None:
         benchmark.run_here(benchmark.cli_arguments("none", inputs))
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="peak memory is not available on Windows")
+def test_peak_memory_is_the_childs_own_not_what_the_parent_reached(tmp_path: Path) -> None:
+    inputs = benchmark.write_inputs(tmp_path, "typed", 100)
+    ballast = b"x" * (600 * 1024 * 1024)
+    del ballast
+
+    peak = benchmark.measure_in_child("parse", inputs)["peak_mib"]
+
+    assert peak is not None and peak < 400
+
+
+def test_a_failing_child_says_why(tmp_path: Path) -> None:
+    inputs = benchmark.write_inputs(tmp_path, "typed", 100)
+    inputs["ontology"].write_text("not turtle {", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match=r"(?s)the none run exited 1.*ontolint-profile exited 2"):
+        benchmark.measure_in_child("none", inputs)
+
+
+def test_a_run_over_budget_is_annotated_and_still_succeeds(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(benchmark, "BUDGET_TRIPLES", 200)
+    monkeypatch.setattr(benchmark, "BUDGET_SECONDS", {"none": 0.0})
+
+    code = benchmark.main(["--sizes", "200", "--shapes", "typed", "--configurations", "none"])
+
+    assert code == 0
+    assert "::warning title=Performance budget::typed 200 none:" in capsys.readouterr().out
+
+
 def test_hot_spots_name_the_profiler_modules(tmp_path: Path) -> None:
     inputs = benchmark.write_inputs(tmp_path, "typed", 500)
 
