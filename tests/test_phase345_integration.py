@@ -154,6 +154,58 @@ def test_diff_cli_comparable_exit_zero(
     assert out["attribution"]["ontology"] == "unchanged"
 
 
+@pytest.mark.parametrize("before_case", ["populated", "missing_block", "no_evaluated_literals"])
+def test_diff_cli_declared_range_conformance_drift(
+    files: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str], before_case: str
+) -> None:
+    prefixes = "@prefix e: <https://e.test/> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n"
+    files["onto"].write_text(
+        ONTOLOGY + "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
+        "@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n"
+        "e:n rdfs:range xsd:integer . e:m a owl:DatatypeProperty ; rdfs:range xsd:date .\n"
+    )
+    before, after = tmp_path / "a.json", tmp_path / "b.json"
+    # Three literals on one evaluated property and one on another: the graph-wide
+    # denominator is four, not the property count, and excludes the undeclared e:z.
+    before_data = (
+        'e:a e:z "ignored" .\n'
+        if before_case == "no_evaluated_literals"
+        else 'e:a e:n 1, 2, 3 ; e:m "missing" ; e:z "ignored" .\n'
+    )
+    files["ttl"].write_text(prefixes + before_data)
+    _profile_to(before, files, capsys)
+    profile = json.loads(before.read_text())
+    rates = profile["semantic"]["literals"]["declared_range_conformance"]
+    empty = before_case == "no_evaluated_literals"
+    assert rates["literal_count"] == (0 if empty else 4)
+    assert rates["conformance_rate"] == (None if empty else 0.75)
+    assert rates["omission_rate"] == (None if empty else 0.25)
+    if before_case == "missing_block":
+        # Model an older serialized profile without this metric, retaining its
+        # real context and other output rather than constructing one by hand.
+        del profile["semantic"]["literals"]["declared_range_conformance"]
+        before.write_text(json.dumps(profile))
+    files["ttl"].write_text(prefixes + 'e:a e:n 1, "missing", "2.5"^^xsd:decimal ; e:m "missing" ; e:z "ignored" .\n')
+    _profile_to(after, files, capsys)
+    assert main(["diff", str(before), str(after)]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["comparable"] is True
+    drift = out["drift"]["literals"]
+    assert drift["declared_range_conformance"] == {
+        "conformance_rate": {
+            "before": None if before_case != "populated" else 0.75,
+            "after": 0.25,
+            "delta": None if before_case != "populated" else -0.5,
+        },
+        "omission_rate": {
+            "before": None if before_case != "populated" else 0.25,
+            "after": 0.5,
+            "delta": None if before_case != "populated" else 0.25,
+        },
+    }
+    assert drift["invalid_lexical_form_rate"] == {"before": 0.0, "after": 0.0, "delta": 0.0}
+
+
 def test_diff_cli_refuses_non_comparable_unless_forced(
     files: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

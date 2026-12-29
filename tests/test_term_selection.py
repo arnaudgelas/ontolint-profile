@@ -54,14 +54,66 @@ def test_cli_records_sorted_unique_terms_even_without_inventory(
     }
 
 
-def test_missing_legacy_policy_is_not_assumed_to_be_the_default() -> None:
-    current, legacy = _profile(ProfileOptions()), _profile(ProfileOptions())
-    assert legacy["context"].pop("term_selection") == {"include_deprecated": False, "abstract_terms": []}
-    for left, right in ((current, legacy), (legacy, current)):
-        check = check_comparable(left, right)
-        assert check["comparable"]
-        assert any("term_selection" in w for w in check["warnings"])
-    assert check_comparable(legacy, legacy)["comparable"]
+@pytest.mark.parametrize("legacy_first", [False, True])
+@pytest.mark.parametrize("legacy_options", [ProfileOptions(), ProfileOptions(include_deprecated=True)])
+def test_one_missing_legacy_policy_blocks_comparison(legacy_first: bool, legacy_options: ProfileOptions) -> None:
+    current, legacy = _profile(ProfileOptions()), _profile(legacy_options)
+    assert current["context"]["term_selection"] == {"include_deprecated": False, "abstract_terms": []}
+    legacy["context"].pop("term_selection")
+    before, after = (legacy, current) if legacy_first else (current, legacy)
+    check = check_comparable(before, after)
+    reason = "term_selection missing from one profile"
+    warning = f"{reason}: term eligibility cannot be verified"
+    assert check["comparable"] is False
+    assert check["reasons"] == [reason]
+    assert warning in check["warnings"]
+    assert diff_profiles(before, after) == {"comparable": False, "reasons": [reason], "changes": None}
+
+    forced = diff_profiles(before, after, force=True)
+    assert forced["comparable"] is True
+    assert forced["forced"] is True
+    assert forced["reasons"] == [reason]
+    assert warning in forced["warnings"]
+    assert "changes" not in forced
+    assert forced["growth"]["graph"]["triples"]["delta"] == 0
+
+
+def test_two_missing_legacy_policies_preserve_backward_compatibility() -> None:
+    before, after = _profile(ProfileOptions()), _profile(ProfileOptions(include_deprecated=True))
+    before["context"].pop("term_selection")
+    after["context"].pop("term_selection")
+    assert before["unused_classes"] != after["unused_classes"]
+    check = check_comparable(before, after)
+    # Neither policy is known: this preserves compatibility, not verified policy equality.
+    assert check["comparable"] is True
+    assert check["reasons"] == []
+    assert not any("term_selection" in w for w in check["warnings"])
+    result = diff_profiles(before, after)
+    assert result["comparable"] is True
+    assert result["forced"] is False
+    assert result["reasons"] == []
+    assert "changes" not in result
+    assert not any("term_selection" in w for w in result["warnings"])
+    assert result["growth"]["graph"]["triples"]["delta"] == 0
+
+
+def test_cli_diff_mixed_legacy_policy(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    current, legacy = _profile(ProfileOptions()), _profile(ProfileOptions(include_deprecated=True))
+    legacy["context"].pop("term_selection")
+    before, after = tmp_path / "current.json", tmp_path / "legacy.json"
+    before.write_text(json.dumps(current))
+    after.write_text(json.dumps(legacy))
+    args = ["diff", str(before), str(after)]
+    reason = "term_selection missing from one profile"
+    assert main(args) == 3
+    assert json.loads(capsys.readouterr().out) == {"comparable": False, "reasons": [reason], "changes": None}
+    assert main([*args, "--force"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["comparable"] is True
+    assert result["forced"] is True
+    assert result["reasons"] == [reason]
+    assert f"{reason}: term eligibility cannot be verified" in result["warnings"]
+    assert result["growth"]["graph"]["triples"]["delta"] == 0
 
 
 def test_top_k_does_not_change_term_selection() -> None:

@@ -134,6 +134,21 @@ _FLOAT_LEXICAL_NORMALIZED = re.compile(rf"(?:{_FLOAT_NUMBER}|[+-]?(?:INF|inf)|Na
 _FLOAT_TYPES = frozenset({XSD_NS + "float", XSD_NS + "double"})
 _BOOLEAN = XSD_NS + "boolean"
 _BOOLEAN_LEXICAL = frozenset({"true", "false", "0", "1"})
+_PADDED_LEXICAL_TYPES = frozenset(
+    XSD_NS + name
+    for name in ("date", "time", "dateTime", "duration", "dayTimeDuration", "yearMonthDuration", "hexBinary")
+)
+
+
+# rdflib uses the general duration parser for both XML Schema duration restrictions.
+# Their lexical spaces are defined by XSD 1.1 Part 2, sections 3.4.26 and 3.4.27:
+# https://www.w3.org/TR/xmlschema11-2/#yearMonthDuration and https://www.w3.org/TR/xmlschema11-2/#dayTimeDuration
+_PADDED_DURATION_SUBTYPES = {
+    XSD_NS + "dayTimeDuration": re.compile(
+        r"-?P(?=[0-9T])(?:[0-9]+D)?(?:T(?=[0-9])(?:[0-9]+H)?(?:[0-9]+M)?(?:[0-9]+(?:\.[0-9]+)?S)?)?"
+    ),
+    XSD_NS + "yearMonthDuration": re.compile(r"-?P(?:[0-9]+Y(?:[0-9]+M)?|[0-9]+M)"),
+}
 
 
 # ``rdflib.NORMALIZE_LITERALS`` is process-global and read each time a Literal is built, so it is switched under a lock
@@ -210,7 +225,16 @@ def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
         collapsed = text.strip(" \t\n\r")
         return collapsed not in _BOOLEAN_LEXICAL or (collapsed == text and lit.ill_typed is True)
     if lit.ill_typed is True:
-        return True
+        text = str(lit)
+        stripped = text.strip(" \t\n\r")
+        restriction = _PADDED_DURATION_SUBTYPES.get(datatype)
+        # rdflib keeps failed input text even when normalization was requested. Recheck just the spelling.
+        return (
+            datatype not in _PADDED_LEXICAL_TYPES
+            or stripped == text
+            or (restriction is not None and restriction.fullmatch(stripped) is None)
+            or Literal(stripped, datatype=lit.datatype, normalize=False).ill_typed is not False
+        )
     if datatype in _FLOAT_TYPES:
         pattern = _FLOAT_LEXICAL if exact else _FLOAT_LEXICAL_NORMALIZED
         return pattern.fullmatch(str(lit).strip(" \t\n\r")) is None

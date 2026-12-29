@@ -56,7 +56,10 @@ keeping aggregates, `--distribution-limit N` to keep more or fewer entries in th
 authority and rejection-reason distributions, `--include-deprecated` to count deprecated terms among the unused ones.
 Use `--abstract-term IRI` repeatedly to exclude abstract terms from adoption. Use the same term selection
 options for both profiles. A change to either option can alter the unused counts with no change to the data,
-so `diff` refuses to compare different recorded policies. It warns if only one profile records a policy.
+so `diff` refuses to compare different recorded policies, or a known policy with an older profile that
+lacks the policy. Two older profiles without recorded policies remain comparable for backward compatibility,
+not because their policies are known to match. `diff --force` deliberately overrides the gate and may report
+eligibility-driven differences. Regenerate historical profiles with matching options for eligibility-sensitive comparisons.
 
 Exit codes: `0` success, `2` usage or input error (printed as `error: ...` on stderr), `3` `diff` found the two
 profiles not comparable.

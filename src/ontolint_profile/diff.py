@@ -72,6 +72,7 @@ def _check_term_selection(
         if before["term_selection"] != after["term_selection"]:
             reasons.add("term_selection differs")
     elif "term_selection" in before or "term_selection" in after:
+        reasons.add("term_selection missing from one profile")
         warnings.append("term_selection missing from one profile: term eligibility cannot be verified")
 
 
@@ -343,8 +344,14 @@ def _drift(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any
             )
             for side in ("domain", "range")
         }
-    if both and _get(sb, "literals") is not None and _get(sa, "literals") is not None:
-        literals = _rates(_get(sb, "literals"), _get(sa, "literals"), ("invalid_lexical_form_rate",))
+    lb, la = _get(sb, "literals"), _get(sa, "literals")
+    if both and lb is not None and la is not None:
+        literals = _rates(lb, la, ("invalid_lexical_form_rate",))
+        literals["declared_range_conformance"] = _rates(
+            _get(lb, "declared_range_conformance"),
+            _get(la, "declared_range_conformance"),
+            ("conformance_rate", "omission_rate"),
+        )
     return {
         "datatypes": datatypes,
         "languages": languages,

@@ -478,3 +478,30 @@ def test_adoption_velocity_with_no_declared_term_stays_a_null_value() -> None:
     velocity = diff_profiles(make(terms=[]), after)["terms"]["adoption_velocity"]
     assert velocity["value"] is None
     assert "status" not in velocity
+
+
+def test_drift_compares_declared_range_conformance_rates() -> None:
+    before = make()
+    after = make()
+    before["semantic"]["literals"]["declared_range_conformance"] = {
+        "conformance_rate": 0.75,
+        "omission_rate": 0.0,
+    }
+    after["semantic"]["literals"]["declared_range_conformance"] = {
+        "conformance_rate": 0.5,
+        "omission_rate": 0.25,
+    }
+    drift = diff_profiles(before, after)["drift"]["literals"]
+    assert drift["declared_range_conformance"] == {
+        "conformance_rate": {"before": 0.75, "after": 0.5, "delta": -0.25},
+        "omission_rate": {"before": 0.0, "after": 0.25, "delta": 0.25},
+    }
+    assert drift["invalid_lexical_form_rate"] == {"before": 0.0, "after": 0.0, "delta": 0.0}
+
+    del before["semantic"]["literals"]["declared_range_conformance"]
+    after["semantic"]["literals"]["declared_range_conformance"]["omission_rate"] = None
+    drift = diff_profiles(before, after)["drift"]["literals"]["declared_range_conformance"]
+    assert drift == {
+        "conformance_rate": {"before": None, "after": 0.5, "delta": None},
+        "omission_rate": {"before": None, "after": None, "delta": None},
+    }

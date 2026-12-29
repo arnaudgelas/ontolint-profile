@@ -399,3 +399,107 @@ def test_a_normalizing_parse_by_the_caller_keeps_invalid_booleans_countable() ->
     data = Graph().parse(data=PREFIXES + text, format="turtle")
     literals = profile_population(Graph(), data).as_dict()["semantic"]["literals"]
     assert literals["invalid_lexical_form_count"] == 2
+
+
+@pytest.mark.parametrize(
+    ("datatype", "valid", "invalid"),
+    [
+        ("date", "2020-01-01", "2020-02-31"),
+        ("time", "10:00:00", "25:00:00"),
+        ("dateTime", "2020-01-01T10:00:00", "2020-01-01T25:00:00"),
+        ("duration", "P1D", "not-a-duration"),
+        ("dayTimeDuration", "P1D", "P0Y"),
+        ("dayTimeDuration", "PT2M", "P2M"),
+        ("yearMonthDuration", "P1Y", "P1Y2D"),
+        ("hexBinary", "0A", "0G"),
+    ],
+)
+@pytest.mark.parametrize("exact", [False, True])
+def test_xml_whitespace_does_not_make_a_valid_literal_invalid(
+    datatype: str, valid: str, invalid: str, *, exact: bool
+) -> None:
+    uri = XSD[datatype]
+    good = Literal(f"\t {valid} \r\n", datatype=uri, normalize=not exact)
+    bad = Literal(f"\t {invalid} \r\n", datatype=uri, normalize=not exact)
+    assert not is_ill_typed(good, exact=exact)
+    assert satisfies_range(good, uri, exact=exact)
+    assert is_ill_typed(bad, exact=exact)
+    assert not satisfies_range(bad, uri, exact=exact)
+
+
+@pytest.mark.parametrize(
+    ("datatype", "valid", "invalid"),
+    [
+        ("dayTimeDuration", "-P1DT2H3M4.5S", "P1Y0D"),
+        ("dayTimeDuration", "PT0S", "P0M"),
+        ("dayTimeDuration", "P0D", "P1DT"),
+        ("dayTimeDuration", "-PT0S", "PT"),
+        ("dayTimeDuration", "PT01.050S", "PT1.5M"),
+        ("dayTimeDuration", "PT90M", "PT1M2H"),
+        ("dayTimeDuration", "P2DT1M", "PT1S2M"),
+        ("dayTimeDuration", "PT1H", "P1D2H"),
+        ("dayTimeDuration", "PT1M", "+PT1S"),
+        ("yearMonthDuration", "-P1Y2M", "P1Y0D"),
+        ("yearMonthDuration", "P0M", "PT0S"),
+        ("yearMonthDuration", "-P0Y0M", "P"),
+        ("yearMonthDuration", "P14M", "P1M2Y"),
+        ("yearMonthDuration", "P01Y02M", "P1.5M"),
+        ("yearMonthDuration", "P1Y0M", "+P1M"),
+    ],
+)
+@pytest.mark.parametrize("exact", [False, True])
+def test_padded_restricted_duration_grammar_boundaries(datatype: str, valid: str, invalid: str, *, exact: bool) -> None:
+    # rdflib accepts some of the invalid forms as general durations; the subtype's grammar must reject them.
+    uri = XSD[datatype]
+    for spelling, ill_typed in ((valid, False), (invalid, True)):
+        literal = Literal(f"\t {spelling} \r\n", datatype=uri, normalize=not exact)
+        assert is_ill_typed(literal, exact=exact) is ill_typed
+        assert satisfies_range(literal, uri, exact=exact) is not ill_typed
+
+
+@pytest.mark.parametrize(
+    ("datatype", "valid", "invalid"),
+    [
+        ("date", "2020-01-01", "2020-02-31"),
+        ("time", "10:00:00", "25:00:00"),
+        ("dateTime", "2020-01-01T10:00:00", "2020-01-01T25:00:00"),
+        ("duration", "P1Y2DT3H", "not-a-duration"),
+        ("dayTimeDuration", "-P1DT2H3M4.5S", "P0M"),
+        ("yearMonthDuration", "P1Y2M", "P1Y0D"),
+        ("hexBinary", "0A", "0G"),
+    ],
+)
+@pytest.mark.parametrize("exact", [False, True])
+def test_padded_literal_output_fields(tmp_path: Path, datatype: str, valid: str, invalid: str, *, exact: bool) -> None:
+    ontology = PREFIXES + f"e:d a owl:DatatypeProperty ; rdfs:range xsd:{datatype} .\n"
+    data = PREFIXES + f'e:a e:d " {valid} "^^xsd:{datatype}, " {invalid} "^^xsd:{datatype} .\n'
+    if exact:
+        profile = _profile(tmp_path, ontology, data)
+    else:
+        profile = profile_population(
+            Graph().parse(data=ontology, format="turtle"),
+            Graph().parse(data=data, format="turtle"),
+        ).as_dict()
+    assert profile["context"]["lexical_validation"] == ("exact" if exact else "lenient")
+    semantic = profile["semantic"]
+    literals = semantic["literals"]
+    prop = "https://e.test/d"
+    for block in (literals, literals["by_property"][prop]):
+        assert block["literal_count"] == block["evaluable_literal_count"] == 2
+        assert block["invalid_lexical_form_count"] == 1
+        assert block["invalid_lexical_form_rate"] == 0.5
+        assert block["invalid_lexical_form_samples"] == [
+            {"subject": "https://e.test/a", "property": prop, "lexical": f" {invalid} ", "datatype": str(XSD[datatype])}
+        ]
+        conformance = block["declared_range_conformance"]
+        assert (conformance["ill_formed"], conformance["conforming"], conformance["nonconforming"]) == (1, 1, 1)
+        assert conformance["conformance_rate"] == 0.5
+        assert conformance["omitted"] == conformance["other_datatype"] == conformance["omission_rate"] == 0
+    domain_range = semantic["domain_range"]
+    for range_ in (domain_range["range"], domain_range["by_property"][prop]["range"]):
+        assert (range_["applicable"], range_["compatible"], range_["incompatible"]) == (2, 1, 1)
+        assert range_["compatible_rate"] == range_["violation_rate"] == 0.5
+    assert len(domain_range["violations"]) == 1
+    violation = domain_range["violations"][0]
+    assert violation["side"] == "range"
+    assert f'" {invalid} "' in violation["object"]

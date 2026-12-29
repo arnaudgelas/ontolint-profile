@@ -119,6 +119,8 @@ COVERED_FIELDS: dict[str, str] = {
     "drift.domain_range.*.compatible_rate.**": "after before delta",
     "drift.domain_range.*.unknown_rate.**": "after before delta",
     "drift.literals.invalid_lexical_form_rate.**": "after before delta",
+    "drift.literals.declared_range_conformance.conformance_rate.**": "after before delta",
+    "drift.literals.declared_range_conformance.omission_rate.**": "after before delta",
     "drift.typed_entity_rate.**": "after before delta",
     "drift.sources.triple_share.**": "after before crm delta registry",
     "drift.sources.undeclared_class_delta.**": "after before crm delta registry",
