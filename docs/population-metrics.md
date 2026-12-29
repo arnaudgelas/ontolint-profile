@@ -309,9 +309,12 @@ Every evaluated term or assertion should be able to land in more than a binary p
 - `not_observed`;
 - `not_applicable`;
 - `not_evaluable`;
-- `excluded_by_scope`.
+- `excluded_by_scope`;
+- `evaluated`.
 
 This is essential for partial datasets, missing imports, incomplete typing, and optional ontology terms.
+
+`evaluated` is not a verdict. It marks a block that reports a comparison, which ran and holds its numbers, and only two blocks use it: `semantic.reasoning_sensitivity` (domain and range with the input's types against the same with the `rdfs:subClassOf` closure) and `drift.sources` (the sources of two profiles). A term, assertion, shape or check never gets it: it carries one of the other values. When one of these two blocks did not run, it says `not_applicable` or `not_evaluable` with a `reason`.
 
 ## Metric output
 
