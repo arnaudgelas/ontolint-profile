@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-from rdflib import XSD
+from rdflib import OWL, RDF, XSD
 
 _NS = str(XSD)
 _XML_SPACE = " \t\n\r"
@@ -143,6 +143,24 @@ _CHECKS: dict[str, Callable[[str], bool]] = {
 
 _NO_LEXICAL_RULE = frozenset(_NS + name for name in ("anyURI", "normalizedString", "token"))
 
+# Outside XSD and unknown to rdflib. No whitespace processing is defined for them, so the text is judged as it is.
+# OWL 2 section 4.1: owl:real has no lexical forms; owl:rational is ``numerator '/' denominator``, two xsd:integer
+# numerals, the denominator positive and without a plus sign, and no whitespace. rdf:PlainLiteral section 3:
+# ``text@tag`` with the tag empty or a language tag (judged by shape, as xsd:language is).
+_RATIONAL = re.compile(r"[+-]?[0-9]+/0*[1-9][0-9]*")
+
+
+def _plain_literal(text: str) -> bool:
+    _, at, tag = text.rpartition("@")
+    return bool(at) and (not tag or _CHECKS[_NS + "language"](tag))
+
+
+_AS_WRITTEN: dict[str, Callable[[str], bool]] = {
+    str(OWL.real): lambda _: False,
+    str(OWL.rational): lambda text: _RATIONAL.fullmatch(text) is not None,
+    str(RDF.PlainLiteral): _plain_literal,
+}
+
 # What rdflib's normalization writes although it is outside the lexical space: any zero duration becomes "P0D", also
 # for xsd:yearMonthDuration. In a graph the caller parsed it cannot be told from the author's own text.
 _WRITTEN_BY_RDFLIB = frozenset({(_NS + "yearMonthDuration", "P0D")})
@@ -150,7 +168,7 @@ _WRITTEN_BY_RDFLIB = frozenset({(_NS + "yearMonthDuration", "P0D")})
 
 def is_checked(datatype: str) -> bool:
     """True when :func:`lexical_validity` judges this datatype."""
-    return datatype in _CHECKS
+    return datatype in _CHECKS or datatype in _AS_WRITTEN
 
 
 def has_no_lexical_rule(datatype: str) -> bool:
@@ -227,6 +245,8 @@ def lexical_validity(datatype: str, text: str, *, exact: bool) -> bool | None:
 
     ``exact`` is as for :func:`ontolint_profile.xsd.is_ill_typed`: whether the text is the author's own.
     """
+    if (as_written := _AS_WRITTEN.get(datatype)) is not None:
+        return as_written(text)
     check = _CHECKS.get(datatype)
     if check is None:
         return None

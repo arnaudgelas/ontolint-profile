@@ -67,8 +67,14 @@ _ANY_SIMPLE_TYPE = _XSD + "anySimpleType"
 _OTHER_DATATYPES = frozenset(
     {RDF.langString, RDF.XMLLiteral, RDF.HTML, RDF.JSON, RDF.PlainLiteral, RDFS.Literal, OWL.real, OWL.rational}
 )
-# A literal of one of these, or of an XSD datatype, has a value space known to be or not to be inside a base.
-_KNOWN_LITERAL_TYPES = frozenset(str(t) for t in (RDF.langString, RDF.XMLLiteral, RDF.HTML, RDF.JSON))
+# A literal of one of these, or of an XSD datatype, has a value known to be or not to be inside another datatype.
+_KNOWN_LITERAL_TYPES = frozenset(
+    str(t) for t in (RDF.langString, RDF.XMLLiteral, RDF.HTML, RDF.JSON, RDF.PlainLiteral, OWL.real, OWL.rational)
+)
+# Datatypes outside XSD whose value spaces satisfies_range knows, so that they can be the base of a definition.
+_OTHER_BASES = frozenset({RDF.langString, RDF.PlainLiteral, OWL.real, OWL.rational})
+# Every value belongs to these, or to no XSD datatype at all (a tagged string): as a base they rule nothing out.
+_UNIVERSAL = frozenset(URIRef(_XSD + name) for name in ("anySimpleType", "anyAtomicType"))
 # Predicates that define the named datatype they are written on.
 _DEFINING = (OWL.onDatatype, OWL.datatypeComplementOf, OWL.oneOf, OWL.unionOf, OWL.intersectionOf)
 _DATA_RANGE_TYPES = (RDFS.Datatype, OWL.DataRange)
@@ -102,15 +108,17 @@ def _datatype_nodes(ontology: Graph) -> set[Node]:
 
 
 def _base_conditions(ontology: Graph, datatype_nodes: set[Node]) -> dict[Node, set[URIRef]]:
-    """The XSD datatypes that every value of each datatype node must belong to, where the ontology says so."""
+    """The known datatypes that every value of each datatype node must belong to, where the ontology says so."""
     bases: dict[Node, set[URIRef]] = defaultdict(set)
     # inherits[a] holds the nodes whose conditions are also conditions of a.
     inherits: dict[Node, set[Node]] = defaultdict(set)
 
     def require(node: Node, other: Node) -> None:
-        if isinstance(other, URIRef) and derives_from(str(other), _ANY_SIMPLE_TYPE):
+        if other in _UNIVERSAL:
+            return
+        if isinstance(other, URIRef) and (other in _OTHER_BASES or derives_from(str(other), _ANY_SIMPLE_TYPE)):
             bases[node].add(other)  # a built-in; a mistyped XSD IRI rules nothing out
-        elif not _is_datatype(other):  # nothing is concluded from a base outside XSD
+        elif not _is_datatype(other):  # nothing is concluded from rdfs:Literal, rdf:XMLLiteral and the like
             inherits[node].add(other)
 
     for node in set(ontology.subjects(OWL.onDatatype)):
@@ -126,19 +134,26 @@ def _base_conditions(ontology: Graph, datatype_nodes: set[Node]) -> dict[Node, s
 
 
 def _propagate(bases: dict[Node, set[URIRef]], inherits: Mapping[Node, set[Node]]) -> None:
-    """Carry the conditions along ``inherits`` to a fixpoint; the sets only grow, so cycles end."""
-    changed = True
-    while changed:
-        changed = False
-        for node, others in inherits.items():
-            for other in others:
-                if not bases.get(other, set()) <= bases[node]:
-                    bases[node] |= bases[other]
-                    changed = True
+    """Carry the conditions along ``inherits`` to a fixpoint.
+
+    A worklist over the reverse edges: a node is revisited only when one it inherits from grew. The sets only grow and
+    hold built-in datatypes only, so cycles end.
+    """
+    heirs: dict[Node, list[Node]] = defaultdict(list)
+    for node, others in inherits.items():
+        for other in others:
+            heirs[other].append(node)
+    pending = [node for node, conditions in bases.items() if conditions]
+    while pending:
+        node = pending.pop()
+        for heir in heirs.get(node, ()):
+            if not bases[node] <= bases[heir]:
+                bases[heir] |= bases[node]
+                pending.append(heir)
 
 
 def _defined_datatypes(ontology: Graph, datatype_nodes: set[Node]) -> dict[URIRef, frozenset[URIRef]]:
-    """Named datatypes the ontology defines, each with the XSD datatypes every one of its values must belong to.
+    """Named datatypes the ontology defines, each with the built-in datatypes every one of its values must belong to.
 
     The definitions are not interpreted. Only the base of a restriction (``owl:onDatatype``) and equivalence are
     followed, because they give a necessary condition: a value outside a base is outside the datatype. An empty set
@@ -160,7 +175,7 @@ def _check_literal(  # noqa: PLR0913
     is_range: bool,
     is_datatype: bool,
     *,
-    bases: frozenset[URIRef] | None,
+    defined: Mapping[URIRef, frozenset[URIRef]],
     exact: bool,
 ) -> str:
     if not is_range:
@@ -168,10 +183,13 @@ def _check_literal(  # noqa: PLR0913
     # In RDFS every literal value is a resource; owl:Thing holds individuals only.
     if constraint == RDFS.Resource or (is_datatype and satisfies_range(lit, constraint, exact=exact)):
         return "compatible"
-    # An ill-typed literal has no value, so no definition can admit it.
-    if is_ill_typed(lit, exact=exact):
+    # A literal is never an instance of a class; an ill-typed one has no value, so no definition can admit it.
+    if not is_datatype or is_ill_typed(lit, exact=exact):
         return "incompatible"
     datatype = literal_datatype(lit)
+    if URIRef(datatype) in defined:
+        return "not_evaluable"  # its own definition may put the value inside the range
+    bases = defined.get(constraint)
     known = datatype.startswith(_XSD) or datatype in _KNOWN_LITERAL_TYPES
     if bases is not None:
         outside = known and not all(satisfies_range(lit, base, exact=exact) for base in bases)
@@ -192,7 +210,7 @@ def _check_one(  # noqa: PLR0913
 ) -> str:
     is_datatype = _is_datatype(constraint) or constraint in datatypes or constraint in defined
     if isinstance(node, Literal):
-        return _check_literal(constraint, node, is_range, is_datatype, bases=defined.get(constraint), exact=exact)
+        return _check_literal(constraint, node, is_range, is_datatype, defined=defined, exact=exact)
     if is_range and is_datatype:
         return "incompatible"
     if constraint in _ANY_RESOURCE:
