@@ -768,6 +768,49 @@ def _graph_summary(
     }
 
 
+def _forbids(shapes: Graph, shape: Node) -> bool:
+    return any(isinstance(v, Literal) and v.value == 0 for v in shapes.objects(shape, SH.maxCount))
+
+
+def _focus_shapes(shapes: Graph, shape: Node) -> list[Node]:
+    """Shapes that constrain the same focus node as a node shape, ``sh:not`` left out: it says what must not hold."""
+    found = [*shapes.objects(shape, SH.property), *shapes.objects(shape, SH.node)]
+    for predicate in _SHAPE_LISTS:
+        for head in shapes.objects(shape, predicate):
+            found += _list_members(shapes, head)
+    return found
+
+
+def properties_by_target_class(shapes: Graph) -> dict[URIRef, set[URIRef]]:
+    """The properties that active shapes name for the instances of each class they target.
+
+    Only a plain IRI ``sh:path`` names a property of the focus node; one with ``sh:maxCount 0`` forbids it instead.
+    What a property shape says about its values is not followed. Other target kinds name no class.
+    """
+    named: defaultdict[URIRef, set[URIRef]] = defaultdict(set)
+    for shape in _find_shapes(shapes):
+        classes = set(shapes.objects(shape, SH.targetClass))
+        if any((shape, RDF.type, c) in shapes for c in (RDFS.Class, OWL.Class)):
+            classes.add(shape)
+        targets = [cls for cls in classes if isinstance(cls, URIRef)]
+        if not targets:
+            continue
+        seen: set[Node] = set()
+        stack = [shape]
+        while stack:
+            current = stack.pop()
+            if current in seen or _deactivation(shapes, current) != "on":
+                continue
+            seen.add(current)
+            paths = list(shapes.objects(current, SH.path))
+            if not paths:
+                stack += _focus_shapes(shapes, current)
+            elif not _forbids(shapes, current):
+                for cls in targets:
+                    named[cls].update(p for p in paths if isinstance(p, URIRef))
+    return dict(named)
+
+
 def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None) -> dict[str, Any]:
     """Profile SHACL ``shapes`` against ``data``; inputs are never mutated."""
     shape_nodes = _find_shapes(shapes)
@@ -839,4 +882,4 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     return out
 
 
-__all__ = ["MAX_VIOLATIONS", "profile_shapes"]
+__all__ = ["MAX_VIOLATIONS", "profile_shapes", "properties_by_target_class"]

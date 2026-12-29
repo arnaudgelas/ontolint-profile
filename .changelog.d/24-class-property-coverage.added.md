@@ -1,0 +1,7 @@
+- **Class by property coverage and predicates per entity** (#24):
+  - `graph.predicates_per_entity` summarizes how many distinct predicates each subject uses, overall and per class.
+  - `graph.class_property_coverage` says, for the largest classes and their most common properties, how many
+    instances have each property, and whether an `rdfs:domain` or a `--shapes` shape declares it. A listed pair with no
+    entry is 0 instances and not declared. `zero_value_rate` is unchanged.
+  - Both are capped by `--distribution-limit`. `diff` does not compare them.
+  - Library callers: `profile_population` and `profile_named_graphs` accept a parsed `shapes` graph.

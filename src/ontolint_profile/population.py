@@ -32,6 +32,7 @@ from .hierarchy import analyze_hierarchy
 from .identity import IdentityConfig
 from .materialization import materialization_evidence
 from .reasoning import INPUT_INFERENCE, InputInference, Mode, inferred_type_counts, type_index, unresolved_imports
+from .shapes import properties_by_target_class
 from .stats import DEFAULT_DISTRIBUTION_LIMIT, percentile, summarize
 
 _PROPERTY_TYPES = frozenset(
@@ -672,6 +673,7 @@ def profile_population(  # noqa: PLR0913
     include_terms: bool = True,
     reasoning: Mode = "asserted",
     options: ProfileOptions | None = None,
+    shapes: Graph | None = None,
 ) -> PopulationProfile:
     """Build a descriptive population profile from two parsed RDF graphs.
 
@@ -682,6 +684,10 @@ def profile_population(  # noqa: PLR0913
     one count to every class of its type set, so class counts may sum to more than the assertions.
     ``inferred_triples`` is the number of (subject, class) type facts present only via the
     ``rdfs:subClassOf`` closure (0 in asserted mode).
+
+    ``shapes`` is the parsed shapes graph, if any: it only says which properties are declared for a class in
+    ``graph.class_property_coverage``. The ``shapes`` section is not computed here, and ``options.shapes_path`` is not
+    read.
     """
     opts = _resolve_options(
         options, include_deprecated=include_deprecated, include_terms=include_terms, reasoning=reasoning
@@ -716,6 +722,13 @@ def profile_population(  # noqa: PLR0913
         exclusions=ctx.exclusions,
     )
     inventory = _term_inventory(env)
+    used = extras.predicates_by_subject(data)
+    model = extras.DeclaredProperties(
+        ontology,
+        {} if shapes is None else properties_by_target_class(shapes),
+        listable=lambda term: term != RDF.type and not ctx.exclusions.excludes(term) and term not in skipped_classes,
+        imports_unresolved=bool(unresolved_imports(ontology)),
+    )
     limit = opts.terms_limit
     page = inventory[opts.terms_offset : None if limit is None else opts.terms_offset + limit]
 
@@ -736,6 +749,8 @@ def profile_population(  # noqa: PLR0913
                 data, scan.out_degree, scan.in_degree, types, opts.distribution_limit
             ),
             "edge_signatures": extras.edge_signatures(data, types, opts.distribution_limit),
+            "predicates_per_entity": extras.predicates_per_entity(used, types, opts.distribution_limit),
+            "class_property_coverage": extras.class_property_coverage(used, types, model, opts.distribution_limit),
             **_graph_extras(data, ctx, inferred, excluded_triples),
         },
         terms=page if opts.include_terms else (),

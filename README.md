@@ -52,7 +52,7 @@ ontolint-profile regression p1.json p2.json p3.json
 ```
 
 Other useful options: `--format text` for a short summary, `--no-terms` to omit the per-term inventory while
-keeping aggregates, `--distribution-limit N` to keep more or fewer entries in the per-property, per-class degree, edge-signature,
+keeping aggregates, `--distribution-limit N` to keep more or fewer entries in the per-property, per-class, edge-signature,
 authority and rejection-reason distributions, `--include-deprecated` to count deprecated terms among the unused ones.
 Use `--abstract-term IRI` repeatedly to exclude abstract terms from adoption. Use the same term selection
 options for both profiles. A change to either option can alter the unused counts with no change to the data,
@@ -71,7 +71,8 @@ profiles not comparable.
   the `owl:imports` left unresolved (they are never followed), named-graph scope,
   sampling and completeness, and, for live sources, how the snapshot was fetched.
 - **`graph`** - triples, entities, object kinds, typed and untyped rates, degree distributions with tails, overall and per
-  class, and who points at whom (source class, predicate, target class).
+  class, who points at whom (source class, predicate, target class), and which properties the instances of each class
+  have.
 - **`terms`** - one record per class and property: counts, status, deprecation, cardinality tails, datatypes.
 - **`semantic`** - domain and range conformance, literal and datatype quality, class hierarchy and disjointness.
 - **`shapes`**, **`provenance`**, **`manifest`**, **`identity`** - `null` unless there is something to report them

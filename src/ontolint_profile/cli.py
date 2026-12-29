@@ -115,8 +115,8 @@ def _add_output_arguments(population: argparse.ArgumentParser) -> None:
         type=int,
         default=DEFAULT_DISTRIBUTION_LIMIT,
         help=(
-            "entries kept in each capped list (types, namespaces, degree by class, edge signatures, authorities, "
-            "rejection reasons)"
+            "entries kept in each capped list (types, namespaces, classes and properties of the graph sections, edge "
+            "signatures, authorities, rejection reasons)"
         ),
     )
     group.add_argument(
