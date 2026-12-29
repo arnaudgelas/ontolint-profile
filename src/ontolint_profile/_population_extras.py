@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import heapq
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
 from rdflib import RDF, RDFS, XSD, BNode, Graph, Literal, URIRef
@@ -322,17 +322,13 @@ def _ends(node: Node, types: Mapping[Node, frozenset[URIRef]]) -> tuple[_End, ..
     return (("blank_node" if isinstance(node, BNode) else "untyped", "", ""),)
 
 
-def edge_signatures(data: Graph, types: Mapping[Node, frozenset[URIRef]], limit: int) -> dict[str, Any]:
-    """Assertions per (source class, predicate, target class), ``rdf:type`` edges left out.
+_Signature = tuple[_End, str, _End]  # source, predicate, target
 
-    A source is a class or ``untyped`` (blank nodes included); a target is a class, ``literal`` with its datatype,
-    ``blank_node`` (a blank node with no IRI class) or ``untyped``. A multi-typed end counts once for each class, so
-    counts can sum to more than the assertions.
 
-    Triples are grouped by their two type sets before the class pairs are expanded, so the cost is one pass over the
-    triples plus, for each distinct (type set, predicate, type set), the product of the two set sizes. Memory holds
-    every distinct signature, which is why only ``limit`` of them are returned.
-    """
+def _grouped_edges(
+    data: Graph, types: Mapping[Node, frozenset[URIRef]]
+) -> Counter[tuple[str, tuple[_End, ...], tuple[_End, ...]]]:
+    """Edges per (predicate, what the subject counts as, what the object counts as): class pairs not yet expanded."""
     ends: dict[Node, tuple[_End, ...]] = {}
 
     def ends_of(node: Node) -> tuple[_End, ...]:
@@ -341,22 +337,55 @@ def edge_signatures(data: Graph, types: Mapping[Node, frozenset[URIRef]], limit:
             found = ends[node] = _ends(node, types)
         return found
 
-    grouped: Counter[tuple[tuple[_End, ...], str, tuple[_End, ...]]] = Counter()
+    grouped: Counter[tuple[str, tuple[_End, ...], tuple[_End, ...]]] = Counter()
     for subject, predicate, obj in data:
         if predicate == RDF.type or not isinstance(predicate, URIRef):
             continue
         sources = ends_of(subject)
         if sources[0][0] == "blank_node":
             sources = (("untyped", "", ""),)
-        grouped[sources, str(predicate), ends_of(obj)] += 1
+        grouped[str(predicate), sources, ends_of(obj)] += 1
+    return grouped
 
-    counts: Counter[tuple[str, str, str, str, str, str]] = Counter()
-    for (sources, iri, targets), count in grouped.items():
-        for source_kind, source_class, _ in sources:
-            for target_kind, target_class, datatype in targets:
-                counts[source_kind, source_class, iri, target_kind, target_class, datatype] += count
 
-    top = heapq.nsmallest(limit, counts.items(), key=lambda item: (-item[1], item[0]))
+def _signature_counts(
+    grouped: Counter[tuple[str, tuple[_End, ...], tuple[_End, ...]]], totals: Counter[str]
+) -> Iterator[tuple[_Signature, int]]:
+    """Every signature with its count, one (predicate, source) pair at a time, so only one pair's targets are held.
+
+    ``totals`` receives ``distinct`` (signatures) and ``assertions`` (the sum of their counts).
+    """
+    pairs: defaultdict[tuple[str, _End], list[tuple[tuple[_End, ...], int]]] = defaultdict(list)
+    for (iri, sources, targets), count in grouped.items():
+        for source in sources:
+            pairs[iri, source].append((targets, count))
+    for (iri, source), entries in pairs.items():
+        counts: Counter[_End] = Counter()
+        for targets, count in entries:
+            for target in targets:
+                counts[target] += count
+        totals["distinct"] += len(counts)
+        totals["assertions"] += sum(counts.values())
+        for target, count in counts.items():
+            yield (source, iri, target), count
+
+
+def edge_signatures(data: Graph, types: Mapping[Node, frozenset[URIRef]], limit: int) -> dict[str, Any]:
+    """Assertions per (source class, predicate, target class), ``rdf:type`` edges left out.
+
+    A source is a class or ``untyped`` (blank nodes included); a target is a class, ``literal`` with its datatype,
+    ``blank_node`` (a blank node with no IRI class) or ``untyped``. A multi-typed end counts once for each class, so
+    counts can sum to more than the assertions.
+
+    The signatures can outnumber the triples by far (classes of the subject times classes of the object, on every
+    triple), so they are never all held at once: they are counted for one (predicate, source) pair at a time, and only
+    the ``limit`` largest are kept. Time is linear in the triples plus, for each distinct (type set, predicate, type
+    set), the product of the two set sizes; memory is linear in the triples.
+    """
+    totals: Counter[str] = Counter()
+    signatures = _signature_counts(_grouped_edges(data, types), totals)
+    # nsmallest reads nothing when asked for nothing, and the totals are needed all the same.
+    top = heapq.nsmallest(max(limit, 1), signatures, key=lambda item: (-item[1], item[0]))[:limit]
     return {
         "signatures": [
             {
@@ -368,9 +397,9 @@ def edge_signatures(data: Graph, types: Mapping[Node, frozenset[URIRef]], limit:
                 "target_datatype": datatype or None,
                 "count": count,
             }
-            for (source_kind, source_class, predicate, target_kind, target_class, datatype), count in top
+            for ((source_kind, source_class, _), predicate, (target_kind, target_class, datatype)), count in top
         ],
-        "other": sum(counts.values()) - sum(count for _, count in top),
-        "distinct_signature_count": len(counts),
-        "truncated": len(counts) > len(top),
+        "other": totals["assertions"] - sum(count for _, count in top),
+        "distinct_signature_count": totals["distinct"],
+        "truncated": totals["distinct"] > len(top),
     }
