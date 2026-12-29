@@ -310,11 +310,11 @@ def _source_drift(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[s
         "added": sorted(set(sa) - set(sb)),
         "removed": sorted(set(sb) - set(sa)),
         "triple_share": share,
-        "undeclared_class_delta": {
+        "undeclared_class_count": {
             n: _rate(int(sb[n].get("undeclared_class_count") or 0), int(sa[n].get("undeclared_class_count") or 0))
             for n in common
         },
-        "domain_violation_rate_delta": {
+        "domain_violation_rate": {
             n: _rate(
                 _get(sb[n], "domain_range", "domain", "violation_rate"),
                 _get(sa[n], "domain_range", "domain", "violation_rate"),

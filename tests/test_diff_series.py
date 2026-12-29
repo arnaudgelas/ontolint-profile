@@ -96,10 +96,10 @@ def test_drift_sources_added_removed_triple_share() -> None:
     assert share["gone"] == {"before": 0.0, "after": None, "delta": None}
     assert share["new"] == {"before": None, "after": pytest.approx(0.4), "delta": None}
     # added/removed sources never appear in the per-source delta maps (no invented 0)
-    assert "new" not in result["undeclared_class_delta"]
-    assert "gone" not in result["undeclared_class_delta"]
-    assert "new" not in result["domain_violation_rate_delta"]
-    assert "gone" not in result["domain_violation_rate_delta"]
+    assert "new" not in result["undeclared_class_count"]
+    assert "gone" not in result["undeclared_class_count"]
+    assert "new" not in result["domain_violation_rate"]
+    assert "gone" not in result["domain_violation_rate"]
 
 
 def test_triple_share_none_when_total_zero() -> None:
@@ -116,19 +116,19 @@ def test_undeclared_class_delta_and_domain_violation_delta() -> None:
     after = make(sources={"alpha": source(10, undeclared=4, violation=0.4), "beta": source(10, violation=0.2)})
     result = diff_profiles(before, after)["drift"]["sources"]
     # same {before, after, delta} shape as every sibling in the block
-    assert result["undeclared_class_delta"]["alpha"] == {"before": 1, "after": 4, "delta": 3}
-    assert result["undeclared_class_delta"]["beta"] == {"before": 0, "after": 0, "delta": 0}
-    alpha = result["domain_violation_rate_delta"]["alpha"]
+    assert result["undeclared_class_count"]["alpha"] == {"before": 1, "after": 4, "delta": 3}
+    assert result["undeclared_class_count"]["beta"] == {"before": 0, "after": 0, "delta": 0}
+    alpha = result["domain_violation_rate"]["alpha"]
     assert (alpha["before"], alpha["after"]) == (0.1, 0.4)
     assert alpha["delta"] == pytest.approx(0.3)
-    beta = result["domain_violation_rate_delta"]["beta"]
+    beta = result["domain_violation_rate"]["beta"]
     assert beta == {"before": None, "after": 0.2, "delta": None}
 
 
 def test_domain_violation_delta_none_safe_when_domain_range_absent() -> None:
     before = make(sources={"alpha": source(10, with_domain_range=False)})
     after = make(sources={"alpha": source(10, violation=0.5)})
-    delta = diff_profiles(before, after)["drift"]["sources"]["domain_violation_rate_delta"]["alpha"]
+    delta = diff_profiles(before, after)["drift"]["sources"]["domain_violation_rate"]["alpha"]
     assert delta == {"before": None, "after": 0.5, "delta": None}
 
 
