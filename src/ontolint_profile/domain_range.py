@@ -22,11 +22,12 @@ Semantics:
   integer range's bounds satisfies it (``"3"^^xsd:integer`` satisfies ``xsd:int``),
   and an ill-typed literal satisfies none. Plain literal = ``xsd:string``,
   language-tagged = ``rdf:langString``. ``rdfs:Literal`` and ``rdfs:Resource`` accept
-  any literal (``owl:Thing`` does not). A range the ontology declares ``a rdfs:Datatype`` outside those namespaces
-  is satisfied by a literal of exactly that datatype. Its definition (facets, ``owl:equivalentClass``) is not
-  interpreted, so where it has one, a well-formed literal of another datatype is ``not_evaluable``; without one it is
-  ``incompatible``. Resources never satisfy a datatype range; literals never satisfy a class range and, having no
-  types, are never ``unknown``.
+  any literal (``owl:Thing`` does not). ``owl:real``, ``owl:rational`` and ``rdf:PlainLiteral`` are datatypes too.
+* A range the ontology declares ``a rdfs:Datatype`` (or ``owl:DataRange``) is satisfied by a literal of exactly that
+  datatype. Its definition is not interpreted (``_defined_datatypes``): where it has one, a literal outside the XSD
+  base of its restriction is ``incompatible`` and any other well-formed literal of another datatype is
+  ``not_evaluable``; without one it is ``incompatible``. Resources never satisfy a datatype range; literals never
+  satisfy a class range and, having no types, are never ``unknown``.
 * Rates use ``applicable`` (compatible + incompatible + unknown + not_evaluable) as
   denominator and are ``None`` when it is zero. ``unknown`` is never merged into
   ``incompatible``.
@@ -36,13 +37,14 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any
 
 from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 from rdflib.namespace import OWL
 from rdflib.term import Node
 
-from .xsd import is_ill_typed, satisfies_range
+from .xsd import derives_from, is_ill_typed, literal_datatype, satisfies_range
 
 MAX_VIOLATIONS = 100
 _STATES = (
@@ -60,31 +62,106 @@ _CAVEAT_EFFECT = (
 )
 _XSD = str(XSD)
 _ANY_RESOURCE = frozenset({RDFS.Resource, OWL.Thing})
+_ANY_SIMPLE_TYPE = _XSD + "anySimpleType"
+# Datatypes of the OWL 2 datatype map and of RDF that are outside the XSD namespace.
+_OTHER_DATATYPES = frozenset(
+    {RDF.langString, RDF.XMLLiteral, RDF.HTML, RDF.JSON, RDF.PlainLiteral, RDFS.Literal, OWL.real, OWL.rational}
+)
+# A literal of one of these, or of an XSD datatype, has a value space known to be or not to be inside a base.
+_KNOWN_LITERAL_TYPES = frozenset(str(t) for t in (RDF.langString, RDF.XMLLiteral, RDF.HTML, RDF.JSON))
+# Predicates that define the named datatype they are written on.
+_DEFINING = (OWL.onDatatype, OWL.datatypeComplementOf, OWL.oneOf, OWL.unionOf, OWL.intersectionOf)
+_DATA_RANGE_TYPES = (RDFS.Datatype, OWL.DataRange)
+_OWL_AND_PLAIN = frozenset({RDF.PlainLiteral, OWL.real, OWL.rational})
 
 
-def _is_datatype(uri: URIRef) -> bool:
-    return str(uri).startswith(_XSD) or uri in (RDF.langString, RDF.XMLLiteral, RDF.HTML, RDF.JSON, RDFS.Literal)
+def _is_datatype(uri: Node) -> bool:
+    return str(uri).startswith(_XSD) or uri in _OTHER_DATATYPES
 
 
-def _defined_datatypes(ontology: Graph, declared: frozenset[URIRef]) -> frozenset[URIRef]:
-    """Datatypes the ontology defines in terms of something else, a definition this module does not interpret.
+def _datatype_nodes(ontology: Graph) -> set[Node]:
+    """Every node that stands for a datatype, blank data ranges included.
 
-    A name is such a datatype when it has ``owl:onDatatype`` or ``owl:datatypeComplementOf``, or is equivalent to one
-    that does, to a declared or built-in datatype, or (being declared a datatype itself) to anything at all.
+    Those typed ``rdfs:Datatype`` or ``owl:DataRange``, those with ``owl:onDatatype`` or ``owl:datatypeComplementOf``,
+    built-in datatypes, and whatever is ``owl:equivalentClass`` to one of these, however long the chain.
     """
-    direct = {s for p in (OWL.onDatatype, OWL.datatypeComplementOf) for s in ontology.subjects(p)}
-    data_ranges = direct | set(ontology.subjects(RDF.type, RDFS.Datatype))  # blank data ranges included
-    defined = {node for node in direct if isinstance(node, URIRef)}
+    found: set[Node] = {s for t in _DATA_RANGE_TYPES for s in ontology.subjects(RDF.type, t)}
+    found.update(s for p in (OWL.onDatatype, OWL.datatypeComplementOf) for s in ontology.subjects(p))
+    equivalent: dict[Node, set[Node]] = defaultdict(set)
     for left, right in ontology.subject_objects(OWL.equivalentClass):
-        for name, other in ((left, right), (right, left)):
-            known = other in data_ranges or (isinstance(other, URIRef) and _is_datatype(other))
-            if isinstance(name, URIRef) and not _is_datatype(name) and (known or name in declared):
-                defined.add(name)
-    return frozenset(defined)
+        equivalent[left].add(right)
+        equivalent[right].add(left)
+    found.update(node for node in equivalent if _is_datatype(node))
+    pending = list(found)
+    while pending:
+        for node in equivalent.get(pending.pop(), ()):
+            if node not in found:
+                found.add(node)
+                pending.append(node)
+    return found
+
+
+def _base_conditions(ontology: Graph, datatype_nodes: set[Node]) -> dict[Node, set[URIRef]]:
+    """The XSD datatypes that every value of each datatype node must belong to, where the ontology says so."""
+    bases: dict[Node, set[URIRef]] = defaultdict(set)
+    # inherits[a] holds the nodes whose conditions are also conditions of a.
+    inherits: dict[Node, set[Node]] = defaultdict(set)
+
+    def require(node: Node, other: Node) -> None:
+        if isinstance(other, URIRef) and derives_from(str(other), _ANY_SIMPLE_TYPE):
+            bases[node].add(other)  # a built-in; a mistyped XSD IRI rules nothing out
+        elif not _is_datatype(other):  # nothing is concluded from a base outside XSD
+            inherits[node].add(other)
+
+    for node in set(ontology.subjects(OWL.onDatatype)):
+        declared = list(ontology.objects(node, OWL.onDatatype))
+        if len(declared) == 1:  # several are malformed
+            require(node, declared[0])
+    for left, right in ontology.subject_objects(OWL.equivalentClass):
+        for node, other in ((left, right), (right, left)):
+            if node in datatype_nodes and not _is_datatype(node):
+                require(node, other)
+    _propagate(bases, inherits)
+    return bases
+
+
+def _propagate(bases: dict[Node, set[URIRef]], inherits: Mapping[Node, set[Node]]) -> None:
+    """Carry the conditions along ``inherits`` to a fixpoint; the sets only grow, so cycles end."""
+    changed = True
+    while changed:
+        changed = False
+        for node, others in inherits.items():
+            for other in others:
+                if not bases.get(other, set()) <= bases[node]:
+                    bases[node] |= bases[other]
+                    changed = True
+
+
+def _defined_datatypes(ontology: Graph, datatype_nodes: set[Node]) -> dict[URIRef, frozenset[URIRef]]:
+    """Named datatypes the ontology defines, each with the XSD datatypes every one of its values must belong to.
+
+    The definitions are not interpreted. Only the base of a restriction (``owl:onDatatype``) and equivalence are
+    followed, because they give a necessary condition: a value outside a base is outside the datatype. An empty set
+    means that nothing can be ruled out. Unions, intersections, complements and enumerations give no condition.
+    """
+    bases = _base_conditions(ontology, datatype_nodes)
+    defining = {s for p in _DEFINING for s in ontology.subjects(p)}
+    defining.update(n for pair in ontology.subject_objects(OWL.equivalentClass) for n in pair)
+    return {
+        node: frozenset(bases.get(node, ()))
+        for node in defining & datatype_nodes
+        if isinstance(node, URIRef) and not _is_datatype(node)
+    }
 
 
 def _check_literal(  # noqa: PLR0913
-    constraint: URIRef, lit: Literal, is_range: bool, is_datatype: bool, *, is_defined: bool, exact: bool
+    constraint: URIRef,
+    lit: Literal,
+    is_range: bool,
+    is_datatype: bool,
+    *,
+    bases: frozenset[URIRef] | None,
+    exact: bool,
 ) -> str:
     if not is_range:
         return "incompatible"
@@ -92,7 +169,15 @@ def _check_literal(  # noqa: PLR0913
     if constraint == RDFS.Resource or (is_datatype and satisfies_range(lit, constraint, exact=exact)):
         return "compatible"
     # An ill-typed literal has no value, so no definition can admit it.
-    return "not_evaluable" if is_defined and not is_ill_typed(lit, exact=exact) else "incompatible"
+    if is_ill_typed(lit, exact=exact):
+        return "incompatible"
+    datatype = literal_datatype(lit)
+    known = datatype.startswith(_XSD) or datatype in _KNOWN_LITERAL_TYPES
+    if bases is not None:
+        outside = known and not all(satisfies_range(lit, base, exact=exact) for base in bases)
+        return "incompatible" if outside else "not_evaluable"
+    # OWL 2 and RDF ranges: what their value space holds is decided by satisfies_range, except for unknown datatypes.
+    return "not_evaluable" if constraint in _OWL_AND_PLAIN and not known else "incompatible"
 
 
 def _check_one(  # noqa: PLR0913
@@ -102,12 +187,12 @@ def _check_one(  # noqa: PLR0913
     is_range: bool,
     datatypes: frozenset[URIRef] = frozenset(),
     *,
-    defined: frozenset[URIRef] = frozenset(),
+    defined: Mapping[URIRef, frozenset[URIRef]] = MappingProxyType({}),
     exact: bool,
 ) -> str:
     is_datatype = _is_datatype(constraint) or constraint in datatypes or constraint in defined
     if isinstance(node, Literal):
-        return _check_literal(constraint, node, is_range, is_datatype, is_defined=constraint in defined, exact=exact)
+        return _check_literal(constraint, node, is_range, is_datatype, bases=defined.get(constraint), exact=exact)
     if is_range and is_datatype:
         return "incompatible"
     if constraint in _ANY_RESOURCE:
@@ -135,7 +220,7 @@ def _classify(  # noqa: PLR0913
     is_range: bool,
     datatypes: frozenset[URIRef] = frozenset(),
     *,
-    defined: frozenset[URIRef] = frozenset(),
+    defined: Mapping[URIRef, frozenset[URIRef]] = MappingProxyType({}),
     exact: bool,
 ) -> str:
     """The state of a node against a non-empty list of constraints."""
@@ -193,9 +278,10 @@ def evaluate_domain_range(
         domains[p].append(o)
     for p, o in ontology.subject_objects(RDFS.range):
         ranges[p].append(o)
-    datatypes = frozenset(d for d in ontology.subjects(RDF.type, RDFS.Datatype) if isinstance(d, URIRef))
+    datatype_nodes = _datatype_nodes(ontology)
+    datatypes = frozenset(d for d in datatype_nodes if isinstance(d, URIRef))
 
-    defined = _defined_datatypes(ontology, datatypes)
+    defined = _defined_datatypes(ontology, datatype_nodes)
 
     totals = {"domain": _empty(), "range": _empty()}
     per_prop: dict[str, dict[str, dict[str, int]]] = {}

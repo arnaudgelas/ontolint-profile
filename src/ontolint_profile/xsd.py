@@ -16,7 +16,8 @@ Two notions are kept apart because they answer different questions:
   The other shared value spaces are tested the same way: the string family (``"abc"``, an ``xsd:string``, is an
   ``xsd:token`` value; ``" a "`` is not), ``xsd:dateTimeStamp`` (an ``xsd:dateTime`` with a time zone) and the two
   duration subtypes (``"P1Y"``, an ``xsd:duration``, is an ``xsd:yearMonthDuration`` value). Primitive datatypes have
-  disjoint value spaces: a string is not an ``xsd:anyURI``, nor a ``float`` a ``decimal``.
+  disjoint value spaces: a string is not an ``xsd:anyURI``, nor a ``float`` a ``decimal``. ``owl:real``,
+  ``owl:rational`` and ``rdf:PlainLiteral`` follow OWL 2 sections 4.1 to 4.3.
 
 An ill-typed literal (a lexical form outside its datatype's lexical space, such as ``"abc"^^xsd:integer`` or
 ``"300"^^xsd:unsignedByte``) has no value in the datatype's value space, so it satisfies no datatype range other than
@@ -32,7 +33,7 @@ from contextlib import contextmanager
 from decimal import Decimal
 
 import rdflib
-from rdflib import RDF, RDFS, XSD, Literal, URIRef
+from rdflib import OWL, RDF, RDFS, XSD, Literal, URIRef
 
 from ._lexical import (
     is_duration_value_of,
@@ -271,6 +272,13 @@ def satisfies_range(lit: Literal, range_: URIRef, *, exact: bool) -> bool:
     if is_ill_typed(lit, exact=exact):
         return False
     datatype, target = literal_datatype(lit), str(range_)
+    if range_ in (OWL.real, OWL.rational):
+        # OWL 2 section 4.1: every decimal is a rational and every rational a real; float and double are disjoint.
+        rationals = (str(OWL.rational), _DECIMAL)
+        return datatype == target or any(derives_from(datatype, base) for base in rationals)
+    if range_ == RDF.PlainLiteral:
+        # OWL 2 section 4.3: the strings and the language-tagged strings.
+        return datatype in (target, LANG_STRING) or derives_from(datatype, XSD_STRING)
     return (
         derives_from(datatype, target)
         or _value_in_integer_range(lit, datatype, target)

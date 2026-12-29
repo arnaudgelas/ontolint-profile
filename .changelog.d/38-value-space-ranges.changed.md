@@ -1,0 +1,4 @@
+- **Breaking: datatype ranges are tested by value beyond the decimal family (#38).** `semantic.domain_range` `compatible`, `incompatible`, `not_evaluable`, their rates and the violation samples change. Re-profile the baseline before comparing.
+  - `"abc"` now satisfies a range of `xsd:token`, `normalizedString`, `language`, `NMTOKEN`, `Name`, `NCName`, `ID`, `IDREF` or `ENTITY` when the value fits that type; an `xsd:dateTime` with a time zone satisfies `xsd:dateTimeStamp`; `"P1Y"^^xsd:duration` satisfies `xsd:yearMonthDuration`.
+  - `owl:real`, `owl:rational` and `rdf:PlainLiteral` ranges are read as datatypes. Every literal used to be incompatible with them.
+  - A datatype the ontology defines (`owl:onDatatype` with facets, `owl:equivalentClass`, `owl:oneOf` and the like) is still not interpreted. A literal of another datatype is now `not_evaluable` instead of `incompatible`, unless it falls outside the XSD base of a restriction, which stays `incompatible`.
