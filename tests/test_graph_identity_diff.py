@@ -11,9 +11,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from rdflib import Dataset, Graph, URIRef
 
 from ontolint_profile import ProfileOptions, profile_files
 from ontolint_profile.diff import check_comparable, diff_profiles, regression_report
+from ontolint_profile.provenance import profile_named_graphs
 
 A, B = "https://g.test/A", "https://g.test/B"
 PREFIX = "@prefix e: <https://e.test/> .\n"
@@ -188,3 +190,36 @@ def test_an_unnamed_trix_graph_is_new_on_every_parse_so_it_is_not_called_unchang
     result = diff_profiles(first, second)
     assert result["attribution"]["dataset"] == "unknown"
     assert len(_named(result)) == 1
+
+
+def test_graphs_whose_names_are_spelled_alike_are_all_profiled_and_told_apart(tmp_path: Path) -> None:
+    # TriX allows a blank graph id that spells a graph IRI. Keeping one of them, as the store ordered them, made the
+    # same bytes give different numbers under one id, which diff would have called unchanged.
+    def graph(name: str, *subjects: str) -> str:
+        triples = "".join(f"<triple><uri>{s}</uri><uri>urn:p</uri><uri>urn:o</uri></triple>" for s in subjects)
+        return f"<graph>{name}{triples}</graph>"
+
+    trix = (
+        '<TriX xmlns="http://www.w3.org/2004/03/trix/trix-1/">'
+        + graph("<id>urn:g</id>", "urn:a")
+        + graph("<uri>urn:g</uri>", "urn:b", "urn:c")
+        + graph("<id>default</id>", "urn:d")
+        + "</TriX>"
+    )
+    profile = _profile(tmp_path, trix, "d.trix")
+    graphs = profile["provenance"]["graphs"]
+    assert {key: entry["triples"] for key, entry in graphs.items()} == {"urn:g": 2, "_:urn:g": 1, "_:default": 1}
+    assert profile["provenance"]["graph_count"] == 3
+    result = diff_profiles(graphs["urn:g"]["profile"], graphs["_:urn:g"]["profile"])
+    assert result["attribution"]["dataset"] == "unknown"
+    assert len(_named(result)) == 1
+
+
+def test_a_graph_called_default_does_not_replace_the_default_graph() -> None:
+    data = Dataset()
+    data.default_graph.add((URIRef("urn:a"), URIRef("urn:p"), URIRef("urn:o")))
+    named = data.graph(URIRef("default"))
+    named.add((URIRef("urn:b"), URIRef("urn:p"), URIRef("urn:o")))
+    named.add((URIRef("urn:c"), URIRef("urn:p"), URIRef("urn:o")))
+    graphs = profile_named_graphs(Graph(), data)["graphs"]
+    assert {key: entry["triples"] for key, entry in graphs.items()} == {"default": 1, "<default>": 2}
