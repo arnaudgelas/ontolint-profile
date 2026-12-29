@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from typing import Any
 
 import pytest
@@ -198,3 +199,18 @@ def test_counts_add_up_to_the_assertions_when_every_end_has_one_class() -> None:
     data = _graph(*((EX[f"s{i}"], EX[f"p{i % 3}"], Literal(i)) for i in range(30)), (EX.s0, RDF.type, EX.A))
     section = _section(data, limit=2)
     assert sum(row["count"] for row in section["signatures"]) + section["other"] == 30
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_ties_across_groups_are_cut_in_signature_order(seed: int) -> None:
+    """Signatures are counted group by group and pre-filtered; the cut must not depend on which group came first."""
+    pairs = [(source, predicate) for source in ("A", "B", "C") for predicate in ("p", "q", "r")]
+    random.Random(seed).shuffle(pairs)  # noqa: S311 - a seeded shuffle for reproducibility, not security
+    data = _graph(
+        *((EX[f"s{source}"], RDF.type, EX[source]) for source in "ABC"),
+        *((EX[f"s{source}"], EX[predicate], Literal("x")) for source, predicate in pairs),
+        (EX.sC, EX.r, Literal("y")),  # one signature of count 2, so the others all tie below it
+    )
+    ordered = [("C", "r"), *sorted(pair for pair in pairs if pair != ("C", "r"))]
+    for limit in range(len(ordered) + 2):
+        assert [(row[1], row[2]) for row in _rows(_section(data, limit=limit))] == ordered[:limit]
