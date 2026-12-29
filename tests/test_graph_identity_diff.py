@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -192,27 +195,61 @@ def test_an_unnamed_trix_graph_is_new_on_every_parse_so_it_is_not_called_unchang
     assert len(_named(result)) == 1
 
 
-def test_graphs_whose_names_are_spelled_alike_are_all_profiled_and_told_apart(tmp_path: Path) -> None:
-    # TriX allows a blank graph id that spells a graph IRI. Keeping one of them, as the store ordered them, made the
-    # same bytes give different numbers under one id, which diff would have called unchanged.
-    def graph(name: str, *subjects: str) -> str:
-        triples = "".join(f"<triple><uri>{s}</uri><uri>urn:p</uri><uri>urn:o</uri></triple>" for s in subjects)
-        return f"<graph>{name}{triples}</graph>"
+def _trix(*graphs: tuple[str, int]) -> str:
+    """A TriX file with one graph of ``size`` triples per name element."""
+    body = ""
+    for name, size in graphs:
+        triples = "".join(f"<triple><uri>urn:s{i}</uri><uri>urn:p</uri><uri>urn:o</uri></triple>" for i in range(size))
+        body += f"<graph>{name}{triples}</graph>"
+    return f'<TriX xmlns="http://www.w3.org/2004/03/trix/trix-1/">{body}</TriX>'
 
-    trix = (
-        '<TriX xmlns="http://www.w3.org/2004/03/trix/trix-1/">'
-        + graph("<id>urn:g</id>", "urn:a")
-        + graph("<uri>urn:g</uri>", "urn:b", "urn:c")
-        + graph("<id>default</id>", "urn:d")
-        + "</TriX>"
-    )
-    profile = _profile(tmp_path, trix, "d.trix")
-    graphs = profile["provenance"]["graphs"]
-    assert {key: entry["triples"] for key, entry in graphs.items()} == {"urn:g": 2, "_:urn:g": 1, "_:default": 1}
-    assert profile["provenance"]["graph_count"] == 3
-    result = diff_profiles(graphs["urn:g"]["profile"], graphs["_:urn:g"]["profile"])
-    assert result["attribution"]["dataset"] == "unknown"
-    assert len(_named(result)) == 1
+
+# Every pair here was one key, or could be renamed onto another graph's name. The sizes tell the graphs apart.
+ALIKE = (
+    ("<id>urn:g</id>", 1),
+    ("<uri>urn:g</uri>", 2),
+    ("<uri>default</uri>", 3),
+    ("<uri>&lt;default&gt;</uri>", 4),
+    ("<id>default</id>", 5),
+    ("<id>_:default</id>", 6),
+    ("<id>g</id>", 7),
+    ("<uri>g</uri>", 8),
+)
+ALIKE_IDS = {
+    "_:urn:g": 1,
+    "urn:g": 2,
+    "<default>": 3,
+    "<<default>>": 4,
+    "_:default": 5,
+    "_:_:default": 6,
+    "g": 7,
+    "<g>": 8,
+}
+
+
+def test_graphs_whose_names_are_spelled_alike_are_all_profiled_under_the_same_id_whatever_the_hash_seed(
+    tmp_path: Path,
+) -> None:
+    # The store orders graphs by hash, so a fresh interpreter per seed: under one id, the same bytes gave different
+    # numbers from run to run, which diff called unchanged.
+    (tmp_path / "o.ttl").write_text(PREFIX, encoding="utf-8")
+    (tmp_path / "d.trix").write_text(_trix(*ALIKE), encoding="utf-8")
+    command = [sys.executable, "-m", "ontolint_profile.cli", "population", "--ontology", "o.ttl", "--data", "d.trix"]
+    for seed in range(8):
+        env = {**os.environ, "PYTHONHASHSEED": str(seed)}
+        run = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, check=True, encoding="utf-8")  # noqa: S603
+        provenance = json.loads(run.stdout)["provenance"]
+        assert {key: entry["triples"] for key, entry in provenance["graphs"].items()} == ALIKE_IDS, seed
+        assert provenance["graph_count"] == len(ALIKE)
+        for key, entry in provenance["graphs"].items():
+            assert entry["profile"]["context"]["dataset"]["identifier"] == key
+
+
+@pytest.mark.parametrize(("name", "size"), ALIKE)
+def test_a_graph_keeps_its_id_when_the_graphs_around_it_are_gone(tmp_path: Path, name: str, size: int) -> None:
+    # An id that depended on the neighbours would let diff take two different graphs of two runs for one.
+    graphs = _profile(tmp_path, _trix((name, size)), "d.trix")["provenance"]["graphs"]
+    assert {ALIKE_IDS[key] for key in graphs} == {size}
 
 
 def test_a_graph_called_default_does_not_replace_the_default_graph() -> None:
