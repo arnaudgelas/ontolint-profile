@@ -184,6 +184,30 @@ def test_a_squashed_parent_does_not_excuse_a_stacked_branch(tmp_path: Path) -> N
     assert "src/pkg/a.py" not in result.stderr
 
 
+def test_a_released_entry_brought_back_by_a_stacked_branch_does_not_count(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _write_and_commit(tmp_path, "README.md")
+    _git(tmp_path, "switch", "-q", "-c", "parent")
+    _write_and_commit(tmp_path, ".changelog.d/1-a.added.md", "- the parent's change\n")
+    _git(tmp_path, "switch", "-q", "-c", "child")
+    child = _write_and_commit(tmp_path, SOURCE)
+    # the parent is squashed into main and released, so the child's merge would add its entry file again
+    _git(tmp_path, "switch", "-q", "main")
+    _git(tmp_path, "merge", "-q", "--squash", "parent")
+    _git(tmp_path, "commit", "-q", "-m", "parent, squashed")
+    _git(tmp_path, "rm", "-q", ".changelog.d/1-a.added.md")
+    base = _write_and_commit(tmp_path, "CHANGELOG.md", "## [0.1.0]\n\n### Added\n\n- the parent's change\n")
+    _git(tmp_path, "switch", "-q", "-c", "merge-ref")
+    _git(tmp_path, "merge", "-q", "--no-ff", "--no-edit", child)
+
+    refused = _check(tmp_path, base, "HEAD")
+    assert refused.returncode == 1, refused.stderr
+    assert SOURCE in refused.stderr
+
+    covered = _write_and_commit(tmp_path, ".changelog.d/2-b.added.md", "- the child's change\n")
+    assert _check(tmp_path, base, covered).returncode == 0
+
+
 def test_a_revision_git_does_not_know_is_an_error_not_a_pass(tmp_path: Path) -> None:
     _git(tmp_path, "init", "-q")
     result = _check(tmp_path, "0" * 40, "HEAD")
