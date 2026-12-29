@@ -27,6 +27,11 @@ def ttl(body: str) -> Graph:
     return g
 
 
+def _failed_validation(*_args: object, **_kwargs: object) -> tuple[bool, str, str]:
+    """``pyshacl.validate`` as it answers when validation itself fails."""
+    return False, "failure", "text"
+
+
 _PERSON_SHAPE = """
 ex:PersonShape a sh:NodeShape ;
     sh:targetClass ex:Person ;
@@ -328,7 +333,7 @@ def test_after_a_failed_validation_nothing_claims_knowledge_of_the_report(
     monkeypatch: pytest.MonkeyPatch, *, no_report_graph: bool
 ) -> None:
     if no_report_graph:
-        monkeypatch.setattr("ontolint_profile.shapes.validate", lambda *_a, **_k: (False, "failure", "text"))
+        monkeypatch.setattr("ontolint_profile.shapes.validate", _failed_validation)
     constraint = "sh:minCount 1" if no_report_graph else 'sh:minCount "x"'
     shapes = f"ex:S sh:targetClass ex:Person ; sh:property [ sh:path ex:p ; {constraint} ] ."
     r = profile_shapes(ttl("ex:a a ex:Person ."), ttl(shapes))
@@ -360,7 +365,7 @@ def test_after_a_failed_validation_nothing_claims_knowledge_of_the_report(
 
 
 def test_a_validation_that_returns_no_report_graph_has_null_findings(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ontolint_profile.shapes.validate", lambda *_a, **_k: (False, "failure", "text"))
+    monkeypatch.setattr("ontolint_profile.shapes.validate", _failed_validation)
     r = profile_shapes(ttl("ex:a a ex:Person ."), ttl("ex:S sh:targetClass ex:Person ; sh:class ex:Company ."))
     assert r["error"] == "shacl_validation_failed: no report graph"
     assert r["graph"]["violation_result_count"] is None

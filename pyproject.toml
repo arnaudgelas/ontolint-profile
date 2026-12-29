@@ -143,7 +143,6 @@ typeCheckingMode = "strict"
 reportPrivateUsage = false
 reportMissingTypeArgument = false
 reportUnknownArgumentType = false
-reportUnknownLambdaType = false
 reportUnknownMemberType = false
 reportUnknownParameterType = false
 reportUnknownVariableType = false
