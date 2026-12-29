@@ -166,3 +166,25 @@ def test_a_profile_with_its_own_digest_is_judged_by_that_digest(tmp_path: Path) 
     after = json.loads(json.dumps(before))
     before["context"]["dataset"]["digest"], after["context"]["dataset"]["digest"] = "sha256:1", "sha256:2"
     assert diff_profiles(before, after)["attribution"]["dataset"] == "changed"
+
+
+def test_a_graph_profile_carries_the_term_selection_so_that_gate_applies_to_it(tmp_path: Path) -> None:
+    before = _graph(_profile(tmp_path, TRIG))
+    after = _graph(_profile(tmp_path, TRIG, abstract_terms=frozenset({"https://e.test/C"})))
+    refused = diff_profiles(before, after)
+    assert refused["comparable"] is False
+    assert refused["reasons"] == ["term_selection.abstract_terms differs: 1 added, 0 removed"]
+    # The gate is about term eligibility; the bytes the graph was read from are still the same.
+    assert diff_profiles(before, after, force=True)["attribution"]["dataset"] == "unchanged"
+
+
+def test_an_unnamed_trix_graph_is_new_on_every_parse_so_it_is_not_called_unchanged(tmp_path: Path) -> None:
+    trix = (
+        '<TriX xmlns="http://www.w3.org/2004/03/trix/trix-1/"><graph><triple>'
+        "<uri>urn:a</uri><uri>urn:p</uri><uri>urn:b</uri></triple></graph></TriX>"
+    )
+    pair = [_profile(tmp_path, trix, "d.trix")["provenance"]["graphs"] for _ in range(2)]
+    first, second = (next(iter(graphs.values()))["profile"] for graphs in pair)
+    result = diff_profiles(first, second)
+    assert result["attribution"]["dataset"] == "unknown"
+    assert len(_named(result)) == 1

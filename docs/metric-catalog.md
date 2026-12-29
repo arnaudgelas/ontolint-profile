@@ -553,7 +553,7 @@ Decided for issue #35:
 
 - **No content digest per graph.** A digest of a graph that ignores blank node labels needs canonicalization (RDFC-1.0 or similar), whose cost can grow exponentially with blank nodes that look alike: rdflib's canonicalization took 64 seconds on 100 triples `e:s e:has []`. A hash of sorted N-Triples would call equal graphs different.
 - **A reference to the container instead.** `context.dataset.digest` stays `null` for a graph, and `context.dataset.container_digest` lets `diff` say `unchanged` when the container is byte-identical. It never says `changed`.
-- **Different named graphs are warned, not refused**, because comparing two graphs on purpose is valid. Whole inputs are not warned: their identifier is a path or an endpoint, which changes with a dated file name or another checkout while the data is the same, and a change of a file's bytes is already reported through the digest (a live source has no digest). In TriG and N-Quads a graph named by a blank node gets a new identifier on every parse, so it is warned even when it is the same graph.
+- **Different named graphs are warned, not refused**, because comparing two graphs on purpose is valid. Whole inputs are not warned: their identifier is a path or an endpoint, which changes with a dated file name or another checkout while the data is the same, and a change of a file's bytes is already reported through the digest (a live source has no digest). In TriG and N-Quads a graph named by a blank node, and in TriX a graph written without a name, gets a new identifier on every parse, so it is warned, and never reported `unchanged`, even when it is the same graph.
 
 ## Regression series (`regression`)
 
