@@ -18,7 +18,7 @@ _PREFIXES = """
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 """
-_EX = "https://example.test/"
+SHAPES_NS = "https://example.test/"
 
 
 def ttl(body: str) -> Graph:
@@ -42,7 +42,7 @@ ex:PersonShape a sh:NodeShape ;
 def test_conforming() -> None:
     data = ttl('ex:a a ex:Person ; ex:name "A" . ex:b a ex:Person ; ex:name "B" .')
     r = profile_shapes(data, ttl(_PERSON_SHAPE))
-    s = r["shapes"][_EX + "PersonShape"]
+    s = r["shapes"][SHAPES_NS + "PersonShape"]
     assert s["target_node_count"] == 2
     assert s["conforming_node_count"] == 2
     assert s["violation_result_count"] == 0
@@ -80,17 +80,17 @@ def test_violations_min_datatype_max() -> None:
     assert comps["MinCountConstraintComponent"] == 1
     assert comps["DatatypeConstraintComponent"] == 1
     assert comps["MaxCountConstraintComponent"] == 1
-    s = r["shapes"][_EX + "PersonShape"]
+    s = r["shapes"][SHAPES_NS + "PersonShape"]
     assert s["status"] == "observed_invalid"
     assert s["violating_node_count"] == 3
     assert s["conforming_node_count"] == 1
-    assert [v["focus_node"] for v in r["violations"]] == [_EX + "a", _EX + "b", _EX + "c"]
+    assert [v["focus_node"] for v in r["violations"]] == [SHAPES_NS + "a", SHAPES_NS + "b", SHAPES_NS + "c"]
     assert {v["component"] for v in r["violations"]} == {
         "MinCountConstraintComponent",
         "DatatypeConstraintComponent",
         "MaxCountConstraintComponent",
     }
-    assert all(v["path"] == _EX + "name" for v in r["violations"])
+    assert all(v["path"] == SHAPES_NS + "name" for v in r["violations"])
 
 
 def test_zero_target_shape_is_not_observed() -> None:
@@ -103,12 +103,12 @@ def test_zero_target_shape_is_not_observed() -> None:
     )
     data = ttl('ex:a a ex:Person ; ex:name "A" .')
     r = profile_shapes(data, shapes)
-    car = r["shapes"][_EX + "CarShape"]
+    car = r["shapes"][SHAPES_NS + "CarShape"]
     assert car["status"] == "not_observed"
     assert car["target_node_count"] == 0
     assert car["violation_rate"] is None
     g = r["graph"]
-    assert _EX + "CarShape" in g["shapes_without_targets"]
+    assert SHAPES_NS + "CarShape" in g["shapes_without_targets"]
     assert g["shapes_with_targets"] < g["shape_count"]
     assert g["shape_coverage_rate"] is not None
     assert g["shape_coverage_rate"] < 1.0
@@ -119,13 +119,13 @@ def test_target_class_includes_subclass_instances() -> None:
     data = ttl("ex:a a ex:Student . ex:b a ex:Person ; ex:name 'B' .")
     ontology = ttl("ex:Student rdfs:subClassOf ex:Person .")
     r = profile_shapes(data, ttl(_PERSON_SHAPE), ontology=ontology)
-    s = r["shapes"][_EX + "PersonShape"]
+    s = r["shapes"][SHAPES_NS + "PersonShape"]
     assert s["target_node_count"] == 2
     assert s["violating_node_count"] == 1
     # subclass declared in data itself
     data2 = ttl("ex:a a ex:Student . ex:Student rdfs:subClassOf ex:Person .")
     r2 = profile_shapes(data2, ttl(_PERSON_SHAPE))
-    assert r2["shapes"][_EX + "PersonShape"]["target_node_count"] == 1
+    assert r2["shapes"][SHAPES_NS + "PersonShape"]["target_node_count"] == 1
 
 
 def test_implicit_class_target_and_other_targets() -> None:
@@ -140,11 +140,11 @@ def test_implicit_class_target_and_other_targets() -> None:
     data = ttl("ex:a a ex:Person . ex:z ex:q 1 . ex:a ex:knows ex:b, ex:z .")
     r = profile_shapes(data, shapes)
     sh = r["shapes"]
-    assert sh[_EX + "Person"]["target_node_count"] == 1
-    assert sh[_EX + "NodeS"]["target_node_count"] == 1
-    assert sh[_EX + "SubjS"]["target_node_count"] == 1
-    assert sh[_EX + "ObjS"]["target_node_count"] == 2
-    assert sh[_EX + "NodeS"]["status"] == "observed_invalid"
+    assert sh[SHAPES_NS + "Person"]["target_node_count"] == 1
+    assert sh[SHAPES_NS + "NodeS"]["target_node_count"] == 1
+    assert sh[SHAPES_NS + "SubjS"]["target_node_count"] == 1
+    assert sh[SHAPES_NS + "ObjS"]["target_node_count"] == 2
+    assert sh[SHAPES_NS + "NodeS"]["status"] == "observed_invalid"
 
 
 def test_warning_severity() -> None:
@@ -155,7 +155,7 @@ def test_warning_severity() -> None:
         """
     )
     r = profile_shapes(ttl("ex:a a ex:Person ."), shapes)
-    s = r["shapes"][_EX + "S"]
+    s = r["shapes"][SHAPES_NS + "S"]
     assert s["severity_distribution"] == {"Info": 0, "Violation": 0, "Warning": 1}
     assert s["status"] == "observed_invalid"
     assert r["violations"][0]["severity"] == "Warning"
@@ -176,7 +176,7 @@ def test_empty_shapes() -> None:
 
 def test_empty_data() -> None:
     r = profile_shapes(Graph(), ttl(_PERSON_SHAPE))
-    assert r["shapes"][_EX + "PersonShape"]["status"] == "not_observed"
+    assert r["shapes"][SHAPES_NS + "PersonShape"]["status"] == "not_observed"
     assert r["graph"]["violation_rate"] is None
     assert r["graph"]["shapes_with_targets"] == 0
     assert r["graph"]["shape_coverage_rate"] == 0.0
@@ -205,8 +205,8 @@ def test_sparql_shape_not_evaluable() -> None:
         """
     )
     r = profile_shapes(ttl("ex:a a ex:Person ."), shapes)
-    assert r["shapes"][_EX + "S"]["status"] == "not_evaluable"
-    assert _EX + "S" in r["graph"]["unevaluable_shapes"]
+    assert r["shapes"][SHAPES_NS + "S"]["status"] == "not_evaluable"
+    assert SHAPES_NS + "S" in r["graph"]["unevaluable_shapes"]
     assert r["graph"]["skipped_constraints"]
 
 
@@ -288,7 +288,7 @@ def test_a_failed_validation_keeps_the_zeros_of_a_shape_that_was_never_to_be_che
     )
     r = profile_shapes(ttl("ex:a a ex:Person ."), ttl(shapes))
     assert r["error"].startswith("shacl_validation_failed")
-    assert r["shapes"][_EX + "Off"] == {
+    assert r["shapes"][SHAPES_NS + "Off"] == {
         "kind": "node",
         "nested": False,
         "deactivated": True,
@@ -369,4 +369,4 @@ def test_a_validation_that_returns_no_report_graph_has_null_findings(monkeypatch
     r = profile_shapes(ttl("ex:a a ex:Person ."), ttl("ex:S sh:targetClass ex:Person ; sh:class ex:Company ."))
     assert r["error"] == "shacl_validation_failed: no report graph"
     assert r["graph"]["violation_result_count"] is None
-    assert r["shapes"][_EX + "S"]["severity_distribution"] is None
+    assert r["shapes"][SHAPES_NS + "S"]["severity_distribution"] is None

@@ -16,7 +16,7 @@ from tests.conftest import EX, graph
 Profile = dict[str, Any]
 
 
-def _term(
+def term_record(
     term: str, kind: str, count: int, *, declared: bool = True, datatypes: dict[str, int] | None = None
 ) -> dict[str, Any]:
     record: dict[str, Any] = {
@@ -70,7 +70,7 @@ def make(
             "typed_subjects": 4,
             "typed_entity_rate": 0.8,
         },
-        "terms": terms if terms is not None else [_term("C", "class", 2), _term("p", "property", 3)],
+        "terms": terms if terms is not None else [term_record("C", "class", 2), term_record("p", "property", 3)],
         "undeclared_classes": undeclared_classes or [],
         "undeclared_predicates": undeclared_predicates or [],
     }
@@ -104,8 +104,8 @@ def test_identical_profiles_have_no_changes() -> None:
 
 
 def test_growth_numbers() -> None:
-    before = make(triples=10, terms=[_term("C", "class", 2), _term("p", "property", 3)])
-    after = make(triples=15, terms=[_term("C", "class", 7), _term("p", "property", 3)])
+    before = make(triples=10, terms=[term_record("C", "class", 2), term_record("p", "property", 3)])
+    after = make(triples=15, terms=[term_record("C", "class", 7), term_record("p", "property", 3)])
     g = diff_profiles(before, after)["growth"]
     assert g["graph"]["triples"] == {"before": 10, "after": 15, "delta": 5, "relative": 0.5}
     assert [c["term"] for c in g["classes"]] == ["C"]
@@ -120,23 +120,23 @@ def test_relative_growth_none_when_before_zero() -> None:
 
 
 def test_growth_sorted_by_abs_delta_then_term() -> None:
-    before = make(terms=[_term("A", "class", 5), _term("B", "class", 5), _term("C", "class", 5)])
-    after = make(terms=[_term("A", "class", 6), _term("B", "class", 1), _term("C", "class", 6)])
+    before = make(terms=[term_record("A", "class", 5), term_record("B", "class", 5), term_record("C", "class", 5)])
+    after = make(terms=[term_record("A", "class", 6), term_record("B", "class", 1), term_record("C", "class", 6)])
     assert [c["term"] for c in diff_profiles(before, after)["growth"]["classes"]] == ["B", "A", "C"]
 
 
 def test_new_unused_and_used_terms() -> None:
     before = make(
-        terms=[_term("A", "class", 2), _term("B", "class", 0), _term("p", "property", 1)],
+        terms=[term_record("A", "class", 2), term_record("B", "class", 0), term_record("p", "property", 1)],
         undeclared_classes=["U1", "U2"],
         undeclared_predicates=["up"],
     )
     after = make(
         terms=[
-            _term("A", "class", 0),
-            _term("B", "class", 3),
-            _term("N", "class", 1),
-            _term("p", "property", 1),
+            term_record("A", "class", 0),
+            term_record("B", "class", 3),
+            term_record("N", "class", 1),
+            term_record("p", "property", 1),
         ],
         undeclared_classes=["U2", "U3"],
         undeclared_predicates=["up", "up2"],
@@ -164,10 +164,10 @@ def test_adoption_velocity_uses_the_eligible_set_like_adoption() -> None:
     def side(a: int, b: int, dep: int, undeclared: int) -> Profile:
         return make(
             terms=[
-                _term("A", "class", a),
-                _term("B", "class", b),
-                {**_term("Dep", "class", dep), "eligible": False},
-                _term("U", "class", undeclared, declared=False),
+                term_record("A", "class", a),
+                term_record("B", "class", b),
+                {**term_record("Dep", "class", dep), "eligible": False},
+                term_record("U", "class", undeclared, declared=False),
             ]
         )
 
@@ -179,8 +179,8 @@ def test_adoption_velocity_uses_the_eligible_set_like_adoption() -> None:
         "value": 0.5,
     }
     # a term deprecated in the after profile leaves both counts: it cannot inflate the denominator or the before side
-    before = make(terms=[_term("A", "class", 1), _term("B", "class", 1)])
-    after = make(terms=[_term("A", "class", 1), {**_term("B", "class", 0), "eligible": False}])
+    before = make(terms=[term_record("A", "class", 1), term_record("B", "class", 1)])
+    after = make(terms=[term_record("A", "class", 1), {**term_record("B", "class", 0), "eligible": False}])
     assert diff_profiles(before, after)["terms"]["adoption_velocity"] == {
         "observed_declared_before": 1,
         "observed_declared_after": 1,
@@ -191,8 +191,8 @@ def test_adoption_velocity_uses_the_eligible_set_like_adoption() -> None:
 
 def test_adoption_velocity_none_without_eligible_terms() -> None:
     for terms in (
-        [_term("u", "class", 1, declared=False)],
-        [{**_term("d", "class", 1), "eligible": False}],
+        [term_record("u", "class", 1, declared=False)],
+        [{**term_record("d", "class", 1), "eligible": False}],
         [],
     ):
         p = make(terms=terms)
@@ -202,8 +202,8 @@ def test_adoption_velocity_none_without_eligible_terms() -> None:
 
 
 def test_term_churn() -> None:
-    before = make(terms=[_term("A", "class", 1), _term("B", "class", 1)])
-    after = make(terms=[_term("B", "class", 1), _term("C", "class", 1)])
+    before = make(terms=[term_record("A", "class", 1), term_record("B", "class", 1)])
+    after = make(terms=[term_record("B", "class", 1), term_record("C", "class", 1)])
     churn = diff_profiles(before, after)["churn"]["terms"]
     assert (churn["added"], churn["removed"], churn["union"]) == (1, 1, 3)
     assert churn["churn_rate"] == pytest.approx(2 / 3)
@@ -420,8 +420,8 @@ def test_regression_report_short_series() -> None:
 
 
 def test_determinism_and_no_mutation_and_no_score() -> None:
-    before = make(terms=[_term("B", "class", 1), _term("A", "class", 2)], undeclared_classes=["x"])
-    after = make(triples=20, terms=[_term("A", "class", 5), _term("N", "class", 1)])
+    before = make(terms=[term_record("B", "class", 1), term_record("A", "class", 2)], undeclared_classes=["x"])
+    after = make(triples=20, terms=[term_record("A", "class", 5), term_record("N", "class", 1)])
     snap = copy.deepcopy((before, after))
     first = diff_profiles(before, after)
     second = diff_profiles(before, after)
@@ -458,8 +458,8 @@ def test_real_profiles() -> None:
 def test_adoption_velocity_is_not_evaluable_without_the_eligibility_flag() -> None:
     # an older or hand-built profile has no "eligible" on its term records: an empty eligible set would read as
     # "no declared term to adopt" (a null value), which is a different statement from "cannot be told"
-    before = make(terms=[_term("A", "class", 1)])
-    after = make(terms=[_term("A", "class", 2), _term("B", "class", 0)])
+    before = make(terms=[term_record("A", "class", 1)])
+    after = make(terms=[term_record("A", "class", 2), term_record("B", "class", 0)])
     for record in after["terms"]:
         del record["eligible"]
     terms = diff_profiles(before, after)["terms"]
@@ -473,7 +473,7 @@ def test_adoption_velocity_is_not_evaluable_without_the_eligibility_flag() -> No
 
 
 def test_adoption_velocity_with_no_declared_term_stays_a_null_value() -> None:
-    after = make(terms=[_term("U", "class", 1, declared=False)])
+    after = make(terms=[term_record("U", "class", 1, declared=False)])
     velocity = diff_profiles(make(terms=[]), after)["terms"]["adoption_velocity"]
     assert velocity["value"] is None
     assert "status" not in velocity

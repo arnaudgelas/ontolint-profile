@@ -8,7 +8,7 @@ from rdflib import Graph
 
 from ontolint_profile import ProfileOptions, profile_population
 from ontolint_profile.diff import diff_profiles, regression_report
-from tests.test_diff import _term, make  # pyright: ignore[reportPrivateUsage]
+from tests.test_diff import make, term_record
 
 P = "https://e.test/punned"
 # what is observed under the punned IRI: nothing, only as a class, only as a property, both
@@ -17,9 +17,9 @@ STATES = {"none": (0, 0), "class": (1, 0), "property": (0, 1), "both": (1, 1)}
 
 def punned(state: str, *, languages: dict[str, int] | None = None) -> dict[str, Any]:
     cls, prop = STATES[state]
-    property_record = _term(P, "property", prop)
+    property_record = term_record(P, "property", prop)
     property_record["languages"] = languages or {}
-    return make(terms=[_term(P, "class", cls), property_record])
+    return make(terms=[term_record(P, "class", cls), property_record])
 
 
 @pytest.mark.parametrize(("b", "a"), list(itertools.product(STATES, STATES)))
@@ -47,8 +47,8 @@ def test_term_movement_is_decided_per_kind(b: str, a: str) -> None:
 
 
 def test_the_review_reproduction_property_observed_before_class_unused_after() -> None:
-    before = make(terms=[_term(P, "property", 1), _term(P, "class", 0)])
-    after = make(terms=[_term(P, "property", 0), _term(P, "class", 0)])
+    before = make(terms=[term_record(P, "property", 1), term_record(P, "class", 0)])
+    after = make(terms=[term_record(P, "property", 0), term_record(P, "class", 0)])
     v = diff_profiles(before, after)["terms"]["adoption_velocity"]
     assert v["observed_declared_before"] == 1
     assert v["observed_declared_after"] == 0
@@ -56,8 +56,8 @@ def test_the_review_reproduction_property_observed_before_class_unused_after() -
 
 
 def test_a_record_missing_on_one_side_is_new_per_kind() -> None:
-    before = make(terms=[_term(P, "property", 1)])
-    after = make(terms=[_term(P, "property", 1), _term(P, "class", 3)])
+    before = make(terms=[term_record(P, "property", 1)])
+    after = make(terms=[term_record(P, "property", 1), term_record(P, "class", 3)])
     t = diff_profiles(before, after)["terms"]
     assert t["new_terms"] == [P]  # the class side is new; the property side is not
     assert t["became_unused"] == []
@@ -66,15 +66,15 @@ def test_a_record_missing_on_one_side_is_new_per_kind() -> None:
 
 
 def test_growth_reports_the_class_and_the_property_of_a_punned_iri_separately() -> None:
-    before = make(terms=[_term(P, "class", 1), _term(P, "property", 5)])
-    after = make(terms=[_term(P, "class", 4), _term(P, "property", 5)])
+    before = make(terms=[term_record(P, "class", 1), term_record(P, "property", 5)])
+    after = make(terms=[term_record(P, "class", 4), term_record(P, "property", 5)])
     growth = diff_profiles(before, after)["growth"]
     assert [e["term"] for e in growth["classes"]] == [P]
     assert growth["classes"][0]["metrics"]["assertion_count"]["delta"] == 3
     assert growth["properties"] == []  # unchanged: must not be hidden or mixed with the class
     flipped = diff_profiles(
-        make(terms=[_term(P, "class", 1), _term(P, "property", 5)]),
-        make(terms=[_term(P, "class", 1), _term(P, "property", 9)]),
+        make(terms=[term_record(P, "class", 1), term_record(P, "property", 5)]),
+        make(terms=[term_record(P, "class", 1), term_record(P, "property", 9)]),
     )["growth"]
     assert flipped["classes"] == []
     assert flipped["properties"][0]["metrics"]["assertion_count"]["delta"] == 4
@@ -102,7 +102,7 @@ def test_term_history_keeps_the_two_kinds_of_a_punned_iri_apart() -> None:
 
 
 def test_term_history_keys_stay_plain_iris_without_punning() -> None:
-    report = regression_report([make(terms=[_term("A", "class", 1)]), make(terms=[_term("A", "class", 1)])])
+    report = regression_report([make(terms=[term_record("A", "class", 1)]), make(terms=[term_record("A", "class", 1)])])
     assert list(report["term_history"]) == ["A"]
 
 

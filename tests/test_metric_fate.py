@@ -16,14 +16,14 @@ from rdflib import RDF, RDFS, Graph, Literal
 from rdflib.namespace import OWL, XSD
 
 from ontolint_profile import ProfileOptions, profile_population
-from ontolint_profile.diff import _REQUIRED_EQUAL, check_comparable, diff_profiles
+from ontolint_profile.diff import _REQUIRED_EQUAL, check_comparable, diff_profiles  # pyright: ignore[reportPrivateUsage]
 from ontolint_profile.domain_range import evaluate_domain_range
 from ontolint_profile.pipeline import text_report
 from ontolint_profile.reasoning import type_index
 from tests.catalog_support import paths_by_output, rich_outputs, rich_profile
-from tests.conftest import EX, FakeState, _make_handler, graph
-from tests.test_diff import _term, make
-from tests.test_metric_catalog import _matches, _rows
+from tests.conftest import EX, FakeState, graph, make_handler
+from tests.test_diff import make, term_record
+from tests.test_metric_catalog import catalog_rows, path_matches
 
 REMOVED = (
     "data_triples",
@@ -86,7 +86,7 @@ KEPT_DIFF = (
 def observed(tmp_path_factory: pytest.TempPathFactory) -> dict[str, set[tuple[str, ...]]]:
     state = FakeState()
     state.triples = [(EX[f"s{i:02d}"], EX.p, EX[f"o{i:02d}"]) for i in range(10)]
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(state))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
@@ -108,7 +108,7 @@ def test_no_output_carries_a_removed_key(observed: dict[str, set[tuple[str, ...]
         for name, paths in observed.items()
         for path in paths
         for removed in REMOVED
-        if _matches(_pattern(removed), path)
+        if path_matches(_pattern(removed), path)
     )
     assert not found, "\n".join(found[:20])
 
@@ -128,23 +128,23 @@ def test_the_sample_does_exercise_the_places_the_removed_keys_lived(observed: di
         "semantic.reasoning_sensitivity.domain.unknown",
     )
     for text in wanted:
-        assert any(_matches(_pattern(text), path) for path in population), text
-    assert any(_matches(_pattern("attribution.ontology"), path) for path in observed["diff"])
+        assert any(path_matches(_pattern(text), path) for path in population), text
+    assert any(path_matches(_pattern("attribution.ontology"), path) for path in observed["diff"])
 
 
 @pytest.mark.parametrize("key", KEPT)
 def test_what_stays_is_still_emitted(observed: dict[str, set[tuple[str, ...]]], key: str) -> None:
-    assert any(_matches(_pattern(key), path) for path in observed["population"]), key
+    assert any(path_matches(_pattern(key), path) for path in observed["population"]), key
 
 
 @pytest.mark.parametrize("key", KEPT_DIFF)
 def test_what_stays_in_the_diff_is_still_emitted(observed: dict[str, set[tuple[str, ...]]], key: str) -> None:
-    assert any(_matches(_pattern(key), path) for path in observed["diff"]), key
+    assert any(path_matches(_pattern(key), path) for path in observed["diff"]), key
 
 
 def test_the_catalog_has_no_row_for_a_removed_key() -> None:
-    rows = [row["path"] for row in _rows()]
-    stale = [row for row in rows for removed in REMOVED if _matches(_pattern(removed), _pattern(row))]
+    rows = [row["path"] for row in catalog_rows()]
+    stale = [row for row in rows for removed in REMOVED if path_matches(_pattern(removed), _pattern(row))]
     assert not stale, stale
 
 
@@ -208,8 +208,8 @@ def test_untyped_rate_is_recoverable_from_the_counts_that_stay() -> None:
 
 
 def test_term_churn_overlap_is_recoverable_from_the_counts_that_stay() -> None:
-    before = make(terms=[_term("A", "class", 1), _term("B", "class", 1)])
-    after = make(terms=[_term("B", "class", 1), _term("C", "class", 1)])
+    before = make(terms=[term_record("A", "class", 1), term_record("B", "class", 1)])
+    after = make(terms=[term_record("B", "class", 1), term_record("C", "class", 1)])
     churn = diff_profiles(before, after)["churn"]["terms"]
     assert set(churn) == {"added", "removed", "union", "churn_rate"}
     assert churn["union"] - churn["added"] - churn["removed"] == 1  # terms in both

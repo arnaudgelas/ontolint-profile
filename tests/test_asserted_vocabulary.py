@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from tests.catalog_support import rich_profile
-from tests.test_metric_catalog import _matches as matches
+from tests.test_metric_catalog import path_matches as matches
 
 CATALOG = Path(__file__).resolve().parent.parent / "docs" / "metric-catalog.md"
 

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from tests.catalog_support import paths_by_output, rich_outputs
-from tests.conftest import EX, FakeState, _make_handler
+from tests.conftest import EX, FakeState, make_handler
 
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG = ROOT / "docs" / "metric-catalog.md"
@@ -165,12 +165,12 @@ def _covered_fields(pattern: tuple[str, ...], path: tuple[str, ...]) -> set[str]
     """Field names under the trailing ``**`` of ``pattern`` on ``path`` (empty when it does not match)."""
     head = pattern[:-1]
     for cut in range(len(path) + 1):
-        if _matches(head, path[:cut]):
+        if path_matches(head, path[:cut]):
             return {key for key in path[cut:] if _FIELD.fullmatch(key)}
     return set()
 
 
-def _rows() -> list[dict[str, str]]:
+def catalog_rows() -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     for line in CATALOG.read_text(encoding="utf-8").splitlines():
         if not line.startswith("| `"):
@@ -183,20 +183,20 @@ def _rows() -> list[dict[str, str]]:
     return rows
 
 
-def _matches(pattern: tuple[str, ...], path: tuple[str, ...]) -> bool:
+def path_matches(pattern: tuple[str, ...], path: tuple[str, ...]) -> bool:
     if not pattern:
         return not path
     head, rest = pattern[0], pattern[1:]
     if head == "**":
-        return any(_matches(rest, path[i:]) for i in range(len(path) + 1))
-    return bool(path) and head in {"*", path[0]} and _matches(rest, path[1:])
+        return any(path_matches(rest, path[i:]) for i in range(len(path) + 1))
+    return bool(path) and head in {"*", path[0]} and path_matches(rest, path[1:])
 
 
 @pytest.fixture(scope="module")
 def observed(tmp_path_factory: pytest.TempPathFactory) -> dict[str, set[tuple[str, ...]]]:
     state = FakeState()
     state.triples = [(EX[f"s{i:02d}"], EX.p, EX[f"o{i:02d}"]) for i in range(10)]
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(state))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
@@ -210,7 +210,7 @@ def observed(tmp_path_factory: pytest.TempPathFactory) -> dict[str, set[tuple[st
 
 @pytest.fixture(scope="module")
 def rows() -> Iterator[list[dict[str, str]]]:
-    yield _rows()
+    yield catalog_rows()
 
 
 def test_the_catalog_exists_and_has_rows(rows: list[dict[str, str]]) -> None:
@@ -249,7 +249,7 @@ def test_every_emitted_metric_is_documented(
         f"{name}: {'.'.join(path)}"
         for name, paths in observed.items()
         for path in paths
-        if not any(_matches(pattern, path) for pattern in patterns)
+        if not any(path_matches(pattern, path) for pattern in patterns)
     )
     assert not undocumented, f"{len(undocumented)} emitted keys have no catalog row, for example:\n" + "\n".join(
         undocumented[:25]
@@ -260,7 +260,7 @@ def test_no_row_documents_something_that_is_never_emitted(
     rows: list[dict[str, str]], observed: dict[str, set[tuple[str, ...]]]
 ) -> None:
     every = {path for paths in observed.values() for path in paths}
-    stale = [row["path"] for row in rows if not any(_matches(_split(row["path"]), path) for path in every)]
+    stale = [row["path"] for row in rows if not any(path_matches(_split(row["path"]), path) for path in every)]
     assert not stale, f"rows that match nothing the tool emitted: {stale}"
 
 
@@ -338,14 +338,16 @@ def test_keys_under_an_alias_row_are_documented_where_they_are_defined(
         prefix = _split(target) if target else ()
         skip = len(head) + data_keys
         inner = {
-            path: (*prefix, *path[skip:]) for path in every if len(path) > skip and _matches(head, path[: len(head)])
+            path: (*prefix, *path[skip:])
+            for path in every
+            if len(path) > skip and path_matches(head, path[: len(head)])
         }
         assert inner, f"{alias} covers nothing"
         # A key of the copy that differs from the original has a row under the copy's own path.
         undocumented = sorted(
             ".".join(path)
             for path, original in inner.items()
-            if not any(_matches(o, path) or _matches(o, original) for o in others)
+            if not any(path_matches(o, path) or path_matches(o, original) for o in others)
         )
         assert not undocumented, f"keys under {alias} with no row of their own: {undocumented[:20]}"
 
@@ -366,13 +368,13 @@ def test_a_new_field_under_a_wildcard_row_forces_a_review(
 
 
 def test_the_matcher_semantics() -> None:
-    assert _matches(("a", "*", "c"), ("a", "https://x.test/y", "c"))
-    assert not _matches(("a", "*", "c"), ("a", "c"))
-    assert _matches(("a", "**"), ("a",))
-    assert _matches(("a", "**"), ("a", "b", "c"))
-    assert _matches(("**", "mean"), ("x", "y", "mean"))
-    assert not _matches(("a", "b"), ("a", "b", "c"))
-    assert _matches(("a", "[]", "b"), ("a", "[]", "b"))
+    assert path_matches(("a", "*", "c"), ("a", "https://x.test/y", "c"))
+    assert not path_matches(("a", "*", "c"), ("a", "c"))
+    assert path_matches(("a", "**"), ("a",))
+    assert path_matches(("a", "**"), ("a", "b", "c"))
+    assert path_matches(("**", "mean"), ("x", "y", "mean"))
+    assert not path_matches(("a", "b"), ("a", "b", "c"))
+    assert path_matches(("a", "[]", "b"), ("a", "[]", "b"))
 
 
 def test_the_source_of_truth_documents_its_own_format() -> None:

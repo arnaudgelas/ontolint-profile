@@ -36,7 +36,7 @@ class Fake:
         self.url = url
 
 
-def _make_handler(state: FakeState) -> type[BaseHTTPRequestHandler]:
+def make_handler(state: FakeState) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             pass
@@ -86,7 +86,7 @@ def _make_handler(state: FakeState) -> type[BaseHTTPRequestHandler]:
 def fake() -> Iterator[Fake]:
     state = FakeState()
     state.triples = [(EX[f"s{i:02d}"], EX.p, EX[f"o{i:02d}"]) for i in range(10)]
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(state))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:

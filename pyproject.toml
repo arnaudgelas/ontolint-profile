@@ -140,7 +140,6 @@ venv = ".venv"
 extraPaths = ["src", "scripts"] # setting this drops the automatic "src"
 typeCheckingMode = "strict"
 # Strict mode with these rules off. #126 lists what each would report.
-reportPrivateUsage = false
 reportUnknownArgumentType = false
 reportUnknownMemberType = false
 reportUnknownVariableType = false

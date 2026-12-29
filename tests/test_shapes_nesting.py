@@ -14,7 +14,7 @@ import pytest
 
 from ontolint_profile import ProfileOptions, profile_files
 from ontolint_profile.shapes import profile_shapes
-from tests.test_shapes import _EX, ttl
+from tests.test_shapes import SHAPES_NS, ttl
 
 _DATA = "ex:a a ex:Product ; ex:price 3 . ex:b a ex:Product ; ex:count 2 . ex:c a ex:Product ."
 
@@ -45,7 +45,7 @@ def test_shapes_inside_sh_or_are_nested_not_unobserved() -> None:
         assert entry["conforming_node_count"] is None and entry["violating_node_count"] is None
         assert entry["violation_rate"] is None
     # ex:c has neither price nor count: the sh:or fails on the node shape, which is where the result belongs.
-    product = r["shapes"][_EX + "ProductShape"]
+    product = r["shapes"][SHAPES_NS + "ProductShape"]
     assert (product["status"], product["violating_node_count"], product["nested"]) == ("observed_invalid", 1, False)
 
 
@@ -68,10 +68,10 @@ def test_every_shape_expecting_parameter_nests_an_untargeted_shape(constraint: s
     )
     r = profile_shapes(ttl(_DATA), shapes)
     nested = _nested_labels(r)
-    assert _EX + "Inner" in nested
+    assert SHAPES_NS + "Inner" in nested
     assert len(nested) == 2  # its property shape is nested with it
     assert r["graph"]["shapes_without_targets"] == []
-    assert r["shapes"][_EX + "Inner"]["status"] == "not_applicable"
+    assert r["shapes"][SHAPES_NS + "Inner"]["status"] == "not_applicable"
 
 
 def test_a_referenced_shape_with_its_own_targets_is_not_nested() -> None:
@@ -83,7 +83,7 @@ def test_a_referenced_shape_with_its_own_targets_is_not_nested() -> None:
     )
     r = profile_shapes(ttl(_DATA), shapes)
     assert _nested_labels(r) == []
-    inner = r["shapes"][_EX + "Inner"]
+    inner = r["shapes"][SHAPES_NS + "Inner"]
     assert (inner["nested"], inner["status"], inner["target_node_count"]) == (False, "observed_valid", 1)
 
 
@@ -97,10 +97,10 @@ def test_an_unreferenced_untargeted_shape_is_still_reported_without_targets() ->
     r = profile_shapes(ttl(_DATA), shapes)
     g = r["graph"]
     assert g["nested_shapes"] == []
-    assert _EX + "Dead" in g["shapes_without_targets"]
+    assert SHAPES_NS + "Dead" in g["shapes_without_targets"]
     assert len(g["shapes_without_targets"]) == 2  # Dead and its property shape
     assert (g["shape_count"], g["shapes_with_targets"], g["shape_coverage_rate"]) == (4, 2, 0.5)
-    assert r["shapes"][_EX + "Dead"]["status"] == "not_observed"
+    assert r["shapes"][SHAPES_NS + "Dead"]["status"] == "not_observed"
 
 
 def test_result_and_node_counts_are_kept_apart_and_add_up() -> None:
@@ -155,8 +155,8 @@ def test_a_referenced_shape_with_a_declared_but_unmatched_target_is_not_hidden()
     )
     r = profile_shapes(ttl(_DATA), shapes)
     assert _nested_labels(r) == []
-    assert _EX + "Inner" in r["graph"]["shapes_without_targets"]
-    assert r["shapes"][_EX + "Inner"]["status"] == "not_observed"
+    assert SHAPES_NS + "Inner" in r["graph"]["shapes_without_targets"]
+    assert r["shapes"][SHAPES_NS + "Inner"]["status"] == "not_observed"
 
 
 def test_results_pyshacl_nests_under_sh_detail_are_not_counted_twice() -> None:
@@ -169,7 +169,7 @@ def test_results_pyshacl_nests_under_sh_detail_are_not_counted_twice() -> None:
     r = profile_shapes(ttl("ex:a ex:p ex:b . ex:b ex:q 5 ."), shapes)
     g = r["graph"]
     assert g["violation_result_count"] == 1  # one sh:result in the report; its sh:detail is not a second finding
-    assert [v["focus_node"] for v in r["violations"]] == [_EX + "a"]
+    assert [v["focus_node"] for v in r["violations"]] == [SHAPES_NS + "a"]
     assert all(e["violation_result_count"] == 0 for e in r["shapes"].values() if e["nested"])
 
 
@@ -217,10 +217,10 @@ def test_an_untyped_shape_with_only_a_direct_constraint_is_found_and_nested(refe
     r = profile_shapes(ttl("ex:a ex:p ex:b ."), shapes)
     assert "error" not in r
     g = r["graph"]
-    assert g["nested_shapes"] == [_EX + "Inner"]
+    assert g["nested_shapes"] == [SHAPES_NS + "Inner"]
     assert g["shapes_without_targets"] == []
     assert (g["shape_count"], g["shape_coverage_rate"]) == (2, 1.0)
-    inner = r["shapes"][_EX + "Inner"]
+    inner = r["shapes"][SHAPES_NS + "Inner"]
     assert (inner["status"], inner["nested"], inner["kind"]) == ("not_applicable", True, "node")
 
 
@@ -233,10 +233,10 @@ def test_the_untyped_nested_shape_from_the_review_is_reported_and_its_failure_la
     )
     r = profile_shapes(ttl("ex:a ex:p ex:b ."), shapes)
     g = r["graph"]
-    assert g["nested_shapes"] == [_EX + "Inner"]
+    assert g["nested_shapes"] == [SHAPES_NS + "Inner"]
     assert (g["violation_result_count"], g["violating_node_count"], g["target_node_count"]) == (1, 1, 1)
-    assert r["shapes"][_EX + "Outer"]["status"] == "observed_invalid"
-    assert r["shapes"][_EX + "Inner"]["violation_result_count"] == 0
+    assert r["shapes"][SHAPES_NS + "Outer"]["status"] == "observed_invalid"
+    assert r["shapes"][SHAPES_NS + "Inner"]["violation_result_count"] == 0
 
 
 def test_untyped_shapes_nested_several_levels_deep_are_all_found() -> None:
@@ -252,7 +252,7 @@ def test_untyped_shapes_nested_several_levels_deep_are_all_found() -> None:
     )
     r = profile_shapes(ttl(_DATA), shapes)
     g = r["graph"]
-    names = {_EX + n for n in "ABCDE"}
+    names = {SHAPES_NS + n for n in "ABCDE"}
     assert names <= set(g["nested_shapes"])
     assert len(g["nested_shapes"]) == 6  # A..E and C's property shape
     assert g["shapes_without_targets"] == []
@@ -269,7 +269,7 @@ def test_a_property_shape_of_an_untyped_nested_shape_is_nested_with_it() -> None
     r = profile_shapes(ttl(_DATA), shapes)
     g = r["graph"]
     assert len(g["nested_shapes"]) == 2
-    assert _EX + "Inner" in g["nested_shapes"]
+    assert SHAPES_NS + "Inner" in g["nested_shapes"]
     assert all(r["shapes"][k]["status"] == "not_applicable" for k in g["nested_shapes"])
 
 
@@ -283,7 +283,7 @@ def test_shapes_that_reference_each_other_in_a_cycle_are_found_and_nested() -> N
     )
     r = profile_shapes(ttl(_DATA), shapes)  # must terminate whatever pyshacl makes of the cycle
     g = r["graph"]
-    assert {_EX + "A", _EX + "B"} <= set(g["nested_shapes"])
+    assert {SHAPES_NS + "A", SHAPES_NS + "B"} <= set(g["nested_shapes"])
     assert g["shapes_without_targets"] == []
 
 
@@ -297,8 +297,8 @@ def test_an_untyped_unreferenced_shape_with_a_constraint_is_a_shape_without_targ
     r = profile_shapes(ttl(_DATA), shapes)
     g = r["graph"]
     assert g["nested_shapes"] == []
-    assert g["shapes_without_targets"] == [_EX + "Orphan"]
-    assert r["shapes"][_EX + "Orphan"]["status"] == "not_observed"
+    assert g["shapes_without_targets"] == [SHAPES_NS + "Orphan"]
+    assert r["shapes"][SHAPES_NS + "Orphan"]["status"] == "not_observed"
 
 
 def test_a_literal_in_a_shape_expecting_position_is_not_a_shape() -> None:
@@ -308,4 +308,4 @@ def test_a_literal_in_a_shape_expecting_position_is_not_a_shape() -> None:
     )
     r = profile_shapes(ttl(_DATA), shapes)
     assert all(not k.startswith("oops") for k in r["shapes"])
-    assert set(r["shapes"]) == {_EX + "Outer", _EX + "Inner"}
+    assert set(r["shapes"]) == {SHAPES_NS + "Outer", SHAPES_NS + "Inner"}

@@ -20,8 +20,8 @@ from ontolint_profile import ProfileOptions, datatypes, profile_files, profile_p
 from ontolint_profile.adapters.base import SnapshotDeclaration
 from ontolint_profile.adapters.sparql import SparqlAdapter
 from ontolint_profile.cli import main
-from ontolint_profile.domain_range import _render
-from ontolint_profile.pipeline import _load, _load_data
+from ontolint_profile.domain_range import _render  # pyright: ignore[reportPrivateUsage]
+from ontolint_profile.pipeline import _load, _load_data  # pyright: ignore[reportPrivateUsage]
 from ontolint_profile.provenance import profile_named_graphs
 from ontolint_profile.xsd import exact_lexical_forms, is_ill_typed, satisfies_range
 from tests.conftest import Fake
