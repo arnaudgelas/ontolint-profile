@@ -30,15 +30,18 @@ uv run --locked mypy --platform win32
 uv run --locked pytest -n auto -W error
 ```
 
-`uv run ruff format` and `uv run ruff check --fix` fix most style findings. Pyright runs in strict mode, with the
-exceptions listed in `pyproject.toml`; mypy checks `src/`. A `noqa` or `type: ignore` names the rule it silences,
-and says why where that is not obvious.
+`uv run ruff format` and `uv run ruff check --fix` fix most style findings. Pyright runs in strict mode; mypy checks
+`src/`. A `noqa`, `type: ignore` or `pyright: ignore` names the rule it silences, and says why where that is not
+obvious.
 
 CI also builds the distributions, installs the wheel, and runs the tests again from the unpacked sdist. Run this too
 if you change packaging, or add a test that reads a file outside `src/` and `tests/`: `MANIFEST.in` decides what the
-sdist holds. It works on Linux and macOS, from the root of the repository, and replaces `dist/`.
+sdist holds. It works on Linux and macOS, from the root of the repository, replaces `dist/`, and stops at the first
+command that fails.
 
 ```bash
+(
+set -e
 rm -rf dist
 export RUNNER_TEMP="$(mktemp -d)"
 uv build --out-dir dist
@@ -46,8 +49,6 @@ uv run --locked twine check --strict dist/*
 uv venv "$RUNNER_TEMP/smoke"
 uv pip install --python "$RUNNER_TEMP/smoke/bin/python" dist/*.whl
 "$RUNNER_TEMP/smoke/bin/ontolint-profile" --version
-(
-set -e
 uv export --locked --all-groups --all-extras --no-emit-project --output-file "$RUNNER_TEMP/requirements.txt"
 mkdir "$RUNNER_TEMP/sdist"
 tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP/sdist"
@@ -92,10 +93,10 @@ cannot notice needs no file.
   ```bash
   git fetch origin
   git rebase origin/main
-  git push --force-with-lease --force-if-includes    # never --force
+  git push --force-with-lease --force-if-includes
   ```
 
-  In a fork, fetch and rebase from the remote for this repository, often called `upstream`. If the push is refused,
+  Never use `--force`. In a fork, fetch and rebase from the remote for this repository, often called `upstream`. If the push is refused,
   the remote branch has commits yours never had: look at them before you go on. `--force-with-lease` alone would
   overwrite them once you have fetched.
 
@@ -103,8 +104,11 @@ cannot notice needs no file.
   `<old-tip>` is the last commit of the other branch that yours contains:
 
   ```bash
+  git fetch origin
   git rebase --onto origin/main <old-tip>
   ```
+
+  Then run the three commands above, which push the result.
 
 - A commit message says why the change exists. Recent history uses prefixes such as `fix:`, `feat:`, `docs:`,
   `test:`, `ci:` and `build:`, with `!` for a breaking change.
