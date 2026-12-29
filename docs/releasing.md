@@ -170,8 +170,8 @@ missing, that would succeed. Until all of this is applied, issue #21 stays open.
    in CI, is not affected.
 5. Review `git diff`. Parallel pull requests cannot see each other's entries, so merge duplicates and remove
    claims that a later change made untrue. The script only recognises an already released entry when its text is
-   unchanged, so look for reworded repeats too. Nothing requires a pull request to add an entry, so also read
-   `git log` since the previous tag for a change that has none. The release page is generated from this section, and an empty or
+   unchanged, so look for reworded repeats too. The `Changelog entry` check asks when the package or what it requires changes, a label turns it
+   off and it does not block merging, so also read `git log` since the previous tag for a change that has none, a dependency update for example. The release page is generated from this section, and an empty or
    undated section blocks the release.
 6. Commit and merge to `main` through your normal review: `git commit -am "chore: release X.Y.Z"`.
 7. Update `main` and check locally: `python scripts/release_check.py verify vX.Y.Z`. It fails if a pull request
