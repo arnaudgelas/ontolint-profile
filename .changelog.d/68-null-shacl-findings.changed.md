@@ -1,0 +1,6 @@
+- **Breaking for JSON consumers: a failed SHACL validation now reports `null`, not zero findings (#68).** When `shapes.error` is present, these were `0`, zero-filled, `{}`, `[]` or `false` and are now `null`:
+  - `shapes.violations` and `shapes.violations_truncated`;
+  - `violation_result_count`, `severity_distribution`, `missing_property_node_count`, `invalid_value_node_count` and `excess_value_node_count`, in `shapes.graph` and in each of `shapes.shapes.*`;
+  - `shapes.graph.constraint_component_distribution`, `missing_property_count`, `invalid_value_count` and `excess_value_count`.
+
+  Migration: code that adds, compares or iterates these values (`len(violations)`, `for v in violations`) must handle `null`, and `if not violations_truncated` no longer means the list is complete. Excluded shapes keep their zeros. `target_node_count` and the shape counts stay: they are targets the profiler discovered, not nodes that were validated, so do not divide by them after a failure. A profile written by 0.3.0 has the old values, so check `shapes.error` before reading it. The schema stays `3`: no key is added, removed or redefined, and `diff` does not read `shapes`. The text report prints `n/a results` and says that validation failed.

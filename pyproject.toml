@@ -138,6 +138,7 @@ coverage_timeout = 900
 [tool.pytest.ini_options]
 addopts = "-q"
 testpaths = ["tests"]
+pythonpath = ["scripts"] # the release scripts import each other
 
 [dependency-groups]
 dev = [
@@ -155,6 +156,7 @@ dev = [
 pythonVersion = "3.13"
 venvPath = "."
 venv = ".venv"
+extraPaths = ["src", "scripts"] # setting this drops the automatic "src"
 typeCheckingMode = "strict"
 # Internal helpers are intentionally exercised by white-box tests and re-exported
 # through adapters.engine; Ruff remains the source of truth for unused symbols.

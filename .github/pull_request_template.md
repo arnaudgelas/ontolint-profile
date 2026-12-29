@@ -291,7 +291,8 @@ Write:
   - The list: for each surface, before -> after if this PR changes it, otherwise `unchanged`.
     Replace the list with the surfaces your users depend on. A fix changes behaviour too: someone
     may rely on the old one, so list it and give it a release note.
-  - Release note: what users need to know when upgrading, or `none`.
+  - Release note: what users need to know when upgrading, or `none`. If not `none`, add it as a file
+    in `.changelog.d/` (see its README); do not edit `CHANGELOG.md`.
   - Rollout: flags, ordering or migrations needed, or `none`.
   - Rollback: how to undo it, and what a revert cannot undo (published packages, pushed tags,
     written data, rotated secrets, messages sent).

@@ -1,4 +1,4 @@
-"""Release gate: the tag, the package version and the changelog must agree.
+"""Release gate: the tag, the package version and the changelog must agree, with no entry left pending.
 
 Used by the release workflow and runnable locally::
 
@@ -17,6 +17,8 @@ import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+
+import changelog_fragments
 
 _TAG = re.compile(r"v(\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?)")
 _PRERELEASE = re.compile(r"\d+\.\d+\.\d+(?:a|b|rc)\d+")
@@ -39,7 +41,7 @@ def is_prerelease(version: str) -> bool:
 
 
 def package_version(root: Path) -> str:
-    text = (root / "src" / "ontolint_profile" / "_version.py").read_text()
+    text = (root / "src" / "ontolint_profile" / "_version.py").read_text(encoding="utf-8")
     match = _VERSION_ASSIGNMENT.search(text)
     if match is None:
         raise ValueError("could not find __version__ in src/ontolint_profile/_version.py")
@@ -70,7 +72,7 @@ def release_notes(changelog: str, version: str) -> str:
     return section[1]
 
 
-def verify(tag: str, version: str, changelog: str) -> list[str]:
+def verify(tag: str, version: str, changelog: str, pending: Sequence[str] = ()) -> list[str]:
     """Return every reason this tag must not be released; an empty list means it may."""
     try:
         tag_version = version_from_tag(tag)
@@ -79,6 +81,13 @@ def verify(tag: str, version: str, changelog: str) -> list[str]:
     errors: list[str] = []
     if tag_version != version:
         errors.append(f"tag {tag} (version {tag_version}) does not match the package version {version}")
+    # A pre-release leaves the entries for the final version. A final release must include every one:
+    # a file still here describes a change that is in the tag but not in its notes.
+    if not is_prerelease(tag_version):
+        if pending:
+            errors.append(f"changelog entries are not in the release section yet: {', '.join(pending)}")
+        if changelog_fragments.unreleased_entries(changelog):
+            errors.append("CHANGELOG.md has entries under [Unreleased]")
     section = _section(changelog, tag_version)
     if section is None:
         errors.append(f"CHANGELOG.md has no section for version {tag_version}")
@@ -109,9 +118,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "prerelease":
             print("true" if is_prerelease(version_from_tag(args.tag)) else "false")
         elif args.command == "notes":
-            print(release_notes((root / "CHANGELOG.md").read_text(), version_from_tag(args.tag)))
+            print(release_notes((root / "CHANGELOG.md").read_text(encoding="utf-8"), version_from_tag(args.tag)))
         else:
-            errors = verify(args.tag, package_version(root), (root / "CHANGELOG.md").read_text())
+            pending = [f.path.name for f in changelog_fragments.load(root)]
+            changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+            errors = verify(args.tag, package_version(root), changelog, pending)
             if errors:
                 for error in errors:
                     print(f"error: {error}", file=sys.stderr)

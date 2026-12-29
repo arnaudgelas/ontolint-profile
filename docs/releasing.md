@@ -155,26 +155,31 @@ missing, that would succeed. Until all of this is applied, issue #21 stays open.
 
 1. Make sure `main` is green and your working tree has no uncommitted changes to tracked files.
 2. Preview the bump: `uv run python scripts/bump_version.py minor --dry-run` (or `major`, `patch`, or an explicit
-   `X.Y.Z`). It prints the files it would change and the changelog section it would add, and writes nothing.
-3. Run it for real: `uv run python scripts/bump_version.py minor`. It edits exactly two files and never commits,
-   tags or pushes:
-   - `src/ontolint_profile/_version.py`, the only place the version is written (`pyproject.toml` reads it and
-     `uv.lock` does not record it);
-   - `CHANGELOG.md`, with a new dated section built from the conventional-commit subjects since the previous
-     `vX.Y.Z` tag, grouped into breaking changes, added, fixed, performance, documentation and maintenance, plus its
-     link definition. A `[Unreleased]` block, if any, stays where it is.
+   `X.Y.Z`). It prints the files it would change or delete and the changelog section it would add, and writes nothing.
+3. Run it for real: `uv run python scripts/bump_version.py minor`. It never commits, tags or pushes. It:
+   - edits `src/ontolint_profile/_version.py`, the only place the version is written (`pyproject.toml` reads it
+     and `uv.lock` does not record it);
+   - adds a dated section and its link definition to `CHANGELOG.md`, assembled from the files in
+     [`.changelog.d/`](../.changelog.d/README.md);
+   - deletes those files.
+
+   It stops if `.changelog.d/` holds an untracked or misnamed file, or if `[Unreleased]` holds an entry.
 4. Run `uv sync --reinstall-package ontolint-profile`. The version is dynamic, so an editable install keeps the
    old one in its metadata until reinstalled, and `tests/test_release.py` would fail until then. A fresh install, as
    in CI, is not affected.
-5. Review `git diff` and edit the changelog wording where a commit subject reads badly. The release page is generated
-   from this section, and an empty or undated section blocks the release.
+5. Review `git diff`. Parallel pull requests cannot see each other's entries, so merge duplicates and remove
+   claims that a later change made untrue. The release page is generated from this section, and an empty or
+   undated section blocks the release.
 6. Commit and merge to `main` through your normal review: `git commit -am "chore: release X.Y.Z"`.
-7. Check locally: `python scripts/release_check.py verify vX.Y.Z`.
+7. Update `main` and check locally: `python scripts/release_check.py verify vX.Y.Z`. It fails if a pull request
+   was merged after you ran the bump and left its file in `.changelog.d/`. Move that text into the new section by
+   hand, delete the file, and merge that change before tagging.
 8. Tag and push: `git tag -a vX.Y.Z -m "ontolint-profile X.Y.Z" && git push origin vX.Y.Z`.
 9. Approve the `pypi` environment deployment when GitHub asks for it. Read the run first: the version in the
    `Verify` and `Build` logs must be the one you mean to publish, because nothing after the approval can be undone.
 
-The bump script only produces final versions. For a pre-release, edit `_version.py` and `CHANGELOG.md` by hand.
+The bump script only produces final versions. For a pre-release, edit `_version.py` and `CHANGELOG.md` by hand, and
+leave the files in `.changelog.d/` for the final release.
 
 Pre-releases use PEP 440 suffixes in both the version and the tag (`1.0.0rc1`, tag `v1.0.0rc1`) and are marked as
 pre-releases on GitHub.
@@ -199,7 +204,8 @@ uploads to TestPyPI only, through the `testpypi` environment.
 
 ## What the pipeline guarantees
 
-- The tag, `_version.py` and `CHANGELOG.md` agree, or nothing is built.
+- The tag, `_version.py` and `CHANGELOG.md` agree, or nothing is built. A final release also needs `.changelog.d/`
+  to hold no entry.
 - The tagged commit is reachable from `main` (not necessarily its tip).
 - The same checks as CI pass: format, lint, pyright, mypy (including `--platform win32`), tests with warnings as errors.
 - The wheel and sdist are built once; the exact files that were built and checked are the ones published and attached.

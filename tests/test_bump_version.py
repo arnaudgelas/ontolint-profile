@@ -26,6 +26,7 @@ def _load(name: str) -> ModuleType:
 
 bump = _load("bump_version")
 release_check = _load("release_check")
+fragments = bump.changelog_fragments
 
 TODAY = date(2026, 11, 8)
 URL = "https://github.com/example/proj"
@@ -58,8 +59,8 @@ def _git(root: Path, *args: str) -> str:
     return result.stdout
 
 
-def _commit(root: Path, subject: str, body: str = "") -> None:
-    _git(root, "commit", "--allow-empty", "-m", f"{subject}\n\n{body}" if body else subject)
+def _commit(root: Path, subject: str) -> None:
+    _git(root, "commit", "--allow-empty", "-m", subject)
 
 
 @pytest.fixture
@@ -68,18 +69,14 @@ def repo(tmp_path: Path) -> Path:
     (tmp_path / "pyproject.toml").write_text(PYPROJECT)
     (tmp_path / "src" / "ontolint_profile" / "_version.py").write_text(VERSION_FILE)
     (tmp_path / "CHANGELOG.md").write_text(CHANGELOG)
+    (tmp_path / ".changelog.d").mkdir()
+    (tmp_path / ".changelog.d" / "README.md").write_text("guide\n")
+    (tmp_path / ".changelog.d" / "10-later.fixed.md").write_text("- repair it\n")
+    (tmp_path / ".changelog.d" / "9-earlier.fixed.md").write_text("- mend it — twice\n", encoding="utf-8")
+    (tmp_path / ".changelog.d" / "new-flag.added.md").write_text("- a flag\n  - with a detail\n")
     _git(tmp_path, "init", "-q")
     _git(tmp_path, "add", ".")
     _commit(tmp_path, "feat: first thing")
-    _git(tmp_path, "tag", "-a", "v0.1.0", "-m", "0.1.0")
-    _commit(tmp_path, "fix(loader): repair it")
-    _commit(tmp_path, "docs: explain it")
-    _commit(tmp_path, "test: cover it")
-    _commit(tmp_path, "build(deps): bump a thing")
-    _commit(tmp_path, "chore: release 0.1.0")
-    _commit(tmp_path, "feat!: drop the old flag")
-    _commit(tmp_path, "refactor: tidy", "BREAKING CHANGE: output moved")
-    _commit(tmp_path, "not conventional")
     return tmp_path
 
 
@@ -129,9 +126,16 @@ def test_apply_edits_only_the_version_file_and_the_changelog(repo: Path) -> None
     assert plan.new == (0, 2, 0)
     assert (repo / "src" / "ontolint_profile" / "_version.py").read_text(encoding="utf-8") == '__version__ = "0.2.0"\n'
     status = _git(repo, "status", "--porcelain").splitlines()
-    assert sorted(line[3:] for line in status) == ["CHANGELOG.md", "src/ontolint_profile/_version.py"]
-    assert _git(repo, "log", "-1", "--format=%s").strip() == "not conventional"  # nothing was committed
-    assert _git(repo, "tag").split() == ["v0.1.0"]  # nothing was tagged
+    assert sorted(line[3:] for line in status) == [
+        ".changelog.d/10-later.fixed.md",
+        ".changelog.d/9-earlier.fixed.md",
+        ".changelog.d/new-flag.added.md",
+        "CHANGELOG.md",
+        "src/ontolint_profile/_version.py",
+    ]
+    assert (repo / ".changelog.d" / "README.md").is_file()
+    assert _git(repo, "log", "-1", "--format=%s").strip() == "feat: first thing"  # nothing was committed
+    assert _git(repo, "tag") == ""  # nothing was tagged
 
 
 def test_pyproject_and_lockfile_are_never_touched(repo: Path) -> None:
@@ -143,20 +147,59 @@ def test_pyproject_and_lockfile_are_never_touched(repo: Path) -> None:
     assert (repo / "uv.lock").read_text(encoding="utf-8") == "lock\n"
 
 
-def test_changelog_groups_commits_since_the_previous_tag(repo: Path) -> None:
-    text = bump.apply(repo, "minor", today=TODAY).files[repo / "CHANGELOG.md"]
-    new = text.split("## [0.1.0]")[0]
-    assert "## [0.2.0] - 2026-11-08" in new
-    assert "### Breaking changes" in new
-    assert "- drop the old flag" in new
-    assert "- tidy" in new  # a BREAKING CHANGE trailer promotes a refactor
-    assert "- **loader:** repair it" in new
-    assert "### Documentation" in new
-    assert "### Maintenance" in new
-    assert "- **deps:** bump a thing" in new  # build(deps): is maintenance, with its scope kept
-    assert "- not conventional" in new
-    assert "release 0.1.0" not in new
-    assert "first thing" not in new  # already released under v0.1.0
+def test_the_section_is_assembled_from_the_fragments_by_category_and_issue_number(repo: Path) -> None:
+    section = bump.apply(repo, "minor", today=TODAY).section
+    assert section == (
+        "## [0.2.0] - 2026-11-08\n\n### Added\n\n- a flag\n  - with a detail\n\n"
+        "### Fixed\n\n- mend it — twice\n- repair it\n"
+    )
+    assert section in _changelog(repo)
+    assert "first thing" not in section  # commit subjects are no longer a source
+
+
+def test_the_unreleased_pointer_survives_a_release(repo: Path) -> None:
+    pointer = f"## [Unreleased]\n\n{fragments.POINTER}\n\n## [0.1.0]"
+    (repo / "CHANGELOG.md").write_text(CHANGELOG.replace("## [0.1.0]", pointer, 1), encoding="utf-8")
+    _git(repo, "add", ".")
+    _commit(repo, "docs: unreleased")
+    text = bump.apply(repo, "patch", today=TODAY).files[repo / "CHANGELOG.md"]
+    assert text.index(fragments.POINTER) < text.index("## [0.1.1]") < text.index("## [0.1.0]")
+    assert fragments.POINTER not in release_check.release_notes(text, "0.1.1")
+
+
+def test_a_hand_written_unreleased_entry_stops_the_release(repo: Path) -> None:
+    (repo / "CHANGELOG.md").write_text(CHANGELOG.replace("## [0.1.0]", "## [Unreleased]\n\n- pending\n\n## [0.1.0]", 1))
+    _git(repo, "add", ".")
+    _commit(repo, "docs: unreleased")
+    with pytest.raises(bump.BumpError, match="Unreleased"):
+        bump.apply(repo, "patch", today=TODAY)
+    assert _git(repo, "status", "--porcelain") == ""
+
+
+def test_an_untracked_fragment_is_refused_and_kept(repo: Path) -> None:
+    stray = repo / ".changelog.d" / "stray.added.md"
+    stray.write_text("- not committed\n")
+    with pytest.raises(bump.BumpError, match="untracked"):
+        bump.apply(repo, "patch", today=TODAY)
+    assert stray.is_file()
+
+
+def test_an_ignored_fragment_is_refused_and_kept(repo: Path) -> None:
+    (repo / ".git" / "info" / "exclude").write_text("stray*\n")
+    stray = repo / ".changelog.d" / "stray.added.md"
+    stray.write_text("- ignored by git\n")
+    with pytest.raises(bump.BumpError, match="untracked"):
+        bump.apply(repo, "patch", today=TODAY)
+    assert stray.is_file()
+
+
+def test_a_misnamed_fragment_stops_the_release_before_anything_is_written(repo: Path) -> None:
+    (repo / ".changelog.d" / "oops.fix.md").write_text("- lost?\n")
+    _git(repo, "add", ".")
+    _commit(repo, "docs: oops")
+    with pytest.raises(bump.BumpError, match="oops.fix.md"):
+        bump.apply(repo, "patch", today=TODAY)
+    assert _git(repo, "status", "--porcelain") == ""
 
 
 def test_new_section_goes_above_the_newest_release_and_keeps_the_rest(repo: Path) -> None:
@@ -164,15 +207,6 @@ def test_new_section_goes_above_the_newest_release_and_keeps_the_rest(repo: Path
     assert text.startswith("# Changelog\n\nIntro text.\n\n## [0.2.0] - 2026-11-08")
     assert text.index("## [0.2.0]") < text.index("## [0.1.0]")
     assert "## [0.1.0] - 2026-01-01\n\nFirst release.\n\n### Added\n\n- the old thing\n" in text
-
-
-def test_an_unreleased_block_is_left_where_it_is(repo: Path) -> None:
-    (repo / "CHANGELOG.md").write_text(CHANGELOG.replace("## [0.1.0]", "## [Unreleased]\n\n- pending\n\n## [0.1.0]", 1))
-    _git(repo, "add", ".")
-    _commit(repo, "docs: unreleased")
-    text = bump.apply(repo, "patch", today=TODAY).files[repo / "CHANGELOG.md"]
-    assert text.index("## [Unreleased]") < text.index("## [0.1.1]") < text.index("## [0.1.0]")
-    assert "- pending" in text
 
 
 def test_link_definition_is_added_newest_first_from_the_project_url(repo: Path) -> None:
@@ -207,13 +241,12 @@ def test_the_generated_section_passes_the_release_gate(repo: Path) -> None:
     assert "No notable changes" not in release_check.release_notes(text, "0.2.0")
 
 
-def test_a_release_with_no_commits_still_has_a_non_empty_section(repo: Path) -> None:
-    _git(repo, "tag", "-a", "v0.1.5", "-m", "x")  # nothing after this tag
-    (repo / "src" / "ontolint_profile" / "_version.py").write_text('__version__ = "0.1.5"\n')
-    _git(repo, "add", ".")
-    _commit(repo, "chore: release 0.1.5")
+def test_a_release_with_no_fragments_still_has_a_non_empty_section(repo: Path) -> None:
+    _git(repo, "rm", "-q", ".changelog.d/*.*.md")
+    _commit(repo, "docs: none pending")
     text = bump.apply(repo, "patch", today=TODAY).files[repo / "CHANGELOG.md"]
-    assert release_check.verify("v0.1.6", "0.1.6", text) == []
+    assert "No notable changes." in release_check.release_notes(text, "0.1.1")
+    assert release_check.verify("v0.1.1", "0.1.1", text) == []
 
 
 def test_existing_section_is_refused(repo: Path) -> None:
@@ -238,6 +271,8 @@ def test_dry_run_writes_nothing(repo: Path) -> None:
     assert plan.new == (0, 1, 1)
     assert (repo / "src" / "ontolint_profile" / "_version.py").read_text(encoding="utf-8") == VERSION_FILE
     assert _changelog(repo) == CHANGELOG
+    assert plan.consumed
+    assert all(path.is_file() for path in plan.consumed)
     assert _git(repo, "status", "--porcelain").strip() == ""
 
 
@@ -255,39 +290,16 @@ def test_dirty_tracked_files_are_refused_but_untracked_ones_are_not(repo: Path) 
         bump.apply(repo, "patch", today=TODAY)
 
 
-def test_previous_tag_is_the_highest_tag_below_the_new_version(repo: Path) -> None:
-    for tag in ("v0.1.3", "v0.2.0", "v0.10.0", "vnext", "v1.0.0rc1"):
-        _git(repo, "tag", tag)
-    assert bump.previous_tag(repo, (0, 2, 0)) == "v0.1.3"
-    assert bump.previous_tag(repo, (0, 10, 1)) == "v0.10.0"  # numeric, not lexical, ordering
-    assert bump.previous_tag(repo, (0, 1, 0)) is None
-
-
-@pytest.mark.parametrize(
-    ("subject", "kind", "text"),
-    [
-        ("feat: add x", "feat", "add x"),
-        ("fix(cli): repair y", "fix", "**cli:** repair y"),
-        ("feat!: drop z", "breaking", "drop z"),
-        ("ci: add workflow", "other", "add workflow"),
-        ("perf: faster", "perf", "faster"),
-        ("whatever happened", "other", "whatever happened"),
-    ],
-)
-def test_classify(subject: str, kind: str, text: str) -> None:
-    entry = bump.classify(subject, "abc1234")
-    assert (entry.kind, entry.text) == (kind, text)
-
-
-@pytest.mark.parametrize("subject", ["chore: release 0.2.0", "chore(release): release 1.0.0", "Merge branch 'x'"])
-def test_release_and_merge_commits_are_not_listed(subject: str) -> None:
-    assert bump.classify(subject, "abc1234") is None
+def _install_scripts(repo: Path) -> Path:
+    script = repo / "scripts"
+    script.mkdir()
+    for name in ("bump_version.py", "changelog_fragments.py"):
+        (script / name).write_text((ROOT / "scripts" / name).read_text(encoding="utf-8"), encoding="utf-8")
+    return script
 
 
 def test_cli_prints_the_next_steps_without_doing_them(repo: Path) -> None:
-    script = repo / "scripts"
-    script.mkdir()
-    (script / "bump_version.py").write_text((ROOT / "scripts" / "bump_version.py").read_text(encoding="utf-8"))
+    script = _install_scripts(repo)
     result = subprocess.run(  # noqa: S603
         [sys.executable, str(script / "bump_version.py"), "minor"], capture_output=True, text=True, check=False
     )
@@ -297,13 +309,11 @@ def test_cli_prints_the_next_steps_without_doing_them(repo: Path) -> None:
     assert "uv sync --reinstall-package ontolint-profile" in result.stdout
     assert 'git tag -a v0.2.0 -m "' in result.stdout
     assert "docs/releasing.md" in result.stdout
-    assert _git(repo, "tag").split() == ["v0.1.0"]
+    assert _git(repo, "tag") == ""
 
 
 def test_cli_dry_run_shows_the_section_that_would_be_written(repo: Path) -> None:
-    script = repo / "scripts"
-    script.mkdir()
-    (script / "bump_version.py").write_text((ROOT / "scripts" / "bump_version.py").read_text(encoding="utf-8"))
+    script = _install_scripts(repo)
     result = subprocess.run(  # noqa: S603
         [sys.executable, str(script / "bump_version.py"), "patch", "--dry-run"],
         capture_output=True,
@@ -317,9 +327,7 @@ def test_cli_dry_run_shows_the_section_that_would_be_written(repo: Path) -> None
 
 
 def test_cli_errors_are_one_line_on_stderr(repo: Path) -> None:
-    script = repo / "scripts"
-    script.mkdir()
-    (script / "bump_version.py").write_text((ROOT / "scripts" / "bump_version.py").read_text(encoding="utf-8"))
+    script = _install_scripts(repo)
     result = subprocess.run(  # noqa: S603
         [sys.executable, str(script / "bump_version.py"), "0.0.1"], capture_output=True, text=True, check=False
     )

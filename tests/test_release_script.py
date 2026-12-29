@@ -15,7 +15,7 @@ CHANGELOG = """# Changelog
 
 ## [Unreleased]
 
-- nothing yet
+Pending entries are in [`.changelog.d/`](.changelog.d/). Do not add them here.
 
 ## [0.2.0] - 2027-01-05
 
@@ -97,7 +97,7 @@ def test_release_notes_are_only_the_requested_section() -> None:
     notes = rc.release_notes(CHANGELOG, "0.2.0")
     assert "the second thing" in notes
     assert "the first thing" not in notes
-    assert "nothing yet" not in notes
+    assert "Pending entries" not in notes
     assert "## [" not in notes
 
 
@@ -137,11 +137,49 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_cli_verify_accepts_the_current_release() -> None:
-    from ontolint_profile import __version__  # noqa: PLC0415
+@pytest.fixture
+def released(tmp_path: Path) -> Path:
+    """A tree as it is at a release commit; the repository itself has entries pending between releases."""
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "src" / "ontolint_profile").mkdir(parents=True)
+    (tmp_path / ".changelog.d").mkdir()
+    for name in ("release_check.py", "changelog_fragments.py"):
+        source = (ROOT / "scripts" / name).read_text(encoding="utf-8")
+        (tmp_path / "scripts" / name).write_text(source, encoding="utf-8")
+    (tmp_path / "src" / "ontolint_profile" / "_version.py").write_text('__version__ = "0.2.0"\n')
+    (tmp_path / "CHANGELOG.md").write_text(CHANGELOG, encoding="utf-8")
+    return tmp_path
 
-    result = _run("verify", f"v{__version__}")
+
+def _verify(root: Path, tag: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603
+        [sys.executable, str(root / "scripts" / "release_check.py"), "verify", tag],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_cli_verify_accepts_a_release_commit(released: Path) -> None:
+    result = _verify(released, "v0.2.0")
     assert result.returncode == 0, result.stderr
+
+
+def test_cli_verify_refuses_a_final_release_with_a_pending_entry(released: Path) -> None:
+    (released / ".changelog.d" / "late.fixed.md").write_text("- merged late\n")
+    result = _verify(released, "v0.2.0")
+    assert result.returncode == 1
+    assert "late.fixed.md" in result.stderr
+
+
+def test_a_pre_release_may_leave_entries_pending() -> None:
+    text = CHANGELOG.replace("## [0.2.0]", "## [0.2.0rc1]")
+    assert rc.verify("v0.2.0rc1", "0.2.0rc1", text, ["late.fixed.md"]) == []
+
+
+def test_verify_refuses_a_hand_written_unreleased_entry() -> None:
+    text = CHANGELOG.replace("## [Unreleased]\n", "## [Unreleased]\n\n- by hand\n")
+    assert any("Unreleased" in e for e in rc.verify("v0.2.0", "0.2.0", text))
 
 
 def test_cli_verify_fails_with_a_clear_message_on_mismatch() -> None:
