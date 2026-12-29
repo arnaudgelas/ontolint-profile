@@ -139,16 +139,16 @@ class PopulationProfile:
     unused_properties: tuple[str, ...]
     undeclared_classes: tuple[str, ...]
     undeclared_predicates: tuple[str, ...]
-    context: dict[str, Any] = field(default_factory=dict)
-    graph: dict[str, Any] = field(default_factory=dict)
+    context: dict[str, Any] = field(default_factory=dict[str, Any])
+    graph: dict[str, Any] = field(default_factory=dict[str, Any])
     terms: tuple[dict[str, Any], ...] = ()
-    semantic: dict[str, Any] = field(default_factory=dict)
+    semantic: dict[str, Any] = field(default_factory=dict[str, Any])
     shapes: dict[str, Any] | None = None
     provenance: dict[str, Any] | None = None
     manifest: dict[str, Any] | None = None
-    adoption: dict[str, Any] = field(default_factory=dict)
-    top_terms: dict[str, Any] = field(default_factory=dict)
-    terms_page: dict[str, Any] = field(default_factory=dict)
+    adoption: dict[str, Any] = field(default_factory=dict[str, Any])
+    top_terms: dict[str, Any] = field(default_factory=dict[str, Any])
+    terms_page: dict[str, Any] = field(default_factory=dict[str, Any])
     identity: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
@@ -191,12 +191,12 @@ def _deprecated(ontology: Graph, terms: set[URIRef]) -> set[URIRef]:
 
 @dataclass
 class _PropertyStats:
-    per_subject: Counter[Node] = field(default_factory=Counter)
-    objects: set[Node] = field(default_factory=set)
+    per_subject: Counter[Node] = field(default_factory=Counter[Node])
+    objects: set[Node] = field(default_factory=set[Node])
     literals: int = 0
     resources: int = 0
-    datatypes: Counter[str] = field(default_factory=Counter)
-    languages: Counter[str] = field(default_factory=Counter)
+    datatypes: Counter[str] = field(default_factory=Counter[str])
+    languages: Counter[str] = field(default_factory=Counter[str])
 
     def add(self, subject: Node, obj: Node) -> None:
         self.per_subject[subject] += 1
@@ -226,12 +226,12 @@ class _Scan:
     literal_objects: int = 0
     blank_objects: int = 0
     self_loops: int = 0
-    out_degree: Counter[Node] = field(default_factory=Counter)
-    in_degree: Counter[Node] = field(default_factory=Counter)
-    objects: set[Node] = field(default_factory=set)
-    typed_subjects: set[Node] = field(default_factory=set)
+    out_degree: Counter[Node] = field(default_factory=Counter[Node])
+    in_degree: Counter[Node] = field(default_factory=Counter[Node])
+    objects: set[Node] = field(default_factory=set[Node])
+    typed_subjects: set[Node] = field(default_factory=set[Node])
     class_subjects: defaultdict[URIRef, set[Node]] = field(default_factory=lambda: defaultdict(set))
-    class_assertions: Counter[URIRef] = field(default_factory=Counter)
+    class_assertions: Counter[URIRef] = field(default_factory=Counter[URIRef])
     properties: defaultdict[URIRef, _PropertyStats] = field(default_factory=lambda: defaultdict(_PropertyStats))
 
     def add(self, subject: Node, predicate: Node, obj: Node) -> None:
@@ -690,7 +690,7 @@ def profile_population(  # noqa: PLR0913
     scan = _scan(data)
     observed_classes = set(scan.class_assertions)
     observed_predicates = set(scan.properties)
-    skipped_classes = (set() if opts.include_deprecated else deprecated) | abstract
+    skipped_classes = (set[URIRef]() if opts.include_deprecated else deprecated) | abstract
     # Excluding a predicate is a scope decision about the property only; the class of a punned IRI stays listed.
     skipped_properties = skipped_classes | {term for term in declared_properties if ctx.exclusions.excludes(term)}
     inferred = inferred_type_counts(ontology, data) if mode == "rdfs" else {}

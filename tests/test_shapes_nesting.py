@@ -9,6 +9,7 @@ the list as "inactive shapes" would delete working constraints.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -22,7 +23,7 @@ _DATA = "ex:a a ex:Product ; ex:price 3 . ex:b a ex:Product ; ex:count 2 . ex:c 
 def _nested_labels(result: dict[str, object]) -> list[str]:
     graph = result["graph"]
     assert isinstance(graph, dict)
-    return graph["nested_shapes"]
+    return cast("list[str]", graph["nested_shapes"])
 
 
 def test_shapes_inside_sh_or_are_nested_not_unobserved() -> None:

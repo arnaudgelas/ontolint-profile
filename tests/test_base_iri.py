@@ -7,7 +7,7 @@ a relative RDF/XML reference as is. Both are wrong for a report that is compared
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -83,7 +83,9 @@ def test_context_says_which_base_was_used_and_whether_it_was_supplied(tmp_path: 
 def test_a_supplied_base_resolves_relative_references(tmp_path: Path, name: str, content: str) -> None:
     onto, data = _files(tmp_path, content, name)
     out = profile_files(onto, data, options=ProfileOptions(data_base_iri="https://w3.test/dir/"))
-    namespaces: set[str] = {n["namespace"] for t in out["terms"] for n in t.get("object_namespaces") or []}
+    namespaces: set[str] = {
+        n["namespace"] for t in out["terms"] for n in cast("list[dict[str, str]]", t.get("object_namespaces") or [])
+    }
     assert all(not ns.startswith(PLACEHOLDER_BASE) for ns in namespaces)
     assert any(ns.startswith("https://w3.test/dir/") for ns in namespaces)
 

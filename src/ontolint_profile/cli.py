@@ -12,7 +12,7 @@ import sys
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from rdflib.exceptions import ParserError
@@ -255,7 +255,7 @@ def _load_profile(path: Path) -> dict[str, Any]:
     loaded = json.loads(path.read_text())
     if not isinstance(loaded, dict):
         raise ValueError(f"{path}: expected a JSON object (a profile)")
-    return loaded
+    return cast("dict[str, Any]", loaded)
 
 
 def _run_diff(args: argparse.Namespace) -> tuple[str, int]:

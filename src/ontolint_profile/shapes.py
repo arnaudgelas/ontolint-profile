@@ -56,7 +56,7 @@ from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from typing import Any
 
-from pyshacl import validate
+from pyshacl import validate  # pyright: ignore[reportUnknownVariableType]  # pyshacl is partly untyped
 from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 from rdflib.collection import Collection
 from rdflib.namespace import OWL, SH
@@ -319,7 +319,7 @@ def _not_run(shapes: Graph, states: dict[Node, str]) -> tuple[set[Node], set[Nod
     by a live shape. It is not run when its own state says so, or when it is reached from such a shape and not live.
     """
     refs = _references(shapes, set(states))
-    referenced: set[Node] = set().union(*refs.values())
+    referenced: set[Node] = set[Node]().union(*refs.values())
     roots = [n for n, state in states.items() if state == "on" and (_declares_target(shapes, n) or n not in referenced)]
     live = _reach(refs, roots, lambda n: states[n] == "on")
 
@@ -419,7 +419,7 @@ def _attribute(
 def _run_pyshacl(data: Graph, shapes: Graph, ontology: Graph | None) -> tuple[Graph | None, str | None]:
     try:
         with _quiet_logging():
-            _, report, _ = validate(
+            report = validate(
                 _copy(data),
                 shacl_graph=_copy(shapes),
                 ont_graph=_copy(ontology) if ontology is not None and len(ontology) else None,
@@ -431,7 +431,7 @@ def _run_pyshacl(data: Graph, shapes: Graph, ontology: Graph | None) -> tuple[Gr
                 meta_shacl=False,
                 do_owl_imports=False,
                 debug=False,
-            )
+            )[1]
     except Exception as exc:  # noqa: BLE001 - pyshacl raises many types on malformed shapes
         first = str(exc).splitlines()[0] if str(exc) else ""
         first = re.sub(r"'n[0-9a-f]{16,}'", "'<blank node>'", first)
@@ -607,7 +607,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
         for s in shape_nodes
     }
     ordered = dict(sorted(entries.items()))
-    all_targets: set[Node] = set().union(*(t for s, t in targets.items() if s not in excluded | broken))
+    all_targets: set[Node] = set[Node]().union(*(t for s, t in targets.items() if s not in excluded | broken))
     graph_summary = {
         **_graph_summary(ordered, results, all_targets, failed=error is not None),
         "skipped_constraints": sorted(skipped, key=lambda d: (d["shape"], d["construct"])),

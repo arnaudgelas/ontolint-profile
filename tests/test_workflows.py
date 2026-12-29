@@ -3,7 +3,7 @@
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -16,14 +16,14 @@ SHA = re.compile(r"^[0-9a-f]{40}$")
 def _load(name: str) -> dict[Any, Any]:  # keys are Any: YAML 1.1 reads a bare `on` as True
     loaded = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
     assert isinstance(loaded, dict)
-    return loaded
+    return cast("dict[Any, Any]", loaded)
 
 
 def _triggers(workflow: dict[Any, Any]) -> dict[str, Any]:
     # YAML 1.1 parses the bare key `on` as boolean True.
     value = workflow.get("on", workflow.get(True))
     assert isinstance(value, dict)
-    return value
+    return cast("dict[str, Any]", value)
 
 
 def _steps(job: dict[str, Any]) -> list[dict[str, Any]]:

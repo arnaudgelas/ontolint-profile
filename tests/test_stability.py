@@ -5,7 +5,7 @@ import json
 import random
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from rdflib import RDF, RDFS, BNode, Graph, Literal, Namespace
@@ -62,9 +62,13 @@ def _data() -> Graph:
 
 def _normalise(value: Any) -> Any:
     if isinstance(value, dict):
-        return {k: _normalise(v) for k, v in value.items() if k not in INPUT_DESCRIBING | SAMPLE_LISTS}
+        return {
+            k: _normalise(v)
+            for k, v in cast("dict[Any, Any]", value).items()
+            if k not in INPUT_DESCRIBING | SAMPLE_LISTS
+        }
     if isinstance(value, (list, tuple)):
-        return [_normalise(v) for v in value]
+        return [_normalise(v) for v in cast("list[Any]", value)]
     return value
 
 

@@ -284,7 +284,7 @@ def degree_by_class(
         for cls in classes:
             members[str(cls)].add(node)
     ranked = sorted(members.items(), key=lambda item: (-len(item[1]), item[0]))
-    listed: set[Node] = set().union(*(group for _, group in ranked[:limit]))
+    listed: set[Node] = set[Node]().union(*(group for _, group in ranked[:limit]))
 
     def summaries(group: set[Node]) -> dict[str, Any]:
         return {

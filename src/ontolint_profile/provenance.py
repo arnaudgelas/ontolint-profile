@@ -382,7 +382,7 @@ def _extra(raw: Mapping[str, Any], known: set[str], label: str) -> dict[str, Any
     if nested is not None:
         if not isinstance(nested, Mapping):
             raise ManifestError(f"{label}.extra must be an object")
-        extra.update(nested)  # pyright: ignore[reportUnknownArgumentType]
+        extra.update(cast("Mapping[str, Any]", nested))
     extra.update({key: value for key, value in raw.items() if key not in known})
     return dict(sorted(extra.items()))
 
@@ -391,7 +391,7 @@ def _source(raw: object, index: int) -> dict[str, Any]:
     label = f"sources[{index}]"
     if not isinstance(raw, Mapping):
         raise ManifestError(f"{label} must be an object, got {type(raw).__name__}")
-    entry: Mapping[str, Any] = raw  # pyright: ignore[reportUnknownVariableType]
+    entry = cast("Mapping[str, Any]", raw)
     name = entry.get("name")
     if not isinstance(name, str) or not name:
         raise ManifestError(f"{label}.name must be a non-empty string")
@@ -434,7 +434,7 @@ def _validate(manifest: Mapping[str, Any]) -> dict[str, Any]:
         if value is not None and not isinstance(value, str):
             raise ManifestError(f"{key} must be a string, got {type(value).__name__}")
         result[key] = value
-    sources = [_source(raw, i) for i, raw in enumerate(raw_sources)]  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+    sources = [_source(raw, i) for i, raw in enumerate(cast("list[object]", raw_sources))]
     names = [s["name"] for s in sources]
     duplicates = sorted({n for n in names if names.count(n) > 1})
     if duplicates:
@@ -452,7 +452,7 @@ def load_manifest(path: Path) -> dict[str, Any]:
         raise ManifestError(f"manifest is not valid JSON: {error}") from error
     if not isinstance(raw, dict):
         raise ManifestError("manifest must be a JSON object")
-    return _validate(raw)  # pyright: ignore[reportUnknownArgumentType]
+    return _validate(cast("Mapping[str, Any]", raw))
 
 
 def _top_reasons(reasons: Mapping[str, int] | None, limit: int) -> dict[str, Any]:

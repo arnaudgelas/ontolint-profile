@@ -765,7 +765,7 @@ def test_functional_conflicts_samples_capped_and_sorted() -> None:
 def test_duplicate_identifiers_not_observed_when_no_entity_carries_the_property() -> None:
     # a mistyped identifier property must not read as a clean result
     ident = frozenset({str(EX.id)})
-    expected = {
+    expected: dict[str, Any] = {
         "status": "not_observed",
         "reason": "no entity carries a configured identifier property",
         "duplicate_value_count": 0,
@@ -845,7 +845,7 @@ def test_duplicate_identifiers_samples_capped() -> None:
 
 
 def test_fingerprint_not_observed_when_no_entity_carries_a_fingerprint_property() -> None:
-    expected = {
+    expected: dict[str, Any] = {
         "status": "not_observed",
         "reason": "no entity carries a configured fingerprint property",
         "group_count": 0,

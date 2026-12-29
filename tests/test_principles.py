@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 
 from rdflib import RDF, Literal
 from rdflib.namespace import OWL
@@ -15,11 +15,11 @@ FORBIDDEN_KEYS = {"score", "quality", "quality_score", "grade", "health", "ratin
 
 def _walk_keys(value: Any) -> Iterator[Any]:
     if isinstance(value, dict):
-        for k, v in value.items():
+        for k, v in cast("dict[Any, Any]", value).items():
             yield k
             yield from _walk_keys(v)
     elif isinstance(value, (list, tuple)):
-        for v in value:
+        for v in cast("list[Any]", value):
             yield from _walk_keys(v)
 
 
