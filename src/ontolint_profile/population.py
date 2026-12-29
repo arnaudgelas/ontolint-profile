@@ -431,14 +431,12 @@ def _term_inventory(env: _TermEnv) -> tuple[dict[str, Any], ...]:
     return tuple(sorted(records, key=lambda r: (r["kind"], r["term"])))
 
 
-def _context_dict(  # noqa: PLR0913
+def _context_dict(
     ontology: Graph,
     data: Graph,
     context: ObservationContext,
     mode: Mode,
-    *,
-    exact: bool,
-    distribution_limit: int,
+    options: ProfileOptions,
 ) -> dict[str, Any]:
     observed_at = context.observed_at
     return {
@@ -453,8 +451,12 @@ def _context_dict(  # noqa: PLR0913
         "reasoning": "none" if mode == "asserted" else mode,
         "input_inference": context.input_inference,
         "data_status": data_status(context.input_inference, mode),
-        "lexical_validation": "exact" if exact else "lenient",
-        "distribution_limit": distribution_limit,
+        "lexical_validation": "exact" if options.exact_lexical_forms else "lenient",
+        "distribution_limit": options.distribution_limit,
+        "term_selection": {
+            "abstract_terms": sorted(options.abstract_terms),
+            "include_deprecated": options.include_deprecated,
+        },
         "materialization_evidence": materialization_evidence(ontology, data),
         "unresolved_imports": unresolved_imports(ontology),
         "named_graph_scope": context.named_graph_scope,
@@ -721,14 +723,7 @@ def profile_population(  # noqa: PLR0913
         unused_properties=_sorted_terms(declared_properties - observed_predicates - skipped_properties),
         undeclared_classes=_sorted_terms(observed_classes - declared_classes),
         undeclared_predicates=_sorted_terms(observed_predicates - declared_properties),
-        context=_context_dict(
-            ontology,
-            full_data,
-            ctx,
-            mode,
-            exact=opts.exact_lexical_forms,
-            distribution_limit=opts.distribution_limit,
-        ),
+        context=_context_dict(ontology, full_data, ctx, mode, opts),
         graph={
             **_graph_shape(scan),
             "degree_by_class": extras.degree_by_class(

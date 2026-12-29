@@ -58,6 +58,7 @@ ALIASES: dict[str, tuple[int, str]] = {
 }
 COVERED_FIELDS: dict[str, str] = {
     "context.sample.**": "limit method",
+    "context.term_selection.**": "abstract_terms include_deprecated",
     "context.snapshot.pagination.**": "method page_size pages_fetched",
     "context.snapshot.sampling.**": "limit method",
     "context.time_window.**": "end start",

@@ -350,6 +350,7 @@ _GATED = {"reasoning", "input_inference", "data_status", "completeness", "named_
     "excluded_namespaces",
     "excluded_predicates",
     "sample",
+    "term_selection",
     "schema_version",
 }
 _ATTRIBUTED_OR_WARNED = {
@@ -377,7 +378,8 @@ def test_every_context_key_has_a_stated_place_in_the_comparability_decision() ->
     classified = _GATED | _ATTRIBUTED_OR_WARNED | _DESCRIPTIVE
     assert set(context) == classified
     assert not (_GATED & _ATTRIBUTED_OR_WARNED or _GATED & _DESCRIPTIVE or _ATTRIBUTED_OR_WARNED & _DESCRIPTIVE)
-    for key in _GATED - {"schema_version", "sample"}:
+    # Term selection has a separate gate for older profiles that did not record it.
+    for key in _GATED - {"schema_version", "sample", "term_selection"}:
         assert key in _REQUIRED_EQUAL
 
 

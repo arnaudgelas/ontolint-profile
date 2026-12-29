@@ -57,10 +57,22 @@ def check_comparable(before: Mapping[str, Any], after: Mapping[str, Any]) -> dic
             reasons.add(f"context field {key} missing")
         elif cb[key] != ca[key]:
             reasons.add(f"{key} differs: {cb[key]!r} vs {ca[key]!r}")
+    _check_term_selection(cb, ca, reasons, warnings)
     if cb.get("sample") != ca.get("sample"):
         reasons.add("sample differs")  # identical samples (even if not None) remain comparable
     warnings.extend(_warnings(before, after))
     return {"comparable": not reasons, "reasons": sorted(reasons), "warnings": warnings}
+
+
+def _check_term_selection(
+    before: Mapping[str, Any], after: Mapping[str, Any], reasons: set[str], warnings: list[str]
+) -> None:
+    """Older profiles cannot distinguish the default policy from a custom one."""
+    if "term_selection" in before and "term_selection" in after:
+        if before["term_selection"] != after["term_selection"]:
+            reasons.add("term_selection differs")
+    elif "term_selection" in before or "term_selection" in after:
+        warnings.append("term_selection missing from one profile: term eligibility cannot be verified")
 
 
 def _warnings(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
