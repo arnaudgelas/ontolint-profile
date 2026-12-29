@@ -385,7 +385,7 @@ Live adapters must declare pagination, consistency, inference, timeout, and samp
 
 ## Implementation status
 
-All five phases are implemented, and so are the metric families the first pass left out (identity and linkage, adoption summaries, property population details). Phase 5 ships one generic SPARQL adapter; other stores plug in through a small protocol and are deliberately not bundled. Every emitted key is documented in [`metric-catalog.md`](metric-catalog.md) with its definition, interpretation, non-interpretation and the decision it informs; a test fails when a key has no row. A worked run on real data is in [`examples/foaf-card.md`](examples/foaf-card.md).
+All five phases are implemented, and so are the metric families the first pass left out (identity and linkage, adoption summaries, property population details). Phase 5 ships one generic SPARQL adapter; other stores plug in through a small protocol and are deliberately not bundled. Every emitted key is documented in [`metric-catalog.md`](metric-catalog.md) with its definition, interpretation, non-interpretation and the decision it informs; a test fails when a key has no row. Worked runs on real data are in [`examples/`](examples/).
 
 ```
 ontolint-profile population --ontology onto.ttl (--data data.ttl | --sparql ENDPOINT) \
@@ -487,11 +487,15 @@ Every input is parsed against an explicit base. rdflib would otherwise resolve a
 
 Criteria 1 to 6 (definition, numerator and denominator, scope, asserted versus inferred, missing-data behaviour, synthetic test) hold for every metric.
 
-- **7, real-data example:** met for one document pair, FOAF and a FOAF card ([`examples/foaf-card.md`](examples/foaf-card.md)). It found two real bugs. One example is thin evidence; the metrics that depend on named graphs, shapes, manifests and live sources have been exercised on synthetic data only.
+- **7, real-data example:** met. [FOAF and a FOAF card](examples/foaf-card.md) found two bugs. Four
+  [open-data catalogues](examples/dcat-catalogues.md) with DCAT-AP shapes, a [series of thesaurus releases](examples/stw-series.md),
+  a [1.2 million quad dump](examples/lov-dump.md) and a [live endpoint](examples/live-endpoint.md) found further defects,
+  the most serious being a live profile that is cut short while reporting itself complete. Pipeline manifests have still
+  been exercised on synthetic data only.
 - **8, stability:** `tests/test_stability.py` checks that a profile is identical across serializations, triple order and blank-node labels, and the real example repeats it on real data. Digests still differ for isomorphic graphs serialized differently, by design: they identify bytes.
 - **9 and 10, interpretation and decision:** every emitted key has a row in [`metric-catalog.md`](metric-catalog.md), and `tests/test_metric_catalog.py` fails when a key has none or a row has an empty cell. The test cannot judge whether the text is good. The catalog lists the keys for which no decision could honestly be named, so they can be demoted or removed.
 
-The schema is therefore still best treated as provisional: it has met these criteria on one real dataset.
+The schema is therefore still best treated as provisional: it has met these criteria on a few real datasets, and the runs on them found open defects.
 
 ## Explicit non-goals
 
