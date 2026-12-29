@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from rdflib import RDF, BNode, Dataset, Graph, URIRef
+from rdflib.term import Node
 
 from .datatypes import profile_literals
 from .domain_range import evaluate_domain_range
@@ -89,24 +90,29 @@ def _copy(graph: Graph) -> Graph:
     return plain
 
 
-def _graph_entries(data: Dataset) -> dict[str, Graph]:
-    """The graphs of ``data`` under unique ids: the graph IRI or blank node label, ``default`` for the default graph.
+def _graph_id(identifier: Node) -> str:
+    """The id of a named graph: a function of its name alone, and different for any two names.
 
-    TriX can name one graph by an IRI and another by a blank node of the same spelling, and any graph may be called
-    ``default``. The later one is then written ``_:label`` (blank node) or ``<iri>``, never dropped. The order of
-    the store does not decide which: IRIs are taken before blank nodes.
+    An IRI with a scheme and a blank node label without ``:`` are written as they are. Anything else could be read as
+    another graph's id, so it is marked: ``<iri>`` for a relative IRI (or one starting like a mark), ``_:label`` for
+    a blank node. ``default`` is left to the default graph. Only TriX, or a caller's own dataset, names graphs so.
     """
+    name = str(identifier)
+    if isinstance(identifier, BNode):
+        plain = name != DEFAULT_GRAPH_ID and ":" not in name and not name.startswith("<")
+        return name if plain else f"_:{name}"
+    plain = ":" in name and not name.startswith(("<", "_:"))
+    return name if plain else f"<{name}>"
+
+
+def _graph_entries(data: Dataset) -> dict[str, Graph]:
     entries: dict[str, Graph] = {}
     default_id = data.default_graph.identifier
-    for graph in sorted(data.graphs(), key=lambda g: isinstance(g.identifier, BNode)):
-        if graph.identifier == default_id:
-            if len(graph):  # an empty default graph is not an observation
-                entries[DEFAULT_GRAPH_ID] = graph
-            continue
-        key = str(graph.identifier)
-        while key == DEFAULT_GRAPH_ID or key in entries:
-            key = f"_:{key}" if isinstance(graph.identifier, BNode) else f"<{key}>"
-        entries[key] = graph
+    for graph in data.graphs():
+        if graph.identifier != default_id:
+            entries[_graph_id(graph.identifier)] = graph
+        elif len(graph):  # an empty default graph is not an observation
+            entries[DEFAULT_GRAPH_ID] = graph
     return dict(sorted(entries.items()))
 
 
@@ -253,7 +259,8 @@ def profile_named_graphs(  # noqa: PLR0913
 ) -> dict[str, Any]:
     """Profile every graph of ``data`` and compare the sources that produced them.
 
-    ``source_of`` maps a graph id (the graph URI as a string, or ``default``) to a source
+    ``source_of`` maps a graph id (the graph URI as a string, or ``default``; other
+    names are written as :func:`_graph_id` says) to a source
     name. Unmapped graphs belong to ``unattributed``. Per-source numbers are computed from
     the union of that source's graphs alone, never from the pooled dataset.
 
