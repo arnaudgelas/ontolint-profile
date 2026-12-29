@@ -58,6 +58,11 @@ def test_adding_changing_or_removing_source_asks_for_an_entry(status: str) -> No
     assert _uncovered([(status, SOURCE)]) == [SOURCE]
 
 
+def test_every_file_of_the_package_counts_not_only_python() -> None:
+    marker = "src/ontolint_profile/py.typed"
+    assert _uncovered([("D", marker)]) == [marker]
+
+
 @pytest.mark.parametrize(
     ("after", "asks"),
     [
@@ -256,7 +261,9 @@ def test_the_workflow_runs_the_check_and_honours_the_label() -> None:
     assert {"edited", "labeled", "unlabeled", "synchronize"} <= set(triggers["pull_request"]["types"])
     assert "concurrency" not in workflow  # a cancelled run reads as not passing
     job = workflow["jobs"]["entry"]
-    assert f"'{check.OPT_OUT_LABEL}'" in job["if"]
+    # the whole condition: without the "!", only labelled pull requests would be checked
+    label = f"'{check.OPT_OUT_LABEL}'"
+    assert job["if"] == f"${{{{ !contains(github.event.pull_request.labels.*.name, {label}) }}}}"
     checkout, run = job["steps"]
     assert checkout["with"]["fetch-depth"] == 2  # the merge commit and its parents
     assert "ref" not in checkout["with"]  # the default is the merge commit
