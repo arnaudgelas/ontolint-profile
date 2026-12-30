@@ -389,7 +389,6 @@ DEFINED = f"e:D a rdfs:Datatype ; owl:equivalentClass {_restriction('xsd:integer
     [
         (DEFINED, '"5"^^e:D', "xsd:integer"),
         (DEFINED, '"5"^^e:D', "xsd:decimal"),
-        (DEFINED, '"5"^^e:D', "xsd:string"),
         (DEFINED, '"5"^^e:D', "owl:real"),
         (DEFINED, '"5"^^e:D', "e:Other"),
         ("e:D a rdfs:Datatype ; owl:equivalentClass xsd:integer . ", '"5"^^e:D', "xsd:integer"),
@@ -401,6 +400,11 @@ DEFINED = f"e:D a rdfs:Datatype ; owl:equivalentClass {_restriction('xsd:integer
 def test_a_literal_of_a_defined_datatype_is_not_called_a_violation(ontology: str, literal: str, range_: str) -> None:
     other = "e:Other a rdfs:Datatype . "
     assert _range_verdict(ontology + other + f"e:p rdfs:range {range_} .", literal) == "not_evaluable"
+
+
+def test_a_literal_of_a_defined_datatype_is_outside_a_range_that_shares_no_value_with_its_base() -> None:
+    # not_evaluable until #150: a restriction of xsd:integer holds integers, and no integer is a string.
+    assert _range_verdict(DEFINED + "e:p rdfs:range xsd:string .", '"5"^^e:D') == "incompatible"
 
 
 def test_defining_an_equivalent_of_a_built_in_does_not_make_the_built_in_uncertain() -> None:

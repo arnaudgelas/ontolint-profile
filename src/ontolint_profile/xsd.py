@@ -192,6 +192,19 @@ def derives_from(datatype: str, base: str) -> bool:
     return False
 
 
+def primitive_of(datatype: str) -> str | None:
+    """The primitive datatype that ``datatype`` is or derives from; ``None`` outside the atomic XSD datatypes.
+
+    The value spaces of two different primitive datatypes are disjoint (XML Schema 1.1 Part 2, section 2.1).
+    """
+    current = datatype
+    while (parent := _PARENT.get(current)) is not None:
+        if parent == XSD_NS + "anyAtomicType":
+            return current
+        current = parent
+    return None
+
+
 def _built_from_integral_fraction(lit: Literal) -> bool:
     """Whether rdflib built this ``owl:rational`` from a whole ``fractions.Fraction``.
 

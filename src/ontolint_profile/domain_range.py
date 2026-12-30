@@ -30,13 +30,18 @@ Semantics:
   well-formed literal of another datatype is ``not_evaluable``; without one it is ``incompatible``.
 * A datatype is unknown here when it is neither an XSD built-in nor an RDF or OWL datatype named above (a mistyped
   ``xsd:Integer`` is unknown too). Nothing is known about the value of its literal: it is ``compatible`` with its own
-  datatype (by name, the text unchecked), ``rdfs:Literal`` and ``rdfs:Resource``, ``incompatible`` with
-  ``rdf:langString`` and with a class, and ``not_evaluable`` against every other datatype range. ``rdfs:subClassOf``
-  never makes it ``compatible``: whether the text is a value of that datatype cannot be checked.
+  datatype (by name, the text unchecked), ``rdfs:Literal`` and ``rdfs:Resource``, ``incompatible`` with a class, with
+  ``rdf:langString`` (unless the ontology defines the datatype or gives it a built-in supertype) and where a built-in
+  base of it and one of the range have disjoint value spaces (``_value_spaces``), and ``not_evaluable`` against every
+  other datatype range. ``rdfs:subClassOf`` never makes it ``compatible``: whether the text is a value of that
+  datatype cannot be checked.
 * The text of a literal whose datatype restricts or is equivalent to an XSD datatype must be in that datatype's lexical
   space, or the literal is ``incompatible`` with every range but ``rdfs:Literal`` and ``rdfs:Resource``.
 * Resources never satisfy a datatype range; literals never satisfy a class range and, having no types, are never
-  ``unknown``. A range the ontology does not declare a datatype is a class range, even one that types the literal.
+  ``unknown``. A range the ontology does not declare a datatype is read as a class range, except that a literal typed
+  with that very IRI is ``not_evaluable`` unless the ontology declares it a class.
+* Policy, not proof: a well-formed literal of another, known datatype is ``incompatible`` with a declared datatype of
+  which nothing else is said, and with a mistyped XSD range.
 * Rates use ``applicable`` (compatible + incompatible + unknown + not_evaluable) as
   denominator and are ``None`` when it is zero. ``unknown`` is never merged into
   ``incompatible``.
@@ -53,7 +58,7 @@ from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 from rdflib.namespace import OWL
 from rdflib.term import Node
 
-from .xsd import derives_from, is_ill_typed, is_lexical_form, literal_datatype, satisfies_range
+from .xsd import derives_from, is_ill_typed, is_lexical_form, literal_datatype, primitive_of, satisfies_range
 
 MAX_VIOLATIONS = 100
 _STATES = (
@@ -83,6 +88,21 @@ _KNOWN_LITERAL_TYPES = frozenset(
 # The two XSD datatypes without a lexical mapping of their own, and the three list types, which _PARENT leaves out.
 _ABSTRACT = frozenset({_ANY_SIMPLE_TYPE, _XSD + "anyAtomicType"})
 _LIST_TYPES = frozenset(_XSD + name for name in ("NMTOKENS", "IDREFS", "ENTITIES"))
+_CLASS_TYPES = (OWL.Class, RDFS.Class, OWL.DeprecatedClass)
+_BUILT_IN_CLASSES = frozenset({OWL.Thing, OWL.Nothing})
+# Names of the value spaces that are not an XSD primitive's. owl:real holds owl:rational, which holds xsd:decimal.
+_DECIMAL = _XSD + "decimal"
+_STRINGS = _XSD + "string"
+_TAGGED = str(RDF.langString)
+_LISTS = "list"
+# rdf:XMLLiteral, rdf:HTML, rdf:JSON, rdfs:Literal and the abstract XSD types are left out: they prove nothing.
+_SPACES = {
+    str(OWL.real): frozenset({_DECIMAL}),
+    str(OWL.rational): frozenset({_DECIMAL}),
+    _TAGGED: frozenset({_TAGGED}),
+    str(RDF.PlainLiteral): frozenset({_STRINGS, _TAGGED}),
+    **dict.fromkeys(_LIST_TYPES, frozenset({_LISTS})),
+}
 # Datatypes outside XSD whose value spaces satisfies_range knows, so that they can be the base of a definition.
 _OTHER_BASES = frozenset({RDF.langString, RDF.PlainLiteral, OWL.real, OWL.rational})
 # Every value belongs to these, or to no XSD datatype at all (a tagged string): as a base they rule nothing out.
@@ -101,6 +121,8 @@ class _Definitions(NamedTuple):
     own: frozenset[URIRef] = frozenset()
     # Those restricted from or equivalent to XSD datatypes, whose lexical spaces their literals share.
     lexical: Mapping[URIRef, frozenset[URIRef]] = MappingProxyType({})
+    # IRIs declared to be classes, so that a literal typed with one is still no instance of it.
+    classes: frozenset[Node] = _BUILT_IN_CLASSES
 
 
 _NO_DEFINITIONS = _Definitions()
@@ -115,6 +137,28 @@ def _has_known_value(datatype: str) -> bool:
     if datatype in _KNOWN_LITERAL_TYPES or datatype in _LIST_TYPES:
         return True
     return datatype not in _ABSTRACT and derives_from(datatype, _ANY_SIMPLE_TYPE)
+
+
+def _value_spaces(datatype: str) -> frozenset[str] | None:
+    """The disjoint value spaces that the values of a built-in datatype lie in; ``None`` where nothing is certain."""
+    if (spaces := _SPACES.get(datatype)) is not None:
+        return spaces
+    primitive = primitive_of(datatype)
+    return None if primitive is None else frozenset({primitive})
+
+
+def _disjoint(values: frozenset[URIRef], constraint: URIRef, definitions: _Definitions) -> bool:
+    """Whether nothing that is in every one of ``values`` can be in ``constraint``.
+
+    Each of ``values``, and each base of ``constraint``, is a necessary condition, so one disjoint pair proves it.
+    """
+    targets = definitions.bases.get(constraint, frozenset({constraint}))
+    spaces = [_value_spaces(str(value)) for value in values]
+    for target in targets:
+        other = _value_spaces(str(target))
+        if other is not None and any(own is not None and own.isdisjoint(other) for own in spaces):
+            return True
+    return False
 
 
 def _datatype_nodes(ontology: Graph) -> set[Node]:
@@ -209,10 +253,12 @@ def _definitions(ontology: Graph, datatype_nodes: set[Node]) -> _Definitions:
         return [n for n in nodes & datatype_nodes if isinstance(n, URIRef) and not _is_datatype(n)]
 
     own = frozenset(named(defining))
+    classes = {s for t in _CLASS_TYPES for s in ontology.subjects(RDF.type, t)}
     return _Definitions(
         bases={node: frozenset(subsets.get(node, ())) for node in (*own, *named(bounded))},
         own=own,
         lexical={node: frozenset(b for b in stated.get(node, ()) if str(b).startswith(_XSD)) for node in own},
+        classes=_BUILT_IN_CLASSES | classes,
     )
 
 
@@ -231,27 +277,38 @@ def _check_literal(  # noqa: PLR0913
     if constraint in (RDFS.Resource, RDFS.Literal):
         return "compatible"
     datatype = literal_datatype(lit)
-    # Text outside a base's lexical space has no value, whatever else its own datatype says.
-    if not all(
-        is_lexical_form(str(lit), str(base), exact=exact) for base in definitions.lexical.get(URIRef(datatype), ())
-    ):
+    # An ill-typed literal has no value, so no definition can admit it. Nor has text outside the lexical space of an
+    # XSD datatype that the literal's own datatype restricts or is equivalent to.
+    lexical = definitions.lexical.get(URIRef(datatype), ())
+    if is_ill_typed(lit, exact=exact) or not all(is_lexical_form(str(lit), str(b), exact=exact) for b in lexical):
         return "incompatible"
-    if is_datatype and satisfies_range(lit, constraint, exact=exact):
+    if not is_datatype:
+        return _against_class(constraint, datatype, definitions)
+    if satisfies_range(lit, constraint, exact=exact):
         return "compatible"
-    # A literal is never an instance of a class; an ill-typed one has no value, so no definition can admit it.
-    if not is_datatype or is_ill_typed(lit, exact=exact):
-        return "incompatible"
     return _outside_or_undecided(constraint, lit, definitions, exact=exact)
+
+
+def _against_class(constraint: URIRef, datatype: str, definitions: _Definitions) -> str:
+    """The verdict on a literal of ``datatype`` against a range that is read as a class.
+
+    A literal is never an instance of a class. But an IRI that types this very literal, and that nothing declares a
+    class, may be a datatype the ontology does not declare.
+    """
+    undeclared = datatype == str(constraint) and constraint not in definitions.classes
+    return "not_evaluable" if undeclared else "incompatible"
 
 
 def _outside_or_undecided(constraint: URIRef, lit: Literal, definitions: _Definitions, *, exact: bool) -> str:
     """The verdict on a well-formed literal that the datatype range ``constraint`` is not known to hold."""
     datatype = literal_datatype(lit)
-    if URIRef(datatype) in definitions.own:
-        return "not_evaluable"  # its own definition may put the value inside the range
     if not _has_known_value(datatype):
-        # Only a language-tagged literal is an rdf:langString. Any other datatype might hold the unknown value.
-        return "incompatible" if constraint == RDF.langString else "not_evaluable"
+        values = definitions.bases.get(URIRef(datatype), frozenset())
+        if _disjoint(values, constraint, definitions):
+            return "incompatible"
+        # Only a language-tagged literal is an rdf:langString, unless the ontology says more about this datatype.
+        silent = not values and URIRef(datatype) not in definitions.own
+        return "incompatible" if constraint == RDF.langString and silent else "not_evaluable"
     bases = definitions.bases.get(constraint)
     if bases is None:
         return "incompatible"
