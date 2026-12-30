@@ -58,10 +58,31 @@ def test_a_node_of_a_shape_that_is_not_run_is_unevaluated(constraint: str) -> No
     assert r["graph"]["unevaluable_shapes"] == [_EX + "S"]
 
 
-def test_a_node_another_shape_checks_in_full_is_counted() -> None:
-    r = run(f"ex:S sh:targetClass ex:C ; {_JS} . ex:T sh:targetClass ex:C ; sh:class ex:C .", "ex:a a ex:C .")
-    assert population(r) == (1, 1, 0, 0, 0.0, 0)
-    assert shape(r, "T")["status"] == "observed_valid"
+def test_a_node_conforms_only_if_every_shape_targeting_it_was_checked_in_full() -> None:
+    r = run(f"ex:S sh:targetClass ex:C ; {_JS} . ex:T sh:targetClass ex:C ; sh:class ex:C .")
+    assert shape(r, "T")["status"] == "observed_valid"  # what ex:T says about its own targets stands
+    assert population(r) == (0, 0, 0, 1, None, 0)
+
+
+def test_a_certain_violation_counts_even_on_a_node_partly_checked() -> None:
+    # ex:a fails a constraint that did run, ex:b passes all that ran, ex:c is checked in full
+    r = run(
+        f"ex:S sh:targetNode ex:a, ex:b ; sh:property [ sh:path ex:p ; sh:minCount 1 ], [ sh:path ex:q ; {_JS} ] . "
+        "ex:T sh:targetNode ex:c ; sh:class ex:C .",
+        "ex:a ex:q 1 . ex:b ex:p 1 ; ex:q 1 . ex:c a ex:C .",
+    )
+    assert shape(r, "S")["status"] == "not_evaluable"
+    assert population(r) == (2, 1, 1, 1, 0.5, 1)
+    assert (r["graph"]["missing_property_node_count"], r["graph"]["missing_property_rate"]) == (1, 0.5)
+
+
+@pytest.mark.parametrize("parameter", ["sh:qualifiedMinCount 1", "sh:qualifiedMaxCount 0"])
+def test_a_qualified_value_shape_on_a_node_shape_is_not_run(parameter: str) -> None:
+    # pyshacl ignores the constraint there, with a warning, and reports the node as conforming
+    r = run(f"ex:S sh:targetClass ex:C ; sh:qualifiedValueShape [ sh:class ex:D ] ; {parameter} .")
+    assert shape(r, "S")["status"] == "not_evaluable"
+    assert population(r) == (0, 0, 0, 1, None, 0)
+    assert r["graph"]["skipped_constraints"] == [{"shape": _EX + "S", "construct": "qualifiedValueShape"}]
 
 
 def test_findings_of_a_partly_run_shape_are_reported_but_give_no_node_numbers() -> None:
@@ -71,7 +92,7 @@ def test_findings_of_a_partly_run_shape_are_reported_but_give_no_node_numbers() 
     assert s["severity_distribution"] == {"Info": 0, "Violation": 1, "Warning": 0}
     for key in _NODE_COUNTS:
         assert s[key] is None, key
-    assert population(r) == (0, 0, 0, 1, None, 1)
+    assert population(r) == (1, 0, 1, 0, 1.0, 1)
     assert len(r["violations"]) == 1
 
 
@@ -118,6 +139,19 @@ def test_a_failure_that_stands_on_its_own_survives() -> None:
     assert [v["component"] for v in r["violations"] if v["shape"] == _EX + "S"] == ["ClassConstraintComponent"]
     assert shape(r, "T")["status"] == "observed_invalid"  # an ordinary sh:not is untouched
     assert population(r) == (1, 0, 1, 0, 1.0, 2)
+
+
+@pytest.mark.parametrize(
+    "shapes",
+    [
+        f"sh:not [ {_JS} ], [ sh:class ex:C ]",
+        f"sh:xone ( [ sh:class ex:C ] [ sh:nodeKind sh:IRI ] [ {_JS} ] )",
+    ],
+)
+def test_a_certain_failure_of_a_negating_component_is_removed_with_the_doubtful_ones(shapes: str) -> None:
+    # a documented limit: the profiler does not tell these results apart, so the node is unevaluated, never conforming
+    r = run(f"ex:S sh:targetClass ex:C ; {shapes} .")
+    assert population(r) == (0, 0, 0, 1, None, 0)
 
 
 def test_a_double_negation_is_a_pass_that_was_not_established() -> None:

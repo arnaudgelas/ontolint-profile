@@ -22,16 +22,17 @@ Semantics:
 * ``sh:sparql`` constraints (SHACL-SPARQL, section 5) are run by pyshacl, so their shapes are evaluated like any other.
   The SPARQL in a shapes graph is executed on the data.
 * ``not_evaluable``: the shape was not fully checked. pyshacl is run without the Advanced Features and JavaScript, so
-  it ignores ``sh:js``, ``sh:rule`` and ``sh:expression``; it backs out of recursive shapes after a few levels; and it
-  skips a shape with an ill-formed ``sh:deactivated``. It treats all of these as conforming. A shape that depends on
-  such a shape (``sh:property``, ``sh:node``, ``sh:not``, ...) is not fully checked either. Where the dependency is
-  negated (``sh:not``, ``sh:xone``, ``sh:qualifiedMaxCount``), that pass turns into a failure that was never
-  established: those results are dropped, and listed in ``skipped_constraints`` as ``negated_unevaluated_shape``.
-  A shape with a custom ``sh:target`` is also ``not_evaluable``, because which nodes it selects is unknown; the nodes
-  its other targets select are checked.
-* Graph-level node counts and rates are over the targets of the fully checked shapes. Nodes targeted only by shapes
-  that are not fully checked are counted apart, in ``unevaluated_node_count``. Results found by such a shape still
-  count as results.
+  it ignores ``sh:js``, ``sh:rule``, ``sh:expression`` and a ``sh:qualifiedValueShape`` on a node shape; it backs out
+  of recursive shapes after a few levels; and it skips a shape with an ill-formed ``sh:deactivated``. It treats all of
+  these as conforming. A shape that depends on such a shape (``sh:property``, ``sh:node``, ``sh:not``, ...) is not
+  fully checked either. Where the dependency is negated (``sh:not``, ``sh:xone``, ``sh:qualifiedMaxCount``), that pass
+  can turn into a failure that was never established. All results of that component of that shape are then dropped,
+  also any that would have held anyway (the report does not tell them apart), and the shape is listed in
+  ``skipped_constraints`` as ``negated_unevaluated_shape``. A shape with a custom ``sh:target`` is also
+  ``not_evaluable``, because which nodes it selects is unknown; the nodes its other targets select are checked.
+* At graph level a node conforms only if every shape that targets it was checked in full. A node with a finding does
+  not conform, however it was checked. The other nodes targeted by a shape that was not checked in full have no verdict:
+  they are left out of the node counts and rates, and counted in ``unevaluated_node_count``.
 * When validation yields no report (pyshacl raises, or returns no report graph), everything read from the report is
   ``None``: counts, rates, distributions, ``violations`` and ``violations_truncated`` (never 0, ``[]`` or ``False``,
   which would say that a report was read), and ``unevaluated_node_count`` with it. Excluded shapes keep their zeros.
@@ -418,6 +419,11 @@ def _not_run(shapes: Graph, states: dict[Node, str]) -> tuple[set[Node], set[Nod
 _SAME, _FLIP, _BOTH = "same", "flip", "both"
 
 
+def _qualifies_a_node_shape(shapes: Graph, shape: Node) -> bool:
+    """``sh:qualifiedValueShape`` without ``sh:path``: pyshacl ignores it there, with no more than a warning."""
+    return (shape, SH.qualifiedValueShape, None) in shapes and (shape, SH.path, None) not in shapes
+
+
 def _dependencies(shapes: Graph, shape: Node) -> list[tuple[str, Node, str]]:
     """(constraint component that reports it, referenced shape, polarity) for each reference of ``shape``."""
     out = [("PropertyConstraintComponent", t, _SAME) for t in shapes.objects(shape, SH.property)]
@@ -436,7 +442,7 @@ def _dependencies(shapes: Graph, shape: Node) -> list[tuple[str, Node, str]]:
 
 def _qualified_dependencies(shapes: Graph, shape: Node) -> list[tuple[str, Node, str]]:
     values = set(shapes.objects(shape, SH.qualifiedValueShape))
-    if not values:
+    if not values or _qualifies_a_node_shape(shapes, shape):
         return []
     siblings: set[Node] = set()
     if any(getattr(v, "value", None) for v in shapes.objects(shape, SH.qualifiedValueShapesDisjoint)):
@@ -470,6 +476,7 @@ class _Coverage:
         # may_pass: a node can conform only because something was not run. may_fail: it can fail only because of that.
         self.may_pass = {s for s in active if states[s] == "invalid" or s in self.recursive}
         self.may_pass |= {s for s in active for p in _UNRUN_PREDS if (s, p, None) in shapes}
+        self.may_pass |= {s for s in active if _qualifies_a_node_shape(shapes, s)}
         self.may_fail: set[Node] = set()
         changed = True
         while changed:
@@ -895,10 +902,13 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     results = [r for r in results if not coverage.unfounded(r)]
 
     run = {s for s in shape_nodes - excluded - broken if states[s] == "on"}
-    # graph-level nodes are the declared targets of the shapes checked in full; value nodes are not added to them
-    checked: set[Node] = set[Node]().union(*(own[s] for s in run - coverage.partial))
-    unchecked: set[Node] = set[Node]().union(*(own[s] for s in (run & coverage.partial) | broken)) - checked
-    by_shape, at_graph = _attribute(_Routes(shapes, run, selected, values), results, excluded | broken, checked)
+    # Graph-level nodes are declared targets (value nodes are not added). A node has a verdict if every shape that
+    # targets it was checked in full, or if a finding already settles that it does not conform.
+    targeted: set[Node] = set[Node]().union(*(own[s] for s in run | broken))
+    partly: set[Node] = set[Node]().union(*(own[s] for s in (run & coverage.partial) | broken))
+    by_shape, at_graph = _attribute(_Routes(shapes, run, selected, values), results, excluded | broken, targeted)
+    checked = (targeted - partly) | _nodes_of(at_graph)
+    unchecked = targeted - checked
 
     skipped: list[dict[str, str]] = []
     unevaluable = coverage.partial | broken
@@ -909,6 +919,8 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
                 unevaluable.add(s)
         if states[s] == "invalid":
             skipped.append({"shape": label(s), "construct": _component(SH.deactivated)})
+        if _qualifies_a_node_shape(shapes, s):
+            skipped.append({"shape": label(s), "construct": _component(SH.qualifiedValueShape)})
         if s in coverage.recursive:
             skipped.append({"shape": label(s), "construct": "recursion"})
     skipped += [{"shape": label(s), "construct": "negated_unevaluated_shape"} for s in dropped]
