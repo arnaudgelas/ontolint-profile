@@ -9,8 +9,8 @@ caller declares.
 ``complete`` is claimed only when the fetch can show it. ``LIMIT`` and ``OFFSET`` count solutions, so each
 solution must be one triple (``DISTINCT``). A short page is not the end of the data, because a store may cap
 its results below the page size: paging goes on until a page is empty, and what was read is compared with the
-store's own count of distinct triples. A check the store does not answer leaves the fetch
-``unverified``.
+store's own count of distinct triples. Blank nodes must have arrived in one page. A check
+the store does not answer leaves the fetch ``unverified``.
 """
 
 from __future__ import annotations
@@ -61,6 +61,13 @@ class _Read:
 def _shape(page: Graph) -> Counter[tuple[object, ...]]:
     """The triples of a page with every blank node alike: what stays the same when a page is served twice."""
     return Counter(tuple(None if isinstance(term, BNode) else term for term in triple) for triple in page)
+
+
+def _weaken(current: Completeness, to: Completeness) -> Completeness:
+    """Lower ``complete`` or ``unverified`` to ``to``; a deliberate or failed stop keeps its own label."""
+    if current == "complete" or (current == "unverified" and to == "partial"):
+        return to
+    return current
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -289,10 +296,15 @@ class SparqlAdapter:
         )
         read = self._read_pages(count)
         completeness = read.stopped or self._compare_with_count(read, count())
-        if any(isinstance(term, BNode) for triple in read.graph for term in triple):
+        if read.blank_pages > 1:
+            total = count() if read.stopped is None else None  # a cut-short read is not worth another query
+            above = "the number of triples" if total is None else str(total)
             read.warnings.append(
-                "blank node labels are not stable across pages; blank-node structure may be split or duplicated"
+                f"blank nodes arrived in {read.blank_pages} separate pages and their labels are not stable across "
+                f"pages, so blank-node structure may be split or duplicated; a page size of at least {above} reads "
+                "them in one response, if the endpoint returns that many at once"
             )
+            completeness = _weaken(completeness, "unverified")
         return read.graph, self._declaration(read.graph, read.pages, completeness, read.warnings, started)
 
     def _declaration(
