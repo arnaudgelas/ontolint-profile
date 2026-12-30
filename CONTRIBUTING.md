@@ -65,6 +65,9 @@ uv pip install --python "$RUNNER_TEMP/sdist-venv/bin/python" --no-deps .
 - **Tests.** A fix comes with a test that fails without it. Say in the pull request how you know a new test can fail.
   If you remove or loosen a check, say so.
 - **Dependencies.** Keep the runtime set small. A database-specific adapter belongs in its own package.
+  `pyshacl` and `rdflib` have upper bounds, because the profiler relies on private behaviour of both. Raise a bound
+  only when `tests/test_shapes_dependency_contract.py` and the rest of the tests pass on the new version. A failure in
+  that file means the code in `shapes.py` that mirrors the library has to be read again.
 - **Output keys.** Every key in a profile, a diff or a regression report has a row in
   [`docs/metric-catalog.md`](docs/metric-catalog.md); a test fails when one it produces has none.
 - **Schema version.** Adding a key is compatible. Removing or renaming a key, or changing what it means, needs a new

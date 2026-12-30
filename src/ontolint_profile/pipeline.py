@@ -48,6 +48,10 @@ _ADAPTER_INFERENCE: dict[str, InputInference] = {
 }
 
 
+# ``skipped_constraints`` entries under which findings that pyshacl reported are dropped
+_WITHHOLDS_RESULTS = ("sparql_function", "sparql_choice", "negated_unevaluated_shape")
+
+
 def _adapter_inference(declared: str) -> InputInference:
     """The context's input status for an adapter's declaration; a value outside the adapter contract is an error.
 
@@ -375,10 +379,14 @@ def text_report(profile: PopulationProfile) -> str:
             + (" (SHACL validation failed, see shapes.error)" if "error" in profile.shapes else "")
         )
         if shapes["unevaluable_shapes"] and "error" not in profile.shapes:
-            targets = sum(1 for skipped in shapes["skipped_constraints"] if skipped["construct"] == "target")
+            skipped = shapes["skipped_constraints"]
+            targets = sum(1 for entry in skipped if entry["construct"] == "target")
+            withheld = len({entry["shape"] for entry in skipped if entry["construct"] in _WITHHOLDS_RESULTS})
             lines.append(
                 f"shapes not fully checked: {len(shapes['unevaluable_shapes'])}"
                 + (f" ({targets} with a custom sh:target, whose nodes are not counted)" if targets else "")
+                + (f"; results can be withheld for {withheld}" if withheld else "")
+                + " (see shapes.graph.skipped_constraints)"
             )
         if shapes["excluded_shapes"]:
             lines.append(f"shapes excluded as deactivated: {len(shapes['excluded_shapes'])}")

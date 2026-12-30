@@ -359,6 +359,22 @@ Present only with `--shapes`; `shapes` is `null` otherwise. Validation uses pysh
 | `shapes.violations.**` | yes | Up to 100 sorted results: shape, focus node, path, component, severity, message. Empty list when the report has none; `null` when validation failed. | Data graph | Concrete examples to inspect, capped. | A complete list of cases. | Data steward: which nodes to fix. |
 | `shapes.violations_truncated` | yes | `true` when more than 100 results exist, else `false`; `null` when validation failed, so the number of results is unknown. | Data graph | The list is cut. | The counts are cut. | Data steward: whether the list is exhaustive. |
 
+**Custom constraint components.** A SPARQL-based component (`sh:ask` or `sh:select` validators) gives a verdict when each query it can use on the shape calls only what rdflib can call, the validators of the selected role differ in nothing but `sh:message`, and the shape gives each parameter name one value. Validators that differ only in their message give the same verdicts, but which message a sample in `shapes.violations` carries can differ from run to run. A JavaScript validator fails the whole validation. pyshacl also does not bind `$value` when the value is `0`, `false` or `""` ([#203](https://github.com/arnaudgelas/ontolint-profile/issues/203)), so a validator that reads it can be wrong on those values.
+
+**Reading the graph rates.** Since output schema 4, a targeted node can have no verdict. For two shapes, one of them using `sh:js`, and one targeted node each, `shapes.graph` of release 0.3.0 had
+
+```json
+{"target_node_count": 2, "conforming_node_count": 2, "violating_node_count": 0, "violation_rate": 0.0}
+```
+
+and now has
+
+```json
+{"target_node_count": 1, "unevaluated_node_count": 1, "conforming_node_count": 1, "violating_node_count": 0, "violation_rate": 0.0}
+```
+
+The rate is still `violating_node_count` / `target_node_count`, over the nodes with a verdict only: here it is 0.0 although half of the targeted nodes were not judged. The share that was judged is `target_node_count` / (`target_node_count` + `unevaluated_node_count`). Alert when `unevaluated_node_count` is above 0 or `violation_rate` is `null` (nothing has a verdict, or validation failed, which also makes `unevaluated_node_count` `null`), and look at `unevaluable_shapes` too: nodes that only a custom `sh:target` selects are in neither count.
+
 ## Identity and linkage
 
 Present only with `--identity`; `identity` is `null` otherwise. Only the input's triples are read, `rdf:type` triples are excluded from link metrics, and no URL is ever dereferenced. The local authority (`scheme://host`) is the set of authorities of IRI subjects unless `--local-authority` is given.
