@@ -62,6 +62,12 @@ lacks the policy. Two older profiles without recorded policies remain comparable
 not because their policies are known to match. `diff --force` deliberately overrides the gate and may report
 eligibility-driven differences. Regenerate historical profiles with matching options for eligibility-sensitive comparisons.
 
+An input file cannot make the profiler read another file or contact a host. A JSON-LD `@context` has to be written
+inside the document: one named by URL or path ends the run with an error. A SHACL SPARQL constraint that uses
+`SERVICE` is refused and the shapes section reports the error. The endpoint you pass to `--sparql` is contacted as
+usual. Graphs you parse yourself and pass to the library were loaded by your code, so this does not cover their
+loading.
+
 Exit codes: `0` success, `2` usage or input error (printed as `error: ...` on stderr), `3` `diff` found the two
 profiles not comparable.
 
