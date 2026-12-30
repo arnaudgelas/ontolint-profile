@@ -25,7 +25,8 @@ classifiers = [
 ]
 dependencies = [
     "pyshacl>=0.40.2,<0.41",
-    "rdflib>=7.6.0",
+    # Upper bounds: shapes.py and xsd.py rely on private behaviour of both. CONTRIBUTING.md says how to raise one.
+    "rdflib>=7.6.0,<7.7",
 ]
 
 [project.urls]

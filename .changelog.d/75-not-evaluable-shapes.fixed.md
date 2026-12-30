@@ -12,3 +12,7 @@
   What holds in `shapes.graph` after a successful validation: `conforming_node_count` + `violating_node_count` = `target_node_count`, and `target_node_count` + `unevaluated_node_count` is every node targeted by a declared target of a shape that was not deactivated. After a failed one, `target_node_count` is all of them and `unevaluated_node_count` is `null`.
 
   Migration: handle `null` in these keys. A node or shape without a verdict is not a conforming one: do not compute `target_node_count - violating_node_count` to get passes where either is `null`, and do not read a fall in violations, or a rise in `violation_rate`, between a report made before this change and one made after it as a change in the data (`diff` and `regression` do not compare `shapes`, so compare them yourself only after re-profiling both sides). Read `unevaluated_node_count` and `unevaluable_shapes` beside the rates: a rate over few nodes, or `null`, can mean that little was checked.
+  For example, with a `sh:js` shape and a fully checked shape targeting one node each, `shapes.graph` goes from
+  `{"target_node_count": 2, "violating_node_count": 0, "violation_rate": 0.0}` to
+  `{"target_node_count": 1, "unevaluated_node_count": 1, "violating_node_count": 0, "violation_rate": 0.0}`: compute the rate as before, over nodes with a verdict, and alert when `unevaluated_node_count` is above 0 or `violation_rate` is `null`.
+  - `rdflib` is now required below 7.7 (`pyshacl` was already below 0.41), because the profiler relies on private behaviour of both.

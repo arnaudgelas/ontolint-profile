@@ -1,5 +1,7 @@
 """What was not fully checked never reads as conforming, and never yields a failure of its own (issue #75)."""
 
+import json
+import re
 import warnings
 from pathlib import Path
 from typing import Any
@@ -521,7 +523,11 @@ def test_the_text_report_says_that_shapes_were_not_fully_checked(tmp_path: Path)
     data.write_text("<https://example.test/a> a <https://example.test/C> .\n")
     shapes.write_text(_PREFIXES + "ex:S sh:target [ a sh:SPARQLTarget ] ; sh:class ex:D .\n")
     text = profile_files(onto, data, format="text", options=ProfileOptions(shapes_path=shapes))
-    assert "shapes not fully checked: 1 (1 with a custom sh:target, whose nodes are not counted)" in text
+    expected = "shapes not fully checked: 1 (1 with a custom sh:target, whose nodes are not counted)"
+    assert expected + " (see shapes.graph.skipped_constraints)" in text
+    shapes.write_text(_PREFIXES + "ex:S sh:targetClass ex:C ; sh:not [ sh:js [] ] .\n")
+    text = profile_files(onto, data, format="text", options=ProfileOptions(shapes_path=shapes))
+    assert "results can be withheld for 1 (see shapes.graph.skipped_constraints)" in text
     shapes.write_text(_PREFIXES + "ex:S sh:targetClass ex:C ; sh:class ex:C .\n")
     text = profile_files(onto, data, format="text", options=ProfileOptions(shapes_path=shapes))
     assert "not fully checked" not in text
@@ -583,3 +589,13 @@ def test_a_shape_that_is_not_run_at_all_is_not_listed_as_negating() -> None:
         f"ex:S sh:targetClass ex:C ; sh:deactivated true ; sh:property ex:P . ex:P sh:path ex:p ; sh:not [ {_JS} ] ."
     )
     assert [s for s in r["graph"]["skipped_constraints"] if s["construct"] == "negated_unevaluated_shape"] == []
+
+
+def test_the_migration_example_in_the_catalog_is_what_the_profiler_reports() -> None:
+    catalog = (Path(__file__).parents[1] / "docs" / "metric-catalog.md").read_text(encoding="utf-8")
+    before, after = (json.loads(block) for block in re.findall(r"```json\n(\{\"target_node_count.*?)\n```", catalog))
+    r = run(
+        f"ex:S sh:targetClass ex:C ; {_JS} . ex:T sh:targetClass ex:D ; sh:class ex:D .", "ex:a a ex:C . ex:b a ex:D ."
+    )
+    assert {key: r["graph"][key] for key in after} == after
+    assert before["target_node_count"] == after["target_node_count"] + after["unevaluated_node_count"]
