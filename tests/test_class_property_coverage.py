@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from rdflib import RDF, XSD, BNode, Dataset, Graph, Literal, Namespace, URIRef
+from rdflib import OWL, RDF, RDFS, XSD, BNode, Dataset, Graph, Literal, Namespace, URIRef
 
 from ontolint_profile import population, profile_files, profile_population
 from ontolint_profile import shapes as shapes_module
@@ -223,6 +223,22 @@ def test_the_cap_applies_to_classes_and_properties(limit: int) -> None:
     assert section["property_count"] == len(candidates)
     assert section["properties_truncated"] is (len(candidates) > limit)
     assert len(section["pairs"]) <= limit * limit
+
+
+@pytest.mark.parametrize("limit", [99, 100, 101, 100_000])
+def test_the_matrix_stays_bounded_however_large_the_limit(limit: int) -> None:
+    """Declared pairs need no instance, so without a bound a raised limit multiplies the report (#199)."""
+    data = _graph(*((EX[f"s{i}"], RDF.type, EX[f"C{i:03}"]) for i in range(101)))
+    universal = _graph(*((EX[f"p{i:03}"], RDFS.domain, OWL.Thing) for i in range(101)))
+    graph = _profile(data, universal, distribution_limit=limit)["graph"]
+    section = graph["class_property_coverage"]
+    listed = min(limit, 100)
+    assert len(section["classes"]) == len(section["properties"]) == listed
+    assert len(section["pairs"]) == listed * listed
+    assert (section["class_count"], section["property_count"]) == (101, 101)
+    assert section["classes_truncated"] is section["properties_truncated"] is True
+    # Only the matrix is bounded: the lists that grow linearly still follow the limit.
+    assert len(graph["predicates_per_entity"]["classes"]) == min(limit, 101)
 
 
 def test_the_three_class_sections_list_the_same_classes() -> None:

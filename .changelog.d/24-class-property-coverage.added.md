@@ -3,5 +3,6 @@
   - `graph.class_property_coverage` says, for the largest classes and their most common properties, how many
     instances have each property, and whether an `rdfs:domain` or a `--shapes` shape declares it. A listed pair with no
     entry is 0 instances and not known to be declared. `zero_value_rate` is unchanged.
-  - Both are capped by `--distribution-limit`. `diff` does not compare them.
+  - Both are capped by `--distribution-limit`; the coverage matrix also never lists more than 100 classes or 100
+    properties. `diff` does not compare them.
   - Library callers: `profile_population` and `profile_named_graphs` accept a parsed `shapes` graph.

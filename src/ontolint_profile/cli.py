@@ -116,7 +116,8 @@ def _add_output_arguments(population: argparse.ArgumentParser) -> None:
         default=DEFAULT_DISTRIBUTION_LIMIT,
         help=(
             "entries kept in each capped list (types, namespaces, classes and properties of the graph sections, edge "
-            "signatures, authorities, rejection reasons)"
+            "signatures, authorities, rejection reasons); the class by property coverage matrix keeps at most 100 "
+            "classes and 100 properties"
         ),
     )
     group.add_argument(
