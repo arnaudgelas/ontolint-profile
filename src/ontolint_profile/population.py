@@ -24,6 +24,7 @@ from rdflib.namespace import OWL
 from rdflib.term import Node
 
 from . import _population_extras as extras
+from ._quiet import quiet_loggers
 from ._version import SCHEMA_VERSION, __version__
 from .datatypes import profile_literals
 from .domain_range import evaluate_domain_range
@@ -509,13 +510,8 @@ def _time_window(window: tuple[datetime | None, datetime | None] | None) -> dict
 @contextmanager
 def quiet_rdflib() -> Generator[None]:
     """rdflib logs a traceback per ill-typed literal; those are counted in the profile instead."""
-    logger = logging.getLogger("rdflib")
-    previous = logger.level
-    logger.setLevel(logging.CRITICAL)
-    try:
+    with quiet_loggers(("rdflib",), logging.CRITICAL):
         yield
-    finally:
-        logger.setLevel(previous)
 
 
 def _has_hierarchy(ontology: Graph) -> bool:
