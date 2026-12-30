@@ -7,7 +7,7 @@ import pytest
 from rdflib import Graph
 
 from ontolint_profile.pipeline import ProfileOptions, profile_files
-from ontolint_profile.shapes import profile_shapes
+from ontolint_profile.shapes import _calls, profile_shapes  # pyright: ignore[reportPrivateUsage]
 
 _PREFIXES = """
 @prefix ex: <https://example.test/> .
@@ -262,3 +262,76 @@ def test_the_callers_warning_filters_do_not_turn_recursion_into_a_failed_validat
         r = run(_CHAIN, " ".join(f"ex:n{i} ex:p ex:n{i + 1} ." for i in range(20)))
     assert "error" not in r
     assert r["graph"]["unevaluated_node_count"] is not None
+
+
+def _disjoint(path: str, values: str) -> str:
+    return (
+        f"[ sh:path ex:{path} ; sh:qualifiedValueShape {values} ; sh:qualifiedMinCount 1 ; "
+        "sh:qualifiedValueShapesDisjoint true ]"
+    )
+
+
+def test_a_value_shape_shared_by_two_disjoint_property_shapes_is_not_its_own_sibling() -> None:
+    # pyshacl leaves a value shape out of its own siblings, so both missing values are certain failures
+    r = run(
+        f"ex:S sh:targetClass ex:C ; sh:property {_disjoint('p', 'ex:V')}, {_disjoint('q', 'ex:V')} . "
+        f"ex:V sh:class ex:D ; {_JS} ."
+    )
+    assert population(r) == (1, 0, 1, 0, 1.0, 2)
+
+
+def test_a_disjoint_sibling_that_was_not_run_withholds_only_the_failures_it_could_cause() -> None:
+    # for ex:q the unrun ex:V is its own value shape and not a sibling; for ex:p's ex:W it is one
+    r = run(
+        f"ex:S sh:targetClass ex:C ; sh:property {_disjoint('p', 'ex:V, ex:W')}, {_disjoint('q', 'ex:V')} . "
+        f"ex:V {_JS} . ex:W sh:class ex:D ."
+    )
+    assert population(r) == (1, 0, 1, 0, 1.0, 1)
+
+
+_FUNCTION = "ex:f a sh:SPARQLFunction . "
+_F = "<https://example.test/f>"
+
+
+@pytest.mark.parametrize(
+    ("validator", "query"),
+    [
+        ("sh:nodeValidator [ sh:select", f"SELECT $this WHERE {{ FILTER(!{_F}($max)) }}"),
+        ("sh:validator [ sh:ask", f"ASK {{ FILTER({_F}($value)) }}"),
+    ],
+)
+def test_a_constraint_component_that_calls_an_unregistered_function_has_no_verdict(validator: str, query: str) -> None:
+    r = run(
+        _FUNCTION + "ex:Comp a sh:ConstraintComponent ; sh:parameter [ sh:path ex:max ] ; "
+        f'{validator} "{query}" ] . ex:S sh:targetClass ex:C ; ex:max 1 .'
+    )
+    assert population(r) == (0, 0, 0, 1, None, 0)
+    assert shape(r, "S")["status"] == "not_evaluable"
+    assert [c["construct"] for c in r["graph"]["skipped_constraints"]] == ["sparql_function"]
+
+
+def test_a_violation_made_up_by_a_function_that_did_not_run_is_not_counted() -> None:
+    query = f"SELECT $this WHERE {{ $this ?p ?o . FILTER NOT EXISTS {{ $this ?q ?v . FILTER({_F}(?v)) }} }}"
+    r = run(_FUNCTION + f'ex:S sh:targetClass ex:C ; sh:sparql [ sh:select "{query}" ] .')
+    assert population(r) == (0, 0, 0, 1, None, 0)
+
+
+def test_a_query_that_calls_no_declared_function_keeps_its_results() -> None:
+    r = run(_FUNCTION + 'ex:S sh:targetClass ex:C ; sh:sparql [ sh:select "SELECT $this WHERE { $this ?p ?o }" ] .')
+    assert population(r) == (1, 0, 1, 0, 1.0, 1)
+    assert shape(r, "S")["status"] == "observed_invalid"
+
+
+@pytest.mark.parametrize(
+    ("query", "calls"),
+    [
+        ("FILTER(<https://example.test/f>(?v))", True),
+        ("FILTER(ex:f (?v))", True),
+        ("FILTER(é:f(?v))", True),
+        ("FILTER(:f(?v))", True),
+        ("FILTER(xsd:string(?v) = 'x' && STR(?v) = 'f')", False),
+        ("$this ex:f ?v", False),
+    ],
+)
+def test_calls_of_declared_functions_are_recognised_by_name(query: str, calls: bool) -> None:
+    assert _calls(query, {"https://example.test/f"}) is calls
