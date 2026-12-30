@@ -301,3 +301,16 @@ def test_the_verdict_reaches_the_profile_and_the_drift() -> None:
     assert (stats["incompatible"], stats["not_evaluable"], stats["violation_rate"]) == (0, 1, 0.0)
     drift = diff_profiles(before, after)["drift"]["domain_range"]["range"]
     assert (drift["violation_rate"]["delta"], drift["compatible_rate"]["delta"]) == (0.0, -0.5)
+
+
+@pytest.mark.parametrize(
+    "ontology",
+    [
+        "e:U a rdfs:Datatype; rdfs:subClassOf e:M . e:M rdfs:subClassOf rdf:langString .",
+        "e:U rdfs:subClassOf rdf:langString .",
+        "e:U rdfs:subClassOf e:M . e:M a rdfs:Datatype; rdfs:subClassOf rdf:PlainLiteral .",
+        "e:U rdfs:subClassOf e:M . e:M owl:equivalentClass rdf:langString .",
+    ],
+)
+def test_a_tagged_supertype_behind_an_undeclared_iri_withholds_the_violation(ontology: str) -> None:
+    assert _verdict(ontology, '"a"^^e:U', "rdf:langString") == "not_evaluable"
