@@ -53,7 +53,8 @@ ontolint-profile regression p1.json p2.json p3.json
 
 Other useful options: `--format text` for a short summary, `--no-terms` to omit the per-term inventory while
 keeping aggregates, `--distribution-limit N` to keep more or fewer entries in the per-property, per-class, edge-signature,
-authority and rejection-reason distributions, `--include-deprecated` to count deprecated terms among the unused ones.
+authority and rejection-reason distributions (the class by property coverage matrix never lists more than 100 classes
+or 100 properties, whatever `N`), `--include-deprecated` to count deprecated terms among the unused ones.
 Use `--abstract-term IRI` repeatedly to exclude abstract terms from adoption. Use the same term selection
 options for both profiles. A change to either option can alter the unused counts with no change to the data,
 so `diff` refuses to compare different recorded policies, or a known policy with an older profile that

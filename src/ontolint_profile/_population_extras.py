@@ -598,4 +598,5 @@ def class_property_coverage(
         "property_count": len(candidates),
         "classes_truncated": len(ranked) > len(rows),
         "properties_truncated": len(candidates) > len(columns),
+        "axis_limit": limit,
     }

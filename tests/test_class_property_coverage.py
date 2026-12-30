@@ -224,6 +224,7 @@ def test_the_cap_applies_to_classes_and_properties(limit: int) -> None:
     assert [_short(p) for p in section["properties"]] == candidates[:limit]
     assert section["property_count"] == len(candidates)
     assert section["properties_truncated"] is (len(candidates) > limit)
+    assert section["axis_limit"] == limit
     assert len(section["pairs"]) <= limit * limit
 
 
@@ -235,6 +236,7 @@ def test_the_matrix_stays_bounded_however_large_the_limit(limit: int) -> None:
     graph = _profile(data, universal, distribution_limit=limit)["graph"]
     section = graph["class_property_coverage"]
     listed = min(limit, 100)
+    assert section["axis_limit"] == listed
     assert len(section["classes"]) == len(section["properties"]) == listed
     assert len(section["pairs"]) == listed * listed
     assert (section["class_count"], section["property_count"]) == (101, 101)
@@ -259,6 +261,33 @@ def test_pairs_follow_the_order_of_the_rows_and_the_columns() -> None:
 def test_predicates_per_entity_says_when_a_class_has_no_row(limit: int, truncated: bool) -> None:
     data = _ttl("ex:a a ex:Person . ex:b a ex:Org .")
     assert _breadth(data, distribution_limit=limit)["truncated"] is truncated
+
+
+def test_rdf_type_is_no_column_although_the_model_declares_it() -> None:
+    ontology = Graph().parse(data=PREFIXES + "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n"
+                             "rdf:type rdfs:domain rdfs:Resource .", format="turtle")  # fmt: skip
+    section = _coverage(_ttl("ex:a a ex:Person ."), ontology)
+    assert (section["properties"], section["pairs"], section["property_count"]) == ([], [], 0)
+
+
+def test_a_boolean_max_count_is_not_a_count_of_zero() -> None:
+    """``False == 0`` in Python. SHACL rejects the shape, which forbids nothing."""
+    shapes = _ttl("ex:S sh:targetClass ex:Person ; sh:property [ sh:path ex:p ; sh:maxCount false ] .")
+    data = _ttl('ex:a a ex:Person ; ex:p "1" .')
+    assert _cells(_coverage(data, Graph(), shapes))["Person", "p"][3] is True
+
+
+def test_the_example_in_the_catalog_is_what_the_profile_says() -> None:
+    catalog = (Path(__file__).parents[1] / "docs" / "metric-catalog.md").read_text(encoding="utf-8")
+    example = json.loads(catalog.split("### Reading `class_property_coverage`")[1].split("```json")[1].split("```")[0])
+    ontology = _ttl("""
+    ex:name rdfs:domain ex:Person . ex:email rdfs:domain ex:Person . ex:owner rdfs:domain [ a owl:Class ] .
+    """)
+    data = _ttl("""
+    ex:a a ex:Person ; ex:name "A" ; ex:nick "al" . ex:b a ex:Person ; ex:name "B" ; ex:owner ex:o .
+    ex:o a ex:Org ; ex:nick "Acme" .
+    """)
+    assert json.loads(json.dumps(_coverage(data, ontology)).replace(str(EX), "ex:")) == example
 
 
 @pytest.mark.parametrize("root", ["owl:Thing", "ex:Root"])
@@ -287,7 +316,7 @@ def test_the_three_class_sections_list_the_same_classes() -> None:
 def test_an_empty_graph() -> None:
     assert _coverage(Graph()) == {
         "classes": [], "properties": [], "pairs": [], "class_count": 0, "property_count": 0,
-        "classes_truncated": False, "properties_truncated": False,
+        "classes_truncated": False, "properties_truncated": False, "axis_limit": 10,
     }  # fmt: skip
     breadth = _breadth(Graph())
     assert breadth["classes"] == []
