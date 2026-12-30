@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import time
+from pathlib import Path
 from typing import Any
 
 import pytest
 from rdflib import BNode, Literal, URIRef
 
 from ontolint_profile.adapters import AdapterError, SnapshotDeclaration, SparqlAdapter
+from ontolint_profile.cli import main
 from tests.conftest import EX, Fake
 
 G1, G2 = URIRef("https://example.test/g1"), URIRef("https://example.test/g2")
@@ -169,6 +172,73 @@ def test_an_empty_store_is_complete(fake: Fake) -> None:
     assert declaration.warnings == []
 
 
+# -- named graphs (#160) -----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("default", [[], TEN[:2]])
+def test_named_graph_triples_outside_the_default_graph_are_reported(fake: Fake, default: list[Any]) -> None:
+    fake.state.triples = default
+    fake.state.named = {G1: TEN}
+    triples, declaration = _fetch(fake)
+    assert triples == set(default)
+    assert declaration.completeness == "partial"
+    assert "named graphs hold triples that are not in the default graph" in _said(declaration)
+    assert ("default graph is empty" in _said(declaration)) is (not default)
+
+
+@pytest.mark.parametrize("union", [True, False])
+def test_named_graphs_read_through_the_default_graph_are_mentioned(fake: Fake, union: bool) -> None:
+    fake.state.union_default = union
+    fake.state.triples = [] if union else TEN  # separate default graph holding a copy of everything
+    fake.state.named = {G1: [*TEN[:5], *RECORDS, *VALUES], G2: TEN[5:]}
+    if not union:
+        fake.state.triples = [*TEN, *RECORDS, *VALUES]
+    triples, declaration = _fetch(fake)
+    assert len(triples) == 16
+    assert declaration.completeness == "complete"
+    assert "graph names are not kept" in _said(declaration)
+
+
+@pytest.mark.parametrize("probe", [r"GRAPH \?g \{ \?s \?p \?o \} \} LIMIT", "NOT EXISTS"])
+@pytest.mark.parametrize("how", ["refuse", "answer_empty"])
+def test_an_unanswered_named_graph_check_is_not_complete(fake: Fake, probe: str, how: str) -> None:
+    fake.state.named = {G1: TEN}
+    setattr(fake.state, how, probe)
+    _, declaration = _fetch(fake)
+    assert declaration.completeness == "unverified"
+    assert "could not check" in _said(declaration)
+    assert "FAKE" not in _said(declaration)
+
+
+def test_a_slow_named_graph_check_is_not_complete(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = fake.state.evaluate
+
+    def slow(query: str) -> Any:
+        if "GRAPH ?g" in query:
+            time.sleep(0.6)
+        return real(query)
+
+    monkeypatch.setattr(fake.state, "evaluate", slow)
+    _, declaration = _fetch(fake, timeout_s=0.3)
+    assert declaration.completeness == "unverified"
+
+
+def test_one_named_graph_is_read_without_the_named_graph_check(fake: Fake) -> None:
+    fake.state.named = {G1: TEN[:4], G2: TEN}
+    triples, declaration = _fetch(fake, named_graph=str(G1))
+    assert triples == set(TEN[:4])
+    assert declaration.completeness == "complete"
+    assert declaration.warnings == []
+    assert not any("GRAPH ?g" in query for query in fake.state.queries)
+
+
+def test_a_sample_stays_a_sample_when_named_graphs_are_left_out(fake: Fake) -> None:
+    fake.state.named = {G1: [(EX.other, EX.p, EX.o)]}
+    _, declaration = _fetch(fake, limit=4)
+    assert declaration.completeness == "sampled"
+    assert "not in the default graph" in _said(declaration)
+
+
 # -- blank nodes (#161) ------------------------------------------------------------------------------------------
 
 
@@ -194,3 +264,18 @@ def test_blank_nodes_on_one_page_of_many_are_complete(fake: Fake) -> None:
     _, declaration = _fetch(fake, page_size=4)
     assert declaration.pagination["pages_fetched"] > 2
     assert declaration.completeness == "complete"
+
+
+# -- what the user sees ------------------------------------------------------------------------------------------
+
+
+def test_the_text_report_shows_the_warnings(fake: Fake, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    fake.state.triples = []
+    fake.state.named = {G1: TEN}
+    ontology = tmp_path / "o.ttl"
+    ontology.write_text("")
+    args = ["population", "--ontology", str(ontology), "--sparql", fake.url, "--format", "text"]
+    assert main(args) == 0
+    out = capsys.readouterr().out
+    assert "completeness: partial" in out
+    assert "warning: the default graph is empty" in out

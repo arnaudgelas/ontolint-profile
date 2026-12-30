@@ -9,8 +9,9 @@ caller declares.
 ``complete`` is claimed only when the fetch can show it. ``LIMIT`` and ``OFFSET`` count solutions, so each
 solution must be one triple (``DISTINCT``). A short page is not the end of the data, because a store may cap
 its results below the page size: paging goes on until a page is empty, and what was read is compared with the
-store's own count of distinct triples. Blank nodes must have arrived in one page. A check
-the store does not answer leaves the fetch ``unverified``.
+store's own count of distinct triples. Blank nodes must have arrived in one page, and without ``named_graph``
+the default graph must lack no triple of a named graph. A check the store does not answer leaves the fetch
+``unverified``.
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ _ACCEPT = "text/turtle, application/n-triples;q=0.9"
 _IRI_FORBIDDEN = re.compile(r'[\s<>"{}|\\^`]')
 _PROBE = URIRef("urn:ontolint-profile:probe")
 _RESULT = URIRef("urn:ontolint-profile:result")
+_NAMED = "GRAPH ?g { ?s ?p ?o }"
 
 
 @dataclass
@@ -288,6 +290,33 @@ class SparqlAdapter:
             return "complete"
         return "unverified"
 
+    def _check_named_graphs(self, read: _Read) -> Completeness | None:
+        """Without ``named_graph`` only the default graph is read: say what the named graphs add to it."""
+        named = self._count(f"SELECT ?g WHERE {{ {_NAMED} }} LIMIT 1")
+        if named == 0:
+            return None
+        missing = None
+        if named is not None:
+            missing = self._count(f"SELECT ?g WHERE {{ {_NAMED} FILTER NOT EXISTS {{ ?s ?p ?o }} }} LIMIT 1")
+        if missing is None:
+            read.warnings.append(
+                "could not check whether named graphs hold triples that are not in the default graph, which is all "
+                "that was read; use --sparql-graph to read one named graph"
+            )
+            return "unverified"
+        if missing:
+            empty = "the default graph is empty and " if not read.graph else ""
+            read.warnings.append(
+                f"{empty}named graphs hold triples that are not in the default graph, so they were not read; "
+                "use --sparql-graph to read one named graph at a time"
+            )
+            return "partial"
+        read.warnings.append(
+            "the endpoint has named graphs whose triples are also in its default graph, which is read as one graph: "
+            "graph names are not kept (--sparql-graph reads one named graph)"
+        )
+        return None
+
     def fetch(self) -> tuple[Graph, SnapshotDeclaration]:
         """Page the store into a graph; raise :class:`AdapterError` on failure."""
         started = self._clock()
@@ -305,6 +334,11 @@ class SparqlAdapter:
                 "them in one response, if the endpoint returns that many at once"
             )
             completeness = _weaken(completeness, "unverified")
+        # After a failed page the endpoint is not asked for more.
+        if self._named_graph is None and read.stopped != "partial":
+            found = self._check_named_graphs(read)
+            if found is not None:
+                completeness = _weaken(completeness, found)
         return read.graph, self._declaration(read.graph, read.pages, completeness, read.warnings, started)
 
     def _declaration(
