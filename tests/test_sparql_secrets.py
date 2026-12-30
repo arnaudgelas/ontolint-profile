@@ -8,8 +8,10 @@ from __future__ import annotations
 import base64
 import http.client
 import json
+import logging
 import threading
 import traceback
+import warnings
 from collections.abc import Generator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,8 +19,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from rdflib import Literal, URIRef
+from rdflib.namespace import XSD
 
 from ontolint_profile.adapters import AdapterError, SparqlAdapter
+from ontolint_profile.adapters._secrets import quiet_response_parsing
 from ontolint_profile.cli import main
 from tests.conftest import Fake
 
@@ -177,13 +182,126 @@ def test_surrounding_whitespace_of_a_header_is_trimmed(fake: Fake, value: str) -
         {"X-Api-Key": "FAKE\0"},
         {"X-Api-Key": "FAKE\u2603"},
         {"Authorization: Bearer FAKE": "x"},
+        {"Authorization": b"Bearer FAKE\r\nX-Other: 1"},
+        {"Authorization": 1.5},
+        {"X-Api-Key": None},
+        {"X-Api-Key": ["FAKE"]},
+        {5: "FAKE"},
+        {"X-FAKE\u2603": "x"},
+        {"Bearer FAKE": "a\nb"},
     ],
 )
-def test_unsendable_header_is_refused_without_quoting_it(headers: dict[str, str]) -> None:
+def test_unsendable_header_is_refused_without_quoting_it(headers: dict[Any, Any]) -> None:
     with pytest.raises(ValueError, match="header") as caught:
         SparqlAdapter(endpoint="http://127.0.0.1:9/q", headers=headers)
     assert "FAKE" not in str(caught.value)
     assert caught.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    ("headers", "name", "sent"),
+    [
+        ({"X-Api-Key": b"tok\n"}, "x-api-key", "tok"),
+        ({"X-Api-Key": bytearray(b"tok")}, "x-api-key", "tok"),
+        ({"X-Api-Key": memoryview(b"tok")}, "x-api-key", "tok"),
+        ({"X-Api-Key": 5}, "x-api-key", "5"),
+        ({b"X-Api-Key": "tok"}, "x-api-key", "tok"),
+        ({b"Authorization": b"Bearer tok"}, "authorization", "Bearer tok"),
+    ],
+)
+def test_header_types_http_client_accepts(fake: Fake, headers: dict[Any, Any], name: str, sent: str) -> None:
+    SparqlAdapter(endpoint=fake.url.replace("http://", "http://u:pw@"), headers=headers).fetch()
+    received = fake.state.headers[0]
+    assert received[name] == sent
+    assert received["authorization"] == (sent if name == "authorization" else "Basic dTpwdw==")
+
+
+def test_header_name_with_a_space_is_still_accepted() -> None:
+    SparqlAdapter(endpoint="http://host/q", headers={"My Header": "tok"})  # http.client sends it
+
+
+# What a server or proxy can send back with status 200, and what rdflib logs or warns about while parsing it.
+_ECHOES = {
+    "meta refresh": ("text/html", '<meta content="0;url=/login?next=/q?apikey=FAKEKEY">'),
+    "form field": ("text/html", '<input value="Bearer FAKETOKEN">'),
+    "parses as Turtle": ("text/plain", "<rejected: Basic dTpGQUtFUFc=> ."),
+    "bad IRI in N-Triples": ("application/n-triples", "<http://a> <http://b> <http://x/ FAKEKEY> .\n"),
+    "bad integer": ("text/turtle", '<x:a> <x:b> "FAKEKEY"^^<http://www.w3.org/2001/XMLSchema#integer> .'),
+    "bad boolean": ("text/turtle", '<x:a> <x:b> "FAKEKEY"^^<http://www.w3.org/2001/XMLSchema#boolean> .'),
+    "bad HTML": ("text/turtle", '<x:a> <x:b> "<FAKEKEY"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#HTML> .'),
+    "bad XML": ("text/turtle", '<x:a> <x:b> "<FAKEKEY"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral> .'),
+}
+
+
+def _leaked(text: str) -> list[str]:
+    return [secret for secret in ("FAKEKEY", "FAKETOKEN", "dTpGQUtFUFc") if secret in text]
+
+
+@pytest.mark.parametrize("echo", _ECHOES)
+def test_parsing_an_echo_logs_and_warns_nothing(
+    echo: str, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    caplog.set_level(1)
+    caplog.set_level(1, logger="rdflib")
+    content_type, body = _ECHOES[echo]
+    with _server(200, headers={"Content-Type": content_type}, body=body.encode()) as host:
+        adapter = SparqlAdapter(endpoint=f"http://u:FAKEPW@{host}/q?apikey=FAKEKEY")
+        with warnings.catch_warnings(record=True) as warned:
+            warnings.simplefilter("always")
+            said = ""
+            try:
+                adapter.fetch()
+            except AdapterError as error:
+                said = str(error)
+    output = capsys.readouterr()
+    assert not _leaked(said + caplog.text + output.out + output.err + "".join(str(w.message) for w in warned))
+    assert not [record for record in caplog.records if record.name.startswith("rdflib")]
+
+
+@pytest.mark.parametrize("echo", _ECHOES)
+def test_cli_prints_no_echo(
+    tmp_path: Path,
+    echo: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("ONTOLINT_SPARQL_AUTHORIZATION", "Bearer FAKETOKEN")
+    content_type, body = _ECHOES[echo]
+    with _server(200, headers={"Content-Type": content_type}, body=body.encode()) as host:
+        main(_cli(tmp_path, f"http://{host}/q?apikey=FAKEKEY"))
+    output = capsys.readouterr()
+    assert not _leaked(caplog.text + output.err)
+    if output.out:  # a response that parses is data, and may appear in the report as such
+        assert "FAKETOKEN" not in output.out
+
+
+def test_rdflib_is_quiet_only_on_the_parsing_thread(caplog: pytest.LogCaptureFixture) -> None:
+    logger = logging.getLogger("rdflib.term")
+    level = logger.level
+    inside, done = threading.Event(), threading.Event()
+
+    def parse() -> None:
+        with quiet_response_parsing():
+            URIRef("http://x/ parsing thread")
+            inside.set()
+            done.wait(5)
+
+    thread = threading.Thread(target=parse)
+    thread.start()
+    try:
+        assert inside.wait(5)
+        URIRef("http://x/ other thread")
+        with pytest.warns(UserWarning, match="weird boolean"):
+            Literal("other-thread", datatype=XSD.boolean)
+    finally:
+        done.set()
+        thread.join()
+    URIRef("http://x/ afterwards")
+    assert "other thread" in caplog.text
+    assert "afterwards" in caplog.text
+    assert "parsing thread" not in caplog.text
+    assert logger.level == level
 
 
 def test_failed_request_keeps_no_secret_on_the_error() -> None:
