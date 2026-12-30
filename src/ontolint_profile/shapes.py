@@ -34,9 +34,9 @@ Semantics:
   dependency is negated (``sh:not``, ``sh:xone``, ``sh:qualifiedMaxCount``), that pass can turn into a failure that
   was never established. All results of that component of that shape are then dropped, also any that would have held
   anyway (the report does not tell them apart), and the shape is listed in ``skipped_constraints`` as
-  ``negated_unevaluated_shape``. A shape with a custom ``sh:target`` is also ``not_evaluable``, because which nodes it
-  selects is unknown, and so are the shapes it hands nodes to through ``sh:property``; the nodes its other targets
-  select are checked.
+  ``negated_unevaluated_shape``, whether or not there was a result to drop. A shape with a custom ``sh:target`` is
+  also ``not_evaluable``, because which nodes it selects is unknown, and so are the shapes it hands nodes to through
+  ``sh:property``; the nodes its other targets select are checked.
 * At graph level a node conforms only if every shape that targets it was checked in full. A node with a finding does
   not conform, however it was checked. The other nodes targeted by a shape that was not checked in full have no verdict:
   they are left out of the node counts and rates, and counted in ``unevaluated_node_count``.
@@ -528,41 +528,6 @@ def _left_to_chance(shapes: Graph, shape: Node, paths: list[Node], validators: s
     return len({frozenset((p, o) for p, o in shapes.predicate_objects(v) if p != SH.message) for v in validators}) > 1
 
 
-def _settled(shapes: Graph, shape_nodes: Iterable[Node]) -> Graph:
-    """The shapes graph for pyshacl, with one validator per role and one value per parameter where there are several.
-
-    Nothing is reported from a choice that matters (``_left_to_chance``), but pyshacl's pick still decides what a
-    negation around it reports. Making the pick here, by content, gives every run the same one.
-    """
-    out = _copy(shapes)
-    components = _custom_components(shapes)
-    for component, _, _ in components:
-        of_node, of_property = (set(shapes.objects(component, p)) for p in (SH.nodeValidator, SH.propertyValidator))
-        generic = set(shapes.objects(component, SH.validator)) - of_node - of_property
-        for predicate, validators in ((SH.nodeValidator, of_node), (SH.propertyValidator, of_property)):
-            for spare in _all_but_first(validators, partial(_canon, shapes)):
-                out.remove((component, predicate, spare))
-                out.remove((component, SH.validator, spare))  # or it would turn into a generic one
-        for spare in _all_but_first(generic, partial(_canon, shapes)):
-            out.remove((component, SH.validator, spare))
-    # a predicate of SHACL, RDF or RDFS also means something by itself, so its values are left alone
-    reserved = (str(SH), str(RDF), str(RDFS))
-    paths = {path for _, _, every in components for path in every if not str(path).startswith(reserved)}
-    for shape in shape_nodes:
-        bound: dict[str, list[tuple[Node, Node]]] = defaultdict(list)
-        for path in paths:
-            for value in shapes.objects(shape, path):
-                bound[_local_name(path)].append((path, value))
-        for pairs in bound.values():
-            for path, value in _all_but_first(pairs, lambda pair: (_canon(shapes, pair[1]), str(pair[0]))):
-                out.remove((shape, path, value))
-    return out
-
-
-def _all_but_first[T](items: Collection_[T], key: Callable[[T], Any]) -> list[T]:
-    return sorted(items, key=key)[1:] if len(items) > 1 else []
-
-
 def _called_functions(query: str, namespaces: dict[str, Any]) -> set[Node]:
     """The IRIs ``query`` calls as functions, read by rdflib's own parser."""
     called: set[Node] = set()
@@ -719,6 +684,15 @@ class _Coverage:
             for component, ref, polarity in deps
             if self._unsound_failure(ref, polarity)
         }
+
+    @property
+    def negating(self) -> set[Node]:
+        """Shapes with a component whose failures cannot be trusted, whether or not there was one to drop.
+
+        Read from the shapes graph, not from the results: where pyshacl picks a validator or a value, which results
+        there are changes from run to run. ``sh:property`` is left out because it has no results of its own.
+        """
+        return {shape for shape, component in self._negated if component != SH.PropertyConstraintComponent}
 
     def _propagate(self) -> None:
         referrers: dict[Node, list[tuple[Node, str]]] = defaultdict(list)
@@ -1008,7 +982,7 @@ def _run_pyshacl(data: Graph, shapes: Graph) -> tuple[Graph | None, str | None]:
             warnings.simplefilter("ignore", ShapeRecursionWarning)
             report = validate(
                 _copy(data),
-                shacl_graph=shapes,
+                shacl_graph=_copy(shapes),
                 inference="none",
                 inplace=False,
                 advanced=False,
@@ -1233,13 +1207,12 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     selected = own if validated is data else {s: _own_targets(shapes, validated, Graph(), s) for s in shape_nodes}
     values = _ValueNodes(shapes, validated)
     targets = _all_targets(shapes, own, states, excluded | broken, values)
-    report, error = (None, mix_error) if mix_error else _run_pyshacl(validated, _settled(shapes, shape_nodes))
+    report, error = (None, mix_error) if mix_error else _run_pyshacl(validated, shapes)
 
     results: list[dict[str, Any]] = []
     if report is not None:
         results = _read_results(report, label, _Labels(report))
     coverage = _Coverage(shapes, states)
-    dropped = {r["_source"] for r in results if coverage.negated(r)}
     results = [r for r in results if not coverage.negated(r) and not coverage.made_up(r)]
 
     run = {s for s in shape_nodes - excluded - broken if states[s] == "on"}
@@ -1253,7 +1226,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     unchecked = targeted - checked
 
     skipped = _skipped(shapes, shape_nodes - excluded, states, coverage, label)
-    skipped += [{"shape": label(s), "construct": "negated_unevaluated_shape"} for s in dropped]
+    skipped += [{"shape": label(s), "construct": "negated_unevaluated_shape"} for s in coverage.negating - excluded]
     custom = {s for s in shape_nodes - excluded for p in _UNEVALUABLE_TARGETS if (s, p, None) in shapes}
     unevaluable = coverage.partial | broken | custom | _handed_on(shapes, coverage.recursive | custom, run)
 
