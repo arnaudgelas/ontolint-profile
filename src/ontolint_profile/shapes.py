@@ -18,13 +18,24 @@ Semantics:
   4.7.2): the parent's focus nodes when the parent is a node shape, its value nodes (the values of its ``sh:path``)
   when the parent is a property shape. A shape's ``target_node_count`` counts all of these.
 * Status: ``observed_valid`` / ``observed_invalid`` need at least one target. A shape
-  with zero targets is ``not_observed`` (never "conforming"). Shapes using SPARQL,
-  custom targets, rules or JavaScript, or any shape when pyshacl raises, are
-  ``not_evaluable``.
+  with zero targets is ``not_observed`` (never "conforming").
+* ``sh:sparql`` constraints (SHACL-SPARQL, section 5) are run by pyshacl, so their shapes are evaluated like any other.
+  The SPARQL in a shapes graph is executed on the data.
+* ``not_evaluable``: the shape was not fully checked. pyshacl is run without the Advanced Features and JavaScript, so
+  it ignores ``sh:js``, ``sh:rule`` and ``sh:expression``; it backs out of recursive shapes after a few levels; and it
+  skips a shape with an ill-formed ``sh:deactivated``. It treats all of these as conforming. A shape that depends on
+  such a shape (``sh:property``, ``sh:node``, ``sh:not``, ...) is not fully checked either. Where the dependency is
+  negated (``sh:not``, ``sh:xone``, ``sh:qualifiedMaxCount``), that pass turns into a failure that was never
+  established: those results are dropped, and listed in ``skipped_constraints`` as ``negated_unevaluated_shape``.
+  A shape with a custom ``sh:target`` is also ``not_evaluable``, because which nodes it selects is unknown; the nodes
+  its other targets select are checked.
+* Graph-level node counts and rates are over the targets of the fully checked shapes. Nodes targeted only by shapes
+  that are not fully checked are counted apart, in ``unevaluated_node_count``. Results found by such a shape still
+  count as results.
 * When validation yields no report (pyshacl raises, or returns no report graph), everything read from the report is
   ``None``: counts, rates, distributions, ``violations`` and ``violations_truncated`` (never 0, ``[]`` or ``False``,
-  which would say that a report was read). Excluded shapes keep their zeros. Target and shape counts are discovered
-  here, without pyshacl, and stay: they are not a count of validated nodes.
+  which would say that a report was read), and ``unevaluated_node_count`` with it. Excluded shapes keep their zeros.
+  Target and shape counts are discovered here, without pyshacl, and stay: they are not a count of validated nodes.
 * Violations are attributed to ``sh:sourceShape``, and to a shape above it (through ``sh:property``) only for the
   focus nodes that shape hands down: a property shape shared by several shapes does not make all of them fail. pyshacl
   reports one copy of a result for each way a focus node is reached, so an ancestor gets the copies of its own
@@ -83,7 +94,7 @@ MAX_VIOLATIONS = 100
 _RECURSION_PASSES = 6  # pyshacl backs out of a recursive shape before this many levels
 _SEVERITIES = ("Info", "Violation", "Warning")
 _TARGET_PREDS = (SH.targetClass, SH.targetNode, SH.targetSubjectsOf, SH.targetObjectsOf)
-_UNEVALUABLE_PREDS = (SH.sparql, SH.target, SH.rule, SH.js)
+_UNRUN_PREDS = (SH.js, SH.rule, SH.expression)  # constraints pyshacl ignores as it is run here
 _UNEVALUABLE_TARGETS = (SH.target,)
 _MISSING = frozenset({"MinCountConstraintComponent", "QualifiedMinCountConstraintComponent"})
 _EXCESS = frozenset({"MaxCountConstraintComponent", "QualifiedMaxCountConstraintComponent"})
@@ -402,6 +413,90 @@ def _not_run(shapes: Graph, states: dict[Node, str]) -> tuple[set[Node], set[Nod
     return dead_from("off") - broken, broken
 
 
+# How the verdict of a shape depends on a shape it references: a failure there is a failure here (SAME), a pass there is
+# a failure here (FLIP), or either (BOTH).
+_SAME, _FLIP, _BOTH = "same", "flip", "both"
+
+
+def _dependencies(shapes: Graph, shape: Node) -> list[tuple[str, Node, str]]:
+    """(constraint component that reports it, referenced shape, polarity) for each reference of ``shape``."""
+    out = [("PropertyConstraintComponent", t, _SAME) for t in shapes.objects(shape, SH.property)]
+    out += [("NodeConstraintComponent", t, _SAME) for t in shapes.objects(shape, SH.node)]
+    out += [("NotConstraintComponent", t, _FLIP) for t in shapes.objects(shape, SH["not"])]
+    for predicate, component, polarity in (
+        (SH["and"], "AndConstraintComponent", _SAME),
+        (SH["or"], "OrConstraintComponent", _SAME),
+        (SH.xone, "XoneConstraintComponent", _BOTH),
+    ):
+        out += [
+            (component, t, polarity) for head in shapes.objects(shape, predicate) for t in _list_members(shapes, head)
+        ]
+    return out + _qualified_dependencies(shapes, shape)
+
+
+def _qualified_dependencies(shapes: Graph, shape: Node) -> list[tuple[str, Node, str]]:
+    values = set(shapes.objects(shape, SH.qualifiedValueShape))
+    if not values:
+        return []
+    siblings: set[Node] = set()
+    if any(getattr(v, "value", None) for v in shapes.objects(shape, SH.qualifiedValueShapesDisjoint)):
+        for parent in shapes.subjects(SH.property, shape):
+            for sibling in shapes.objects(parent, SH.property):
+                if sibling != shape:
+                    siblings.update(shapes.objects(sibling, SH.qualifiedValueShape))
+    out: list[tuple[str, Node, str]] = []
+    # a value that conforms to a disjoint sibling is not counted, so the sibling works against the count
+    for parameter, component, of_value, of_sibling in (
+        (SH.qualifiedMinCount, "QualifiedMinCountConstraintComponent", _SAME, _FLIP),
+        (SH.qualifiedMaxCount, "QualifiedMaxCountConstraintComponent", _FLIP, _SAME),
+    ):
+        if (shape, parameter, None) in shapes:
+            out += [(component, t, of_value) for t in values]
+            out += [(component, t, of_sibling) for t in siblings]
+    return out
+
+
+class _Coverage:
+    """Which active shapes pyshacl does not fully check (see the module docstring)."""
+
+    def __init__(self, shapes: Graph, states: dict[Node, str]) -> None:
+        active = {s for s, state in states.items() if state != "off"}
+        self._deps = {
+            s: [d for d in _dependencies(shapes, s) if d[1] in active] if states[s] == "on" else [] for s in active
+        }
+        refs = _references(shapes, set(states))
+        on = {s for s, state in states.items() if state == "on"}
+        self.recursive = {s for s in on if s in _reach(refs, refs[s], lambda n: n in on)}
+        # may_pass: a node can conform only because something was not run. may_fail: it can fail only because of that.
+        self.may_pass = {s for s in active if states[s] == "invalid" or s in self.recursive}
+        self.may_pass |= {s for s in active for p in _UNRUN_PREDS if (s, p, None) in shapes}
+        self.may_fail: set[Node] = set()
+        changed = True
+        while changed:
+            before = len(self.may_pass) + len(self.may_fail)
+            for shape, deps in self._deps.items():
+                for _, ref, polarity in deps:
+                    if self._unsound_pass(ref, polarity):
+                        self.may_pass.add(shape)
+                    if self._unsound_failure(ref, polarity):
+                        self.may_fail.add(shape)
+            changed = len(self.may_pass) + len(self.may_fail) != before
+        self.partial = self.may_pass | self.may_fail
+
+    def _unsound_pass(self, ref: Node, polarity: str) -> bool:
+        return (polarity != _FLIP and ref in self.may_pass) or (polarity != _SAME and ref in self.may_fail)
+
+    def _unsound_failure(self, ref: Node, polarity: str) -> bool:
+        return (polarity != _FLIP and ref in self.may_fail) or (polarity != _SAME and ref in self.may_pass)
+
+    def unfounded(self, result: dict[str, Any]) -> bool:
+        """Whether the result is a failure only because something was taken to conform without being run."""
+        return any(
+            component == result["component"] and self._unsound_failure(ref, polarity)
+            for component, ref, polarity in self._deps.get(result["_source"], ())
+        )
+
+
 def _declares_target(shapes: Graph, shape: Node) -> bool:
     """Whether the shape names a target itself (whether or not any data node matches it)."""
     if any((shape, p, None) in shapes for p in (*_TARGET_PREDS, *_UNEVALUABLE_TARGETS)):
@@ -652,6 +747,7 @@ def _empty_graph_summary() -> dict[str, Any]:
         "shapes_with_targets": 0,
         "shape_coverage_rate": None,
         "target_node_count": 0,
+        "unevaluated_node_count": 0,
         "conforming_node_count": 0,
         "violation_result_count": 0,
         "violating_node_count": 0,
@@ -720,18 +816,21 @@ def _shape_entry(  # noqa: PLR0913
         status = "observed_valid"
     evaluated = status not in ("not_evaluable", "not_applicable", "excluded_by_scope")
     failed = failed and not excluded
+    # Not fully checked: results that were found are facts, but finding none says nothing, and no node count is known.
+    unknown = failed or status == "not_evaluable"
+    silent = failed or (unknown and not results)
     return {
         "kind": kind,
         "nested": nested,
         "deactivated": deactivated,
         "target_node_count": len(targets),
         "conforming_node_count": len(targets) - len(violating) if evaluated else None,
-        "violation_result_count": None if failed else len(results),
+        "violation_result_count": None if silent else len(results),
         "violating_node_count": len(violating) if evaluated else None,
         "violation_rate": len(violating) / len(targets) if targets and evaluated else None,
-        "severity_distribution": None if failed else {s: sev.get(s, 0) for s in _SEVERITIES},
+        "severity_distribution": None if silent else {s: sev.get(s, 0) for s in _SEVERITIES},
         "status": status,
-        **_bucket_stats(results, targets, evaluated=evaluated, failed=failed),
+        **_bucket_stats(results, targets, evaluated=evaluated, failed=unknown),
     }
 
 
@@ -791,21 +890,28 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     results: list[dict[str, Any]] = []
     if report is not None:
         results = _read_results(report, label, _Labels(report))
+    coverage = _Coverage(shapes, states)
+    dropped = {r["_source"] for r in results if coverage.unfounded(r)}
+    results = [r for r in results if not coverage.unfounded(r)]
+
     run = {s for s in shape_nodes - excluded - broken if states[s] == "on"}
-    # graph-level nodes are the declared targets; value nodes handed down a property path are not added to them
-    all_targets: set[Node] = set[Node]().union(*(own[s] for s in shape_nodes - excluded - broken))
-    by_shape, at_graph = _attribute(_Routes(shapes, run, selected, values), results, excluded | broken, all_targets)
+    # graph-level nodes are the declared targets of the shapes checked in full; value nodes are not added to them
+    checked: set[Node] = set[Node]().union(*(own[s] for s in run - coverage.partial))
+    unchecked: set[Node] = set[Node]().union(*(own[s] for s in (run & coverage.partial) | broken)) - checked
+    by_shape, at_graph = _attribute(_Routes(shapes, run, selected, values), results, excluded | broken, checked)
 
     skipped: list[dict[str, str]] = []
-    unevaluable: set[str] = set()
+    unevaluable = coverage.partial | broken
     for s in shape_nodes - excluded:
-        for p in _UNEVALUABLE_PREDS:
+        for p in (*_UNRUN_PREDS, *_UNEVALUABLE_TARGETS):
             if (s, p, None) in shapes:
                 skipped.append({"shape": label(s), "construct": _component(p)})
-                unevaluable.add(label(s))
+                unevaluable.add(s)
         if states[s] == "invalid":
             skipped.append({"shape": label(s), "construct": _component(SH.deactivated)})
-    unevaluable.update(label(s) for s in broken)
+        if s in coverage.recursive:
+            skipped.append({"shape": label(s), "construct": "recursion"})
+    skipped += [{"shape": label(s), "construct": "negated_unevaluated_shape"} for s in dropped]
 
     nested = _nested(shapes, shape_nodes, excluded) - excluded
     entries = {
@@ -816,14 +922,15 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
             nested=s in nested,
             deactivated=s in deactivated,
             excluded=s in excluded,
-            unevaluable=label(s) in unevaluable,
+            unevaluable=s in unevaluable,
             failed=error is not None,
         )
         for s in shape_nodes
     }
     ordered = dict(sorted(entries.items()))
     graph_summary = {
-        **_graph_summary(ordered, at_graph, all_targets, failed=error is not None),
+        **_graph_summary(ordered, at_graph, checked, failed=error is not None),
+        "unevaluated_node_count": None if error is not None else len(unchecked),
         "skipped_constraints": sorted(skipped, key=lambda d: (d["shape"], d["construct"])),
     }
 

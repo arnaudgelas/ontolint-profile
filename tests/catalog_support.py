@@ -66,6 +66,7 @@ e:PersonShape a sh:NodeShape ; sh:targetClass e:Person ;
     sh:property [ sh:path e:age ; sh:datatype xsd:integer ] .
 e:GhostShape a sh:NodeShape ; sh:targetClass e:Nope ; sh:property [ sh:path e:name ; sh:minCount 1 ] .
 e:SparqlShape a sh:NodeShape ; sh:targetClass e:Org ; sh:sparql [ sh:select "SELECT $this WHERE { }" ] .
+e:ScriptShape a sh:NodeShape ; sh:targetClass e:Org ; sh:js [ sh:jsFunctionName "f" ] .
 """
 )
 MANIFEST = {

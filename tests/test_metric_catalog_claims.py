@@ -154,19 +154,21 @@ def _shapes(tmp: Path, shapes: str, data: str) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("constraint", ['sh:js [ sh:jsFunctionName "f" ]', "sh:rule [ a sh:TripleRule ]"])
-def test_a_node_of_a_shape_that_is_never_run_still_counts_as_conforming(tmp_path: Path, constraint: str) -> None:
+def test_a_node_of_a_shape_that_is_never_run_does_not_count_as_conforming(tmp_path: Path, constraint: str) -> None:
     out = _shapes(tmp_path, f"e:S a sh:NodeShape ; sh:targetClass e:C ; {constraint} .", "e:a a e:C .")
     assert out["shapes"]["https://e.test/S"]["status"] == "not_evaluable"
-    assert (out["graph"]["target_node_count"], out["graph"]["conforming_node_count"]) == (1, 1)
+    graph = out["graph"]
+    assert (graph["target_node_count"], graph["conforming_node_count"], graph["violation_rate"]) == (0, 0, None)
+    assert graph["unevaluated_node_count"] == 1
 
 
-def test_the_results_of_a_sparql_shape_are_counted_although_it_is_not_evaluable(tmp_path: Path) -> None:
+def test_a_sparql_shape_is_evaluated(tmp_path: Path) -> None:
     out = _shapes(
         tmp_path,
         'e:S a sh:NodeShape ; sh:targetClass e:C ; sh:sparql [ sh:select "SELECT $this WHERE { $this a ?c }" ] .',
         "e:a a e:C .",
     )
-    assert out["shapes"]["https://e.test/S"]["status"] == "not_evaluable"
+    assert out["shapes"]["https://e.test/S"]["status"] == "observed_invalid"
     assert (out["graph"]["violating_node_count"], out["graph"]["violation_result_count"]) == (1, 1)
 
 
