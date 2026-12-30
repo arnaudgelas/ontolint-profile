@@ -41,12 +41,15 @@ Only the [latest release](https://pypi.org/project/ontolint-profile/) receives s
 
 ## Using ontolint-profile safely
 
-**Only profile input you trust.** The ontology, the data, the SHACL shapes and the pipeline manifest are read by this
-project and by third-party RDF and SHACL libraries, which were not all designed for hostile input. SHACL shapes can
-carry queries that the validator runs: treat a shapes file like code, and read one you did not write before using it.
+**Use only input you trust.** This includes the ontology, the data, the SHACL shapes, the pipeline manifest,
+responses from a SPARQL endpoint and the saved profiles that `diff` and `regression` read. The third-party RDF and
+SHACL libraries were not all designed for hostile input. SHACL shapes can carry queries that the validator runs:
+treat a shapes file like code, and read one you did not write before using it.
 
-If you have to profile input you do not trust, run the profiler in an isolated environment, such as a container, with
-no network access, no credentials, and no files other than the inputs and the output directory.
+If you have to use input you do not trust, run in an isolated environment, such as a container. Set memory, CPU and
+elapsed time limits. Make only the inputs and the output directory available. For local runs, give the profiler
+no network access and no credentials. With `--sparql`, allow connections only to the endpoint and provide only the
+credentials it needs.
 
 **Treat reports like the data they describe.** A report can contain values, IRIs and file paths taken from your input,
 including in samples of findings. Check it before you share it.
@@ -54,8 +57,8 @@ including in samples of findings. Check it before you share it.
 **Live endpoints (`--sparql`).**
 
 - Use `https`: credentials sent over `http` can be read on the way.
-- Pass credentials in the `ONTOLINT_SPARQL_AUTHORIZATION` environment variable rather than in the URL, where shell
-  history and process lists can show them.
+- Set `ONTOLINT_SPARQL_AUTHORIZATION` to the full value of the `Authorization` header, for example `Bearer <token>`.
+  Keep credentials out of the URL, where shell history and process lists can show them.
 - Use a read-only account. The profiler only needs to query.
 
 ## What counts as a vulnerability
@@ -66,7 +69,12 @@ In scope, for this package and its release pipeline:
   for;
 - disclosing credentials, or data to anyone the person did not send it to;
 - a small crafted input that uses time or memory far out of proportion to its size;
-- a way to publish a release, or change its contents, without the maintainer's approval.
+- unauthorized publication of a release or changes to its contents.
+
+The resource use described in [#171](https://github.com/arnaudgelas/ontolint-profile/issues/171),
+[#172](https://github.com/arnaudgelas/ontolint-profile/issues/172) and
+[#179](https://github.com/arnaudgelas/ontolint-profile/issues/179) is already public. Report new suspected
+vulnerabilities privately.
 
 Not security vulnerabilities, so please open an ordinary
 [issue](https://github.com/arnaudgelas/ontolint-profile/issues):
