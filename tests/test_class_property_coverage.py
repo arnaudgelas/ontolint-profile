@@ -13,6 +13,7 @@ from ontolint_profile import population, profile_files, profile_population
 from ontolint_profile import shapes as shapes_module
 from ontolint_profile._population_extras import DeclaredProperties
 from ontolint_profile.cli import main
+from ontolint_profile.exclusions import Exclusions
 from ontolint_profile.population import ProfileOptions
 from ontolint_profile.provenance import profile_named_graphs
 
@@ -260,6 +261,19 @@ def test_predicates_per_entity_says_when_a_class_has_no_row(limit: int, truncate
     assert _breadth(data, distribution_limit=limit)["truncated"] is truncated
 
 
+@pytest.mark.parametrize("root", ["owl:Thing", "ex:Root"])
+def test_nothing_the_model_keeps_grows_with_the_classes_asked_about(root: str) -> None:
+    """A union per class of all it inherits held classes x properties entries while the named graphs were profiled."""
+    classes = "".join(f"ex:C{i} rdfs:subClassOf ex:Root . " for i in range(20))
+    ontology = _ttl(classes + "".join(f"ex:p{i} rdfs:domain {root} . " for i in range(20)))
+    model = population.declared_model(ontology, ProfileOptions(), Exclusions(), None)
+    for i in range(20):
+        assert len(model.candidates([EX[f"C{i}"]])) == 20
+        assert model.named(EX[f"C{i}"], {EX.p0, EX.other}) == {EX.p0}
+    kept = model._offered  # pyright: ignore[reportPrivateUsage]  # the only thing filled after construction
+    assert sum(map(len, kept.values())) == 20
+
+
 def test_the_three_class_sections_list_the_same_classes() -> None:
     data = _graph(*((EX[f"s{i}"], RDF.type, EX[f"C{i % 4}"]) for i in range(11)))
     graph = _profile(data, distribution_limit=3)["graph"]
@@ -391,10 +405,10 @@ def test_only_the_pairs_listed_are_visited(monkeypatch: pytest.MonkeyPatch) -> N
     asked = 0
     real = DeclaredProperties.declared
 
-    def counting(self: DeclaredProperties, cls: URIRef, prop: URIRef) -> bool | None:
+    def counting(self: DeclaredProperties, prop: URIRef, named: set[URIRef]) -> bool | None:
         nonlocal asked
         asked += 1
-        return real(self, cls, prop)
+        return real(self, prop, named)
 
     monkeypatch.setattr(DeclaredProperties, "declared", counting)
     data = _graph(

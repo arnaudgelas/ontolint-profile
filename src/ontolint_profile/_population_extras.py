@@ -505,30 +505,41 @@ class DeclaredProperties:
             self._by_class[cls] |= props
         self._listable = listable
         self._imports_unresolved = imports_unresolved
-        self._cache: dict[URIRef, set[URIRef]] = {}
         self._offered: dict[URIRef, set[URIRef]] = {}
 
-    def named(self, cls: URIRef) -> set[URIRef]:
-        """Every property the model declares for a class, listable or not."""
-        found = self._cache.get(cls)
-        if found is None:
-            classes = {cls, OWL.Thing, RDFS.Resource} | self._ancestors.get(cls, frozenset())
-            found = self._cache[cls] = set(chain.from_iterable(self._by_class.get(c, ()) for c in classes))
+    # Nothing is kept per class a caller asks about: a set of everything each class inherits grows with classes times
+    # properties (``owl:Thing`` and root classes reach all of them), for as long as the named graphs are profiled.
+
+    def _sources(self, cls: URIRef) -> Iterable[URIRef]:
+        """The classes whose declarations hold for ``cls``."""
+        return chain((cls, OWL.Thing, RDFS.Resource), self._ancestors.get(cls, frozenset()))
+
+    def named(self, cls: URIRef, among: set[URIRef]) -> set[URIRef]:
+        """Which of ``among`` the model declares for a class, listable or not."""
+        found: set[URIRef] = set()
+        for source in self._sources(cls):
+            props = self._by_class.get(source)
+            if props:
+                found |= props & among
         return found
 
-    def candidates(self, cls: URIRef) -> set[URIRef]:
-        """Declared properties of a class that may be listed even when no instance has them."""
-        found = self._offered.get(cls)
-        if found is None:  # kept, so that the profiles of many named graphs filter each class once
-            found = self._offered[cls] = {prop for prop in self.named(cls) if self._listable(prop)}
+    def candidates(self, classes: Iterable[URIRef]) -> set[URIRef]:
+        """Declared properties of any of the classes that may be listed even when no instance has them."""
+        found: set[URIRef] = set()
+        for source in set(chain.from_iterable(map(self._sources, classes))) & self._by_class.keys():
+            offered = self._offered.get(source)
+            if offered is None:  # per declaring class, so no larger than the model itself
+                offered = self._offered[source] = {prop for prop in self._by_class[source] if self._listable(prop)}
+            found |= offered
         return found
 
-    def declared(self, cls: URIRef, prop: URIRef) -> bool | None:
-        """``None`` for an unmatched pair whose property has an anonymous domain, or no domain and unresolved imports.
+    def declared(self, prop: URIRef, named: set[URIRef]) -> bool | None:
+        """``declared`` of a (class, property) pair, ``named`` being what :meth:`named` found for the class.
 
+        ``None`` for an unmatched pair whose property has an anonymous domain, or no domain and unresolved imports.
         ``False`` is about what was provided: an unresolved import could still declare the pair.
         """
-        if prop in self.named(cls):
+        if prop in named:
             return True
         if prop in self._unreadable or (self._imports_unresolved and prop not in self._domains):
             return None
@@ -557,7 +568,7 @@ def class_property_coverage(
     holders: Counter[URIRef] = Counter()
     for node in set(chain.from_iterable(group for _, group in rows)):
         holders.update(used[node])
-    candidates = set(holders).union(*(model.candidates(cls) for cls, _ in rows))
+    candidates = set(holders) | model.candidates(cls for cls, _ in rows)
     columns = sorted(candidates, key=lambda prop: (-holders[prop], str(prop)))[:limit]
     column_order = {prop: index for index, prop in enumerate(columns)}
     wanted = set(columns)
@@ -567,7 +578,8 @@ def class_property_coverage(
         having: Counter[URIRef] = Counter()
         for node in group:
             having.update(used[node] & wanted)
-        for prop in sorted(having.keys() | (model.named(cls) & wanted), key=column_order.__getitem__):
+        named = model.named(cls, wanted)
+        for prop in sorted(having.keys() | named, key=column_order.__getitem__):
             pairs.append(
                 {
                     "class": str(cls),
@@ -575,7 +587,7 @@ def class_property_coverage(
                     "entities_with": having[prop],
                     "entities_total": len(group),
                     "rate": ratio(having[prop], len(group)),
-                    "declared": model.declared(cls, prop),
+                    "declared": model.declared(prop, named),
                 }
             )
     return {
