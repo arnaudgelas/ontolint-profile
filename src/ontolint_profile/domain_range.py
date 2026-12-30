@@ -27,7 +27,8 @@ Semantics:
 * A range the ontology declares ``a rdfs:Datatype`` (or ``owl:DataRange``) is satisfied by a literal of exactly that
   datatype. Its definition is not interpreted (``_definitions``): where it has one, a literal outside a built-in
   datatype it is restricted from, equivalent to or (``rdfs:subClassOf``) a subset of is ``incompatible`` and any other
-  well-formed literal of another datatype is ``not_evaluable``; without one it is ``incompatible``.
+  well-formed literal of another datatype is ``not_evaluable``; without one a literal of a known datatype is
+  ``incompatible`` (an unknown datatype: see below).
 * A datatype is unknown here when it is neither an XSD built-in nor an RDF or OWL datatype named above (a mistyped
   ``xsd:Integer`` is unknown too). Nothing is known about the value of its literal: it is ``compatible`` with its own
   datatype (by name, the text unchecked), ``rdfs:Literal`` and ``rdfs:Resource``, ``incompatible`` with a class, with
