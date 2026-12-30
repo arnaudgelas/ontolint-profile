@@ -191,10 +191,11 @@ def test_a_recursive_shape_keeps_the_results_it_finds() -> None:
         "ex:a ex:ok 1 ; ex:next ex:b . ex:b ex:ok 1 ; ex:next ex:c .",
     )
     assert "error" not in r
-    # not checked in full, so no node numbers (#75); the result is still attributed to the shape that led there
+    # not checked in full, so no per-shape node numbers (#75); the result is still attributed to the shape that led
+    # there, and the node it condemns counts as violating
     assert (shape(r, "A")["status"], shape(r, "A")["violation_result_count"]) == ("not_evaluable", 1)
-    assert numbers(r["graph"]) == (0, 1, 0)
-    assert r["graph"]["unevaluated_node_count"] == 1
+    assert numbers(r["graph"]) == (1, 1, 1)
+    assert r["graph"]["unevaluated_node_count"] == 0
 
 
 def test_value_nodes_come_from_the_graph_pyshacl_validates() -> None:
