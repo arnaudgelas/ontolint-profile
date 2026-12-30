@@ -455,18 +455,21 @@ Snapshot description and semantic profiling, as in the phase list above. `contex
 
 - `--sparql ENDPOINT` fetches a SPARQL 1.1 endpoint into a local snapshot that the same profiler reads. GraphDB and RDF4J repositories are plain SPARQL endpoints. Neo4j and other non-SPARQL stores are intentionally not bundled and plug in by implementing `SnapshotAdapter.fetch()`.
 - The fetch is declared in `context.snapshot`: pagination, consistency (`none_guaranteed` for paged reads of a mutable store), inference as declared by the caller (`unknown` by default), timeout, sampling, completeness (`complete`, `partial`, `sampled`, `truncated` or `unverified`), named graph, and start and end time. A live source has no byte digest.
-- A failed page raises an error; the triples fetched before it are returned only with `--sparql-allow-partial` and are labelled `partial`.
+- A failed page raises an error; the triples fetched before it are returned only with `--sparql-allow-partial` and are labelled `partial`. There is one exception: once a page has come back shorter than asked for, the data may have ended there, so a later failure keeps what was read, without the option, and the warnings say the end was not confirmed (`partial` if the count shows triples missing, else `unverified`).
+- `--sparql-max-pages` bounds the pages of data. When the data may all have fitted in them, one more request for a single row is sent to see whether anything is left, and `pages_fetched` counts it.
 - A live profile is `complete` only when the fetch can show it read the whole source. Otherwise `context.snapshot.warnings` says why (`--format text` prints them):
 
   | `completeness` | Meaning |
   |---|---|
-  | `complete` | Paging reached an empty page, the number of triples read equals the store's own count of distinct triples, any blank nodes arrived in one page, and, without `--sparql-graph`, no triple of a named graph is missing from the default graph. |
+  | `complete` | Paging reached an empty page, the number of triples read equals the store's own count of distinct triples (after the last page too), any blank nodes arrived in one page, and, without `--sparql-graph`, no triple of a named graph is missing from the default graph. |
   | `partial` | Part of the source is known to be unread: a page failed (`--sparql-allow-partial`), fewer triples arrived than the store counts, or named graphs hold triples that the default graph does not. |
   | `sampled` | `--sparql-limit` stopped the read. |
   | `truncated` | `--sparql-max-pages` stopped the read. |
   | `unverified` | Nothing shows either: the store did not answer a check, blank nodes arrived in several pages, more triples arrived than it counts, paging repeated itself, or the last empty page could not be fetched. |
 
-  Besides the pages, the fetch sends a count of the distinct triples and, without `--sparql-graph`, one or two checks for named graphs. Each is bounded by `--sparql-timeout`; on a large store raise it if a check times out. All this assumes the store is not written to during the read.
+  Besides the pages, the fetch sends a count of the distinct triples (twice when the data took several pages), one request far past the data if a page looks repeated, and, without `--sparql-graph` and unless the read was cut short, one or two checks for named graphs. Each is bounded by `--sparql-timeout`; on a large store raise it if a check times out.
+
+  `complete` does not mean the read was a consistent snapshot. Writes between pages can make it miss or repeat triples. The second count shows a change in the number of triples, but as many deletions as insertions go unnoticed. See `consistency`.
 - Pages are read with `SELECT DISTINCT` inside `CONSTRUCT`, so that `LIMIT` and `OFFSET` count triples. A page shorter than `--sparql-page-size` does not end the read, because stores cap results; only an empty page does.
 - `--sparql` reads the default graph, or the one graph of `--sparql-graph`. Where the default graph is the union of the named graphs (RDF4J, GraphDB), they are profiled as one graph without their names (`named_graph_scope` is `single_graph`), and a warning says so. Where it is separate (Fuseki by default), their triples are not read and the profile is `partial`.
 - The user name and password of the endpoint URL are percent-decoded and sent as a Basic header. Write `@`, `/`, `?`, `#` and `%` in them as `%40`, `%2F`, `%3F`, `%23` and `%25`. Where an unencoded one could have cut the password short (a literal `@` after the host, together with a port or credentials before it, for example), the URL is refused; write an `@` in the path or query string of such a URL as `%40`. A user name without a password that holds an unencoded `/` cannot be told from a path: encode it.

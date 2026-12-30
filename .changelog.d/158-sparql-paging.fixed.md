@@ -6,3 +6,5 @@
   - `completeness` has a new value, `unverified`, for a read that nothing shows to be whole, for example when the
     store does not answer the count. `diff` refuses to compare it with a `complete` profile.
   - A read that now reaches all the data gives larger numbers than before.
+  - A request that fails after a page came back short keeps the triples read and warns, instead of raising.
+  - `--sparql-max-pages` may be followed by one request for a single row, to see whether anything is left.
