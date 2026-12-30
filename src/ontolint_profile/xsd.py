@@ -240,6 +240,37 @@ def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
     return pattern.fullmatch(str(lit).strip(" \t\n\r")) is None
 
 
+def _number_pattern(datatype: str, *, exact: bool) -> re.Pattern[str] | None:
+    """The lexical space of a numeric datatype; ``None`` for any other."""
+    if datatype in _FLOAT_TYPES:
+        return _FLOAT_LEXICAL if exact else _FLOAT_LEXICAL_NORMALIZED
+    if not derives_from(datatype, _DECIMAL):
+        return None
+    return _INTEGER_LEXICAL if derives_from(datatype, _INTEGER) else _DECIMAL_LEXICAL
+
+
+def is_lexical_form(text: str, datatype: str, *, exact: bool) -> bool:
+    """Whether ``text`` is in the lexical space of the XSD datatype ``datatype``; true where no rule is checked here.
+
+    For a text whose literal carries another datatype. No literal is built, because rdflib logs or warns when it cannot
+    convert one. ``exact`` is as for :func:`is_ill_typed`.
+    """
+    if (valid := lexical_validity(datatype, text, exact=exact)) is not None:
+        return valid
+    collapsed = text.strip(" \t\n\r")
+    if datatype == _BOOLEAN:
+        return collapsed in _BOOLEAN_LEXICAL
+    if (pattern := _number_pattern(datatype, exact=exact)) is None:
+        return True
+    if pattern.fullmatch(collapsed) is None:
+        return False
+    if datatype not in INT_BOUNDS:
+        return True
+    low, high = INT_BOUNDS[datatype]
+    value = Decimal(collapsed)  # int() refuses thousands of digits
+    return (low is None or value >= low) and (high is None or value <= high)
+
+
 def _integral_value(lit: Literal) -> int | None:
     value = lit.value
     if isinstance(value, bool):
