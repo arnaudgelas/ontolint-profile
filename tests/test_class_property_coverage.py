@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from rdflib import RDF, XSD, BNode, Dataset, Graph, Literal, Namespace, URIRef
 
-from ontolint_profile import population, profile_population
+from ontolint_profile import population, profile_files, profile_population
 from ontolint_profile._population_extras import DeclaredProperties
 from ontolint_profile.cli import main
 from ontolint_profile.population import ProfileOptions
@@ -367,3 +367,18 @@ def test_only_the_pairs_listed_are_visited(monkeypatch: pytest.MonkeyPatch) -> N
     section = _coverage(data, Graph(), distribution_limit=1000)
     assert len(section["properties"]) == 50
     assert asked == len(section["pairs"]) == 50
+
+
+@pytest.mark.filterwarnings("ignore:Serializing weird numerical:UserWarning")  # rdflib, labelling the ill-formed shape
+@pytest.mark.parametrize("count", ['"sNaN"^^xsd:decimal', '"-sNaN1"^^xsd:decimal', '"NaN"^^xsd:decimal'])
+def test_a_malformed_max_count_does_not_stop_the_profile(count: str, tmp_path: Path) -> None:
+    """A signalling NaN raises on comparison. The ill-formed shape belongs in the ``shapes`` section's ``error``."""
+    text = PREFIXES + "@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n"
+    (tmp_path / "o.ttl").write_text(PREFIXES, encoding="utf-8")
+    (tmp_path / "d.ttl").write_text(PREFIXES + 'ex:a a ex:Person ; ex:p "1" .', encoding="utf-8")
+    shape = f"ex:S sh:targetClass ex:Person ; sh:property [ sh:path ex:p ; sh:maxCount {count} ] ."
+    (tmp_path / "s.ttl").write_text(text + shape, encoding="utf-8")
+    options = ProfileOptions(shapes_path=tmp_path / "s.ttl")
+    profile = profile_files(tmp_path / "o.ttl", tmp_path / "d.ttl", options=options)
+    assert _cells(profile["graph"]["class_property_coverage"])["Person", "p"] == (1, 1, 1.0, True)
+    assert profile["shapes"]["error"].startswith("shacl_validation_failed")

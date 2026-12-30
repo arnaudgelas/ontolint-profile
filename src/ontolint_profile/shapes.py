@@ -769,7 +769,11 @@ def _graph_summary(
 
 
 def _forbids(shapes: Graph, shape: Node) -> bool:
-    return any(isinstance(v, Literal) and v.value == 0 for v in shapes.objects(shape, SH.maxCount))
+    # Only an integer is compared: a signalling NaN decimal raises on ``==``, and must reach ``profile_shapes``, which
+    # reports the ill-formed shape.
+    return any(
+        isinstance(v, Literal) and isinstance(v.value, int) and v.value == 0 for v in shapes.objects(shape, SH.maxCount)
+    )
 
 
 def _focus_shapes(shapes: Graph, shape: Node) -> list[Node]:
