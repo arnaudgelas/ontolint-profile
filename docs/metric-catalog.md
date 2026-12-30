@@ -121,6 +121,7 @@ These describe the observed graph without judging it. All counts are over the tr
 | `graph.class_property_coverage.property_count` | yes | Number of candidate columns for the listed classes, listed or not. It depends on which classes are listed, so on the limit. | Data graph, ontology, shapes, reasoning mode | How many columns the listed rows could have. | The number of predicates in the data (`graph.predicates`). | Analyst: whether a larger limit (up to 100) would compare every property. |
 | `graph.class_property_coverage.classes_truncated` | yes | `true` when `class_count` is above the number of rows. | Data graph | Some classes have no row. | That the listed rows are partial. | Analyst: whether a missing class was cut or has no instance. |
 | `graph.class_property_coverage.properties_truncated` | yes | `true` when `property_count` is above the number of columns. | Data graph | Some candidate properties have no column. | That a pair without an entry among the listed columns is uncertain: it is not. | Analyst: whether a missing property was cut or is neither used nor declared. |
+| `graph.class_property_coverage.axis_limit` | yes | The most rows, and the most columns, the matrix may have in this run: the smaller of `context.distribution_limit` and 100. | Run option | The limit that the two truncation flags refer to. | The number of rows or columns listed (there may be fewer), or the limit of any other list. | Analyst: whether raising `--distribution-limit` can list more (not when this is already 100). |
 | `graph.out_degree_tail.hub_threshold` | yes | Nearest-rank p99 of the out-degree values; `null` for an empty graph. | Data graph | Cut above which a subject is called a hub. | A statistical outlier test: on a small graph p99 is the maximum. | Platform owner: where to start looking at hub subjects. |
 | `graph.out_degree_tail.entities_above_hub_threshold` | yes | Subjects whose out-degree is strictly greater than `hub_threshold`; `0` for an empty graph. | Data graph | Count of hub subjects. | A fixed 1 percent of subjects; it is zero whenever the threshold equals the maximum out-degree (any small graph) and larger when many subjects tie above it. | Platform owner: how many hubs exist. |
 | `graph.connected_components.count` | yes | Weakly connected components over IRIs and blank nodes joined by non-type resource triples; typed-only or literal-only subjects are singletons; classes reached only by `rdf:type` are not nodes. | Data, input | How fragmented the graph is. | Number of datasets or sources. | Data steward: whether islands are expected or reveal broken links. |
@@ -129,6 +130,39 @@ These describe the observed graph without judging it. All counts are over the tr
 | `graph.named_graph_count` | yes | For TriG, N-Quads and TriX input, the number of non-empty named graphs. The default graph is excluded. Other formats and per-graph profiles report `1`. | Data graph | A dataset with triples only in its default graph reports `0`. | Number of sources or total graphs in `provenance.graph_count`. | Analyst: whether the expected named graphs are present. Rebuild 0.3.0 baselines if the default graph held triples. Those profiles counted it, and `diff` does not flag this change. |
 | `graph.excluded_triple_count` | yes | Triples of the input whose predicate was excluded (`--exclude-namespace`, `--exclude-predicate`) and so is in no other number of this profile; `0` when nothing is excluded. | Data graph | How much of the input the statistics leave out: `graph.triples` plus this is the number of triples read. | A share or a quality signal; an entity described only by excluded predicates is not counted in `graph.subjects` either. | Analyst: whether the exclusions removed a large part of the data, before reading any rate. |
 | `graph.relative_iri_count` | yes | Distinct IRIs in the data that start with the placeholder base (they were relative in the source). `null` when the caller supplied a base (they cannot be told apart afterwards) or the base is unknown. | Data graph | How many relative IRIs the file contains. | Zero when `null`: not knowable is not none. | Data steward: whether to pass `--base-iri` so that relative IRIs resolve to real identifiers. |
+
+### Reading `class_property_coverage`
+
+Two persons and one organisation. The ontology gives `ex:name` and `ex:email` the domain `ex:Person`, gives `ex:owner`
+an anonymous domain, and says nothing about `ex:nick`. With the default limit, and IRIs shortened:
+
+```json
+{
+  "classes": [{"class": "ex:Person", "entities_total": 2}, {"class": "ex:Org", "entities_total": 1}],
+  "properties": ["ex:name", "ex:nick", "ex:owner", "ex:email"],
+  "pairs": [
+    {"class": "ex:Person", "property": "ex:name", "entities_with": 2, "entities_total": 2, "rate": 1.0, "declared": true},
+    {"class": "ex:Person", "property": "ex:nick", "entities_with": 1, "entities_total": 2, "rate": 0.5, "declared": false},
+    {"class": "ex:Person", "property": "ex:owner", "entities_with": 1, "entities_total": 2, "rate": 0.5, "declared": null},
+    {"class": "ex:Person", "property": "ex:email", "entities_with": 0, "entities_total": 2, "rate": 0.0, "declared": true},
+    {"class": "ex:Org", "property": "ex:nick", "entities_with": 1, "entities_total": 1, "rate": 1.0, "declared": false}
+  ],
+  "class_count": 2,
+  "property_count": 4,
+  "classes_truncated": false,
+  "properties_truncated": false,
+  "axis_limit": 10
+}
+```
+
+- `declared` has three values; test for each. `false` (`ex:nick`) is **not a violation**: no declaration was found in what
+  was provided. `null` (`ex:owner`) is **not `false`**: the model could not say. Code such as `if not pair["declared"]`
+  treats the two alike and is wrong.
+- (`ex:Org`, `ex:name`) has no entry, and both its class and its property are listed: no organisation has a name, and
+  the pair is not known to be declared.
+- `ex:phone` is not in `properties`. Here `properties_truncated` is `false`, so no instance of a listed class has it and
+  the model declares it for none of them. When the flag is `true`, an unlisted property was not examined and nothing
+  follows from its absence; the same holds for a class that is not in `classes` when `classes_truncated` is `true`.
 
 ## Term inventory and adoption
 
