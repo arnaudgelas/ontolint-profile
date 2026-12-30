@@ -20,6 +20,7 @@ from typing import Any, overload
 from rdflib import RDF, Dataset, Graph
 from rdflib.util import guess_format
 
+from ._isolation import no_external_access
 from .adapters.base import SnapshotAdapter
 from .identity import profile_identity
 from .materialization import contradictions
@@ -67,12 +68,12 @@ def _adapter_inference(declared: str) -> InputInference:
 
 @contextmanager
 def _parsing() -> Generator[None]:
-    """Parse without rdflib's log tracebacks or its own use of deprecated classes leaking out.
+    """Parse without rdflib's log tracebacks or its own use of deprecated classes leaking out, or loading anything.
 
     rdflib's N3, TriG and N-Quads parsers still build ``ConjunctiveGraph``/``Dataset`` internally; nothing of ours is
     deprecated, and a caller running with warnings as errors must not fail on a format they chose.
     """
-    with quiet_rdflib(), exact_lexical_forms(), warnings.catch_warnings():
+    with no_external_access(), quiet_rdflib(), exact_lexical_forms(), warnings.catch_warnings():
         warnings.filterwarnings(
             "ignore", message=r"(Dataset\..*|ConjunctiveGraph) is deprecated", category=DeprecationWarning
         )

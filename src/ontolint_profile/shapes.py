@@ -109,6 +109,7 @@ from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.term import BNode, Node
 
+from ._isolation import no_external_access
 from ._quiet import quiet_loggers
 
 MAX_VIOLATIONS = 100
@@ -967,7 +968,7 @@ def _marked(rows: list[dict[str, Any]], nodes: set[Node]) -> list[dict[str, Any]
 
 def _run_pyshacl(data: Graph, shapes: Graph) -> tuple[Graph | None, str | None]:
     try:
-        with _quiet_logging(), warnings.catch_warnings():
+        with _quiet_logging(), no_external_access(), warnings.catch_warnings():
             # recursion is reported as not_evaluable; the caller's warning filters must not decide the result
             warnings.simplefilter("ignore", ShapeRecursionWarning)
             report = validate(
