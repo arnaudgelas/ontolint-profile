@@ -1,0 +1,1 @@
+- **`xsd:long` and `xsd:unsignedLong` values outside their bounds are invalid** (#38): `"9223372036854775808"^^xsd:long` was accepted. It is now `incompatible` with every datatype range except `rdfs:Literal` and `rdfs:Resource`, and counts in `semantic.literals.invalid_lexical_form_count` and `declared_range_conformance.ill_formed`. `numeric_range` already reported it.
