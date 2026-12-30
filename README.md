@@ -96,11 +96,12 @@ were renamed and removed, and some numbers changed meaning: undeclared input is 
 [changelog](https://github.com/arnaudgelas/ontolint-profile/blob/main/CHANGELOG.md) gives the migration for each key.
 
 Treat the schema as provisional: the metrics have been checked against only a few real datasets, and those runs
-[found defects](https://github.com/arnaudgelas/ontolint-profile/tree/main/docs/examples), among them a live SPARQL
-profile that is cut short while reporting itself complete. Known gaps:
+[found defects](https://github.com/arnaudgelas/ontolint-profile/tree/main/docs/examples). Known gaps:
 
 - the whole graph is held in memory, including for live sources;
 - paged reads of a live store that is being written to carry no consistency guarantee (the report says so);
+- a live profile whose blank nodes span several pages, or whose checks the store does not answer, is
+  `unverified`, not `complete`;
 - operational metrics (query latency, index usage, storage cost), isomorphic-subgraph counts and broken external
   links are not measured;
 - `rdfs:subPropertyOf` is not applied to property counts or to domain and range;

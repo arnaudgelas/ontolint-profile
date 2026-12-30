@@ -20,6 +20,12 @@ Measured on `main` at
 [`19af8ab`](https://github.com/arnaudgelas/ontolint-profile/commit/19af8ab317caedeb2a81801f9d1b3345938128ee), which is
 not a release: 0.3.0 does not give the same output. Python 3.13.7, rdflib 7.6.0.
 
+The truncation ([#158](https://github.com/arnaudgelas/ontolint-profile/issues/158)) and the silent `complete` of
+[#160](https://github.com/arnaudgelas/ontolint-profile/issues/160) and
+[#161](https://github.com/arnaudgelas/ontolint-profile/issues/161) have been fixed since. Pages now count distinct
+triples, and a read that left out named graphs or split blank nodes is no longer `complete`. The numbers and the
+behavior below are those of the commit measured, not of the current code.
+
 The defects shown here were open when this was written:
 [#158](https://github.com/arnaudgelas/ontolint-profile/issues/158) (truncation),
 [#160](https://github.com/arnaudgelas/ontolint-profile/issues/160) (named graphs),
