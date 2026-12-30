@@ -109,6 +109,8 @@ from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.term import BNode, Node
 
+from ._quiet import quiet_loggers
+
 MAX_VIOLATIONS = 100
 _RECURSION_PASSES = 6  # pyshacl backs out of a recursive shape before this many levels
 _SEVERITIES = ("Info", "Violation", "Warning")
@@ -153,20 +155,8 @@ _PARAMETERS = tuple(
 
 @contextmanager
 def _quiet_logging() -> Generator[None]:
-    saved: list[tuple[logging.Logger, int, bool, bool]] = []
-    for name in _LOGGERS:
-        log = logging.getLogger(name)
-        saved.append((log, log.level, log.disabled, log.propagate))
-        log.setLevel(logging.CRITICAL + 1)
-        log.disabled = True
-        log.propagate = False
-    try:
+    with quiet_loggers(_LOGGERS, logging.CRITICAL + 1, off=True):
         yield
-    finally:
-        for log, level, disabled, propagate in saved:
-            log.setLevel(level)
-            log.disabled = disabled
-            log.propagate = propagate
 
 
 def _copy(g: Graph | None) -> Graph:
