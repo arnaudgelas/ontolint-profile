@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Literal
 
 import pytest
-from rdflib import RDF, BNode, Graph, URIRef
+from rdflib import RDF, Graph, URIRef
 from rdflib.namespace import OWL
 
 from ontolint_profile import profile_population
@@ -262,12 +262,6 @@ def test_redirect_to_non_http_scheme_is_refused() -> None:
     for url in _redirect_server("ftp://127.0.0.1/x"):
         with pytest.raises(AdapterError, match="redirect"):
             SparqlAdapter(endpoint=url).fetch()
-
-
-def test_blank_nodes_trigger_an_explicit_warning(fake: Fake) -> None:
-    fake.state.triples.append((EX.s99, EX.p, BNode()))  # type: ignore[arg-type]
-    _, declaration = SparqlAdapter(endpoint=fake.url, page_size=100).fetch()
-    assert any("blank node" in w for w in declaration.warnings)
 
 
 def test_no_blank_node_warning_when_there_are_none(fake: Fake) -> None:

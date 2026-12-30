@@ -167,3 +167,30 @@ def test_an_empty_store_is_complete(fake: Fake) -> None:
     assert not triples
     assert declaration.completeness == "complete"
     assert declaration.warnings == []
+
+
+# -- blank nodes (#161) ------------------------------------------------------------------------------------------
+
+
+def test_blank_nodes_on_several_pages_are_not_complete(fake: Fake) -> None:
+    fake.state.triples = [*RECORDS, *VALUES]
+    triples, declaration = _fetch(fake, page_size=4)
+    assert len({term for triple in triples for term in triple if isinstance(term, BNode)}) > 3  # they were split
+    assert declaration.completeness == "unverified"
+    assert "page size of at least 6" in _said(declaration)
+
+
+def test_blank_nodes_in_one_response_keep_their_structure(fake: Fake) -> None:
+    fake.state.triples = [*RECORDS, *VALUES]
+    triples, declaration = _fetch(fake, page_size=6)
+    assert len({term for triple in triples for term in triple if isinstance(term, BNode)}) == 3
+    assert declaration.completeness == "complete"
+    assert declaration.warnings == []
+
+
+def test_blank_nodes_on_one_page_of_many_are_complete(fake: Fake) -> None:
+    node = BNode()
+    fake.state.triples = [*TEN, (node, EX.p, EX.o)]  # blank nodes sort first
+    _, declaration = _fetch(fake, page_size=4)
+    assert declaration.pagination["pages_fetched"] > 2
+    assert declaration.completeness == "complete"
