@@ -10,6 +10,7 @@ import pytest
 from rdflib import RDF, XSD, BNode, Dataset, Graph, Literal, Namespace, URIRef
 
 from ontolint_profile import population, profile_files, profile_population
+from ontolint_profile import shapes as shapes_module
 from ontolint_profile._population_extras import DeclaredProperties
 from ontolint_profile.cli import main
 from ontolint_profile.population import ProfileOptions
@@ -382,3 +383,22 @@ def test_a_malformed_max_count_does_not_stop_the_profile(count: str, tmp_path: P
     profile = profile_files(tmp_path / "o.ttl", tmp_path / "d.ttl", options=options)
     assert _cells(profile["graph"]["class_property_coverage"])["Person", "p"] == (1, 1, 1.0, True)
     assert profile["shapes"]["error"].startswith("shacl_validation_failed")
+
+
+def test_a_shape_shared_by_many_targeted_shapes_is_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A walk from every targeted shape reads a chain of ``sh:node`` shapes quadratically often."""
+    read: list[object] = []
+    real = shapes_module._deactivation  # pyright: ignore[reportPrivateUsage]
+
+    def counting(shapes: Graph, shape: Any) -> str:
+        read.append(shape)
+        return real(shapes, shape)
+
+    monkeypatch.setattr(shapes_module, "_deactivation", counting)
+    text = "".join(
+        f"ex:S{i} sh:targetClass ex:C{i % 2} ; sh:node ex:S{i + 1} ; sh:property [ sh:path ex:p{i} ] . "
+        for i in range(30)
+    )
+    named = shapes_module.properties_by_target_class(_ttl(text))
+    assert named == {EX.C0: {EX[f"p{i}"] for i in range(30)}, EX.C1: {EX[f"p{i}"] for i in range(1, 30)}}
+    assert len(read) == len(set(read))

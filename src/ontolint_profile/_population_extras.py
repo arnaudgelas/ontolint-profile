@@ -504,6 +504,7 @@ class DeclaredProperties:
         self._listable = listable
         self._imports_unresolved = imports_unresolved
         self._cache: dict[URIRef, set[URIRef]] = {}
+        self._offered: dict[URIRef, set[URIRef]] = {}
 
     def named(self, cls: URIRef) -> set[URIRef]:
         """Every property the model declares for a class, listable or not."""
@@ -515,7 +516,10 @@ class DeclaredProperties:
 
     def candidates(self, cls: URIRef) -> set[URIRef]:
         """Declared properties of a class that may be listed even when no instance has them."""
-        return {prop for prop in self.named(cls) if self._listable(prop)}
+        found = self._offered.get(cls)
+        if found is None:  # kept, so that the profiles of many named graphs filter each class once
+            found = self._offered[cls] = {prop for prop in self.named(cls) if self._listable(prop)}
+        return found
 
     def declared(self, cls: URIRef, prop: URIRef) -> bool | None:
         """``None`` for an unmatched pair whose property has an anonymous domain, or no domain and unresolved imports.
