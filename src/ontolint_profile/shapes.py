@@ -22,7 +22,8 @@ Semantics:
 * ``sh:sparql`` constraints (SHACL-SPARQL, section 5) are run by pyshacl, so their shapes are evaluated like any other.
   The SPARQL in a shapes graph is executed on the data.
 * ``not_evaluable``: the shape was not fully checked. pyshacl is run without the Advanced Features and JavaScript, so
-  it ignores ``sh:js``, ``sh:rule``, ``sh:expression`` and a ``sh:qualifiedValueShape`` on a node shape; it backs out
+  it ignores ``sh:js``, ``sh:rule``, ``sh:expression`` and a ``sh:qualifiedValueShape`` on a node shape; a
+  ``sh:sparql`` query cannot call a SHACL function the shapes graph declares; it backs out
   of recursive shapes after a few levels; and it skips a shape with an ill-formed ``sh:deactivated``. It treats all of
   these as conforming. A shape that depends on such a shape (``sh:property``, ``sh:node``, ``sh:not``, ...) is not
   fully checked either. Where the dependency is negated (``sh:not``, ``sh:xone``, ``sh:qualifiedMaxCount``), that pass
@@ -96,6 +97,7 @@ _RECURSION_PASSES = 6  # pyshacl backs out of a recursive shape before this many
 _SEVERITIES = ("Info", "Violation", "Warning")
 _TARGET_PREDS = (SH.targetClass, SH.targetNode, SH.targetSubjectsOf, SH.targetObjectsOf)
 _UNRUN_PREDS = (SH.js, SH.rule, SH.expression)  # constraints pyshacl ignores as it is run here
+_FUNCTION_TYPES = (SH.Function, SH.SPARQLFunction, SH.JSFunction)  # not registered without the Advanced Features
 _UNEVALUABLE_TARGETS = (SH.target,)
 _MISSING = frozenset({"MinCountConstraintComponent", "QualifiedMinCountConstraintComponent"})
 _EXCESS = frozenset({"MaxCountConstraintComponent", "QualifiedMaxCountConstraintComponent"})
@@ -424,6 +426,17 @@ def _qualifies_a_node_shape(shapes: Graph, shape: Node) -> bool:
     return (shape, SH.qualifiedValueShape, None) in shapes and (shape, SH.path, None) not in shapes
 
 
+def _calls_functions(shapes: Graph, shape: Node) -> bool:
+    """``sh:sparql`` in a shapes graph that declares SHACL functions (SHACL-AF, section 5).
+
+    The functions are not registered, so a query calling one errors in every solution and selects nothing. Which
+    queries call one is not worked out: the query text is not parsed here.
+    """
+    return (shape, SH.sparql, None) in shapes and any(
+        next(shapes.subjects(RDF.type, t), None) is not None for t in _FUNCTION_TYPES
+    )
+
+
 def _dependencies(shapes: Graph, shape: Node) -> list[tuple[str, Node, str]]:
     """(constraint component that reports it, referenced shape, polarity) for each reference of ``shape``."""
     out = [("PropertyConstraintComponent", t, _SAME) for t in shapes.objects(shape, SH.property)]
@@ -476,7 +489,7 @@ class _Coverage:
         # may_pass: a node can conform only because something was not run. may_fail: it can fail only because of that.
         self.may_pass = {s for s in active if states[s] == "invalid" or s in self.recursive}
         self.may_pass |= {s for s in active for p in _UNRUN_PREDS if (s, p, None) in shapes}
-        self.may_pass |= {s for s in active if _qualifies_a_node_shape(shapes, s)}
+        self.may_pass |= {s for s in active if _qualifies_a_node_shape(shapes, s) or _calls_functions(shapes, s)}
         self.may_fail: set[Node] = set()
         changed = True
         while changed:
@@ -489,6 +502,13 @@ class _Coverage:
                         self.may_fail.add(shape)
             changed = len(self.may_pass) + len(self.may_fail) != before
         self.partial = self.may_pass | self.may_fail
+        # looked up once per result: a node shape can have many references and many results
+        self._unfounded = {
+            (shape, component)
+            for shape, deps in self._deps.items()
+            for component, ref, polarity in deps
+            if self._unsound_failure(ref, polarity)
+        }
 
     def _unsound_pass(self, ref: Node, polarity: str) -> bool:
         return (polarity != _FLIP and ref in self.may_pass) or (polarity != _SAME and ref in self.may_fail)
@@ -498,10 +518,26 @@ class _Coverage:
 
     def unfounded(self, result: dict[str, Any]) -> bool:
         """Whether the result is a failure only because something was taken to conform without being run."""
-        return any(
-            component == result["component"] and self._unsound_failure(ref, polarity)
-            for component, ref, polarity in self._deps.get(result["_source"], ())
-        )
+        return (result["_source"], result["component"]) in self._unfounded
+
+
+def _skipped(
+    shapes: Graph, shape_nodes: set[Node], states: dict[Node, str], coverage: _Coverage, label: _Labels
+) -> list[dict[str, str]]:
+    """Why shapes were not checked in full, one entry per shape and construct."""
+    out: list[dict[str, str]] = []
+    for s in shape_nodes:
+        found = [_component(p) for p in (*_UNRUN_PREDS, *_UNEVALUABLE_TARGETS) if (s, p, None) in shapes]
+        if states[s] == "invalid":
+            found.append(_component(SH.deactivated))
+        if _calls_functions(shapes, s):
+            found.append("sparql_function")
+        if _qualifies_a_node_shape(shapes, s):
+            found.append(_component(SH.qualifiedValueShape))
+        if s in coverage.recursive:
+            found.append("recursion")
+        out.extend({"shape": label(s), "construct": construct} for construct in found)
+    return out
 
 
 def _declares_target(shapes: Graph, shape: Node) -> bool:
@@ -907,23 +943,14 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     targeted: set[Node] = set[Node]().union(*(own[s] for s in run | broken))
     partly: set[Node] = set[Node]().union(*(own[s] for s in (run & coverage.partial) | broken))
     by_shape, at_graph = _attribute(_Routes(shapes, run, selected, values), results, excluded | broken, targeted)
-    checked = (targeted - partly) | _nodes_of(at_graph)
+    # without a report no node has a verdict, and the discovered targets are all reported
+    checked = targeted if error is not None else (targeted - partly) | _nodes_of(at_graph)
     unchecked = targeted - checked
 
-    skipped: list[dict[str, str]] = []
-    unevaluable = coverage.partial | broken
-    for s in shape_nodes - excluded:
-        for p in (*_UNRUN_PREDS, *_UNEVALUABLE_TARGETS):
-            if (s, p, None) in shapes:
-                skipped.append({"shape": label(s), "construct": _component(p)})
-                unevaluable.add(s)
-        if states[s] == "invalid":
-            skipped.append({"shape": label(s), "construct": _component(SH.deactivated)})
-        if _qualifies_a_node_shape(shapes, s):
-            skipped.append({"shape": label(s), "construct": _component(SH.qualifiedValueShape)})
-        if s in coverage.recursive:
-            skipped.append({"shape": label(s), "construct": "recursion"})
+    skipped = _skipped(shapes, shape_nodes - excluded, states, coverage, label)
     skipped += [{"shape": label(s), "construct": "negated_unevaluated_shape"} for s in dropped]
+    custom = {s for s in shape_nodes - excluded for p in _UNEVALUABLE_TARGETS if (s, p, None) in shapes}
+    unevaluable = coverage.partial | broken | custom
 
     nested = _nested(shapes, shape_nodes, excluded) - excluded
     entries = {

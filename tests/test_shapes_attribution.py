@@ -305,7 +305,7 @@ def test_a_shape_that_is_its_own_property_shape_counts_the_nodes_it_hands_itself
         "ex:M sh:path ex:ok ; sh:minCount 1 .",
         "ex:a ex:p ex:b ; ex:ok 1 . ex:b ex:p ex:c .",
     )
-    assert numbers(shape(r, "P")) == (3, 2, 2)  # a, b, c; b and c lack ex:ok
+    assert numbers(shape(r, "P")) == (3, 2, None)  # a, b, c; b and c lack ex:ok; recursive, so not evaluable
 
 
 def test_the_shapes_on_a_cycle_are_those_that_reach_themselves() -> None:
