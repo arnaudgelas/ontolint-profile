@@ -24,7 +24,8 @@ Semantics:
 * ``not_evaluable``: the shape was not fully checked. pyshacl is run without the Advanced Features and JavaScript, so
   it ignores ``sh:js``, ``sh:rule``, ``sh:expression`` and a ``sh:qualifiedValueShape`` on a node shape; a
   ``sh:sparql`` query cannot call a SHACL function the shapes graph declares; it backs out
-  of recursive shapes after a few levels; and it skips a shape with an ill-formed ``sh:deactivated``. It treats all of
+  of recursive shapes after a few levels, so shapes they hand nodes to through ``sh:property`` are not fully checked
+  either; and it skips a shape with an ill-formed ``sh:deactivated``. It treats all of
   these as conforming. A shape that depends on such a shape (``sh:property``, ``sh:node``, ``sh:not``, ...) is not
   fully checked either. Where the dependency is negated (``sh:not``, ``sh:xone``, ``sh:qualifiedMaxCount``), that pass
   can turn into a failure that was never established. All results of that component of that shape are then dropped,
@@ -76,6 +77,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import warnings
 from collections import Counter, defaultdict
 from collections.abc import Callable, Generator, Iterable, Mapping
 from collections.abc import Collection as Collection_
@@ -84,7 +86,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from pyshacl import validate  # pyright: ignore[reportUnknownVariableType]  # pyshacl is partly untyped
-from pyshacl.errors import ReportableRuntimeError, ShapeLoadError
+from pyshacl.errors import ReportableRuntimeError, ShapeLoadError, ShapeRecursionWarning
 from pyshacl.helper.expression_helper import value_nodes_from_path  # pyright: ignore[reportUnknownVariableType]  # pyshacl is partly untyped
 from pyshacl.rdfutil.inoculate import inoculate
 from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
@@ -540,6 +542,15 @@ def _skipped(
     return out
 
 
+def _below_recursion(shapes: Graph, recursive: set[Node], run: set[Node]) -> set[Node]:
+    """Shapes handed nodes through ``sh:property`` from a recursive shape.
+
+    pyshacl backs out before the deeper nodes reach them, so a node without a finding may never have been checked.
+    """
+    refs = {s: set(shapes.objects(s, SH.property)) & run for s in run}
+    return _reach(refs, recursive & run, lambda _: True)
+
+
 def _declares_target(shapes: Graph, shape: Node) -> bool:
     """Whether the shape names a target itself (whether or not any data node matches it)."""
     if any((shape, p, None) in shapes for p in (*_TARGET_PREDS, *_UNEVALUABLE_TARGETS)):
@@ -762,7 +773,9 @@ def _marked(rows: list[dict[str, Any]], nodes: set[Node]) -> list[dict[str, Any]
 
 def _run_pyshacl(data: Graph, shapes: Graph) -> tuple[Graph | None, str | None]:
     try:
-        with _quiet_logging():
+        with _quiet_logging(), warnings.catch_warnings():
+            # recursion is reported as not_evaluable; the caller's warning filters must not decide the result
+            warnings.simplefilter("ignore", ShapeRecursionWarning)
             report = validate(
                 _copy(data),
                 shacl_graph=_copy(shapes),
@@ -1012,7 +1025,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     skipped = _skipped(shapes, shape_nodes - excluded, states, coverage, label)
     skipped += [{"shape": label(s), "construct": "negated_unevaluated_shape"} for s in dropped]
     custom = {s for s in shape_nodes - excluded for p in _UNEVALUABLE_TARGETS if (s, p, None) in shapes}
-    unevaluable = coverage.partial | broken | custom
+    unevaluable = coverage.partial | broken | custom | _below_recursion(shapes, coverage.recursive, run)
 
     nested = _nested(shapes, shape_nodes, excluded) - excluded
     entries = {

@@ -1,5 +1,6 @@
 """What was not fully checked never reads as conforming, and never yields a failure of its own (issue #75)."""
 
+import warnings
 from typing import Any
 
 import pytest
@@ -240,3 +241,24 @@ def test_a_sparql_constraint_that_may_call_an_unregistered_function_is_not_confo
     assert (graph["conforming_node_count"], graph["unevaluated_node_count"]) == (0, 1)
     assert [c["construct"] for c in graph["skipped_constraints"]] == ["sparql_function"]
     assert r["shapes"]["https://example.test/S"]["status"] == "not_evaluable"
+
+
+_CHAIN = (
+    "ex:S sh:targetNode ex:n0 ; sh:property ex:P . ex:P sh:path ex:p ; sh:property ex:P, ex:M . "
+    "ex:M sh:path ex:ok ; sh:minCount 1 ."
+)
+
+
+def test_a_shape_below_a_recursive_one_does_not_report_unchecked_nodes_as_conforming() -> None:
+    # pyshacl stops long before ex:n20, the only node without ex:ok, reaches ex:M
+    data = " ".join(f"ex:n{i} ex:p ex:n{i + 1} ; ex:ok 1 ." for i in range(20))
+    r = run(_CHAIN, data)
+    assert (shape(r, "M")["status"], shape(r, "M")["conforming_node_count"]) == ("not_evaluable", None)
+
+
+def test_the_callers_warning_filters_do_not_turn_recursion_into_a_failed_validation() -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        r = run(_CHAIN, " ".join(f"ex:n{i} ex:p ex:n{i + 1} ." for i in range(20)))
+    assert "error" not in r
+    assert r["graph"]["unevaluated_node_count"] is not None
