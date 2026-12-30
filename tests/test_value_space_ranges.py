@@ -520,3 +520,34 @@ def test_a_fraction_below_the_microsecond_is_lost_only_in_a_caller_parsed_graph(
         written = Literal(text, datatype=XSD.duration)
     assert not satisfies_range(written, XSD.yearMonthDuration, exact=True)
     assert satisfies_range(Literal(text, datatype=XSD.duration), XSD.yearMonthDuration, exact=False)
+
+
+@pytest.mark.parametrize(
+    ("text", "datatype"),
+    [
+        ("9223372036854775808", "long"),
+        ("-9223372036854775809", "long"),
+        ("18446744073709551616", "unsignedLong"),
+    ],
+)
+@pytest.mark.parametrize("exact", [True, False])
+def test_an_integer_outside_the_bounds_rdflib_misses_is_in_no_range(text: str, datatype: str, exact: bool) -> None:
+    literal = _literal(text, datatype)
+    assert is_ill_typed(literal, exact=exact)
+    for range_ in (XSD[datatype], XSD.integer, XSD.decimal, OWL.real, OWL.rational):
+        assert not satisfies_range(literal, range_, exact=exact)
+    graph = Graph()
+    graph.add((URIRef("urn:s"), URIRef("urn:p"), literal))
+    assert profile_literals(graph, exact_lexical_forms=exact)["invalid_lexical_form_count"] == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "datatype"),
+    [
+        ("-9223372036854775808", "long"),
+        ("9223372036854775807", "long"),
+        ("18446744073709551615", "unsignedLong"),
+    ],
+)
+def test_the_bounds_themselves_are_values(text: str, datatype: str) -> None:
+    assert satisfies_range(_literal(text, datatype), OWL.real, exact=True)

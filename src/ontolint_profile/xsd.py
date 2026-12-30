@@ -217,7 +217,8 @@ def _built_from_integral_fraction(lit: Literal) -> bool:
 def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
     """True only when the lexical form is known to be outside its datatype's lexical space.
 
-    rdflib checks the integer family's bounds too (``"300"^^xsd:unsignedByte`` is ill-typed). For the decimal family
+    The integer family's bounds are part of its lexical space (``"300"^^xsd:unsignedByte`` is ill-typed); they are
+    checked here too, because rdflib misses some of ``xsd:long`` and ``xsd:unsignedLong``. For the decimal family
     the XSD lexical space is also checked here, because rdflib accepts what Python's number parsers accept
     (``"NaN"``, ``"1e3"``, ``"1_000"``, non-ASCII digits), none of which is a valid ``xsd:decimal``. The same goes for
     ``xsd:float`` and ``xsd:double``, where Python also takes ``"1_0"``, ``"Inf"`` and ``"Infinity"`` (the XSD
@@ -247,10 +248,8 @@ def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
     if datatype in _FLOAT_TYPES:
         pattern = _FLOAT_LEXICAL if exact else _FLOAT_LEXICAL_NORMALIZED
         return pattern.fullmatch(str(lit).strip(" \t\n\r")) is None
-    if not derives_from(datatype, _DECIMAL):
-        return False
-    pattern = _INTEGER_LEXICAL if derives_from(datatype, _INTEGER) else _DECIMAL_LEXICAL
-    return pattern.fullmatch(str(lit).strip(" \t\n\r")) is None
+    # Lexical space and bounds: rdflib checks no bound of xsd:long and not the upper one of xsd:unsignedLong.
+    return derives_from(datatype, _DECIMAL) and not is_lexical_form(str(lit), datatype, exact=exact)
 
 
 def _number_pattern(datatype: str, *, exact: bool) -> re.Pattern[str] | None:
