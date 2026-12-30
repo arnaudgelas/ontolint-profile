@@ -227,7 +227,8 @@ class SparqlAdapter:
         total: int | None = None  # the store's count of distinct triples, asked for only when it matters
         offset = 0  # solutions received, which is not len(graph) when the reader merged or repeated some
         previous: Counter[tuple[object, ...]] | None = None
-        was_short = False  # a page held less than was asked for: the data may have ended there
+        was_short = False  # the last page may have ended the data: less than asked for, and no later page as long
+        longest = 0
         stalls = 0  # pages in a row that added nothing
         while True:
             if self._limit is not None and len(graph) >= self._limit:
@@ -247,7 +248,7 @@ class SparqlAdapter:
             try:
                 page = self._fetch_page(size, offset, read.pages + 1)
             except AdapterError as exc:
-                # After a short page or a complete count the data held may be all there is: it is not thrown away.
+                # After a short last page or a complete count the data held may be all there is: it is not thrown away.
                 if confirming or was_short:
                     read.warnings.append(f"{exc}; so the end of the data could not be confirmed")
                     return read
@@ -262,7 +263,9 @@ class SparqlAdapter:
                 return read
             if capped:
                 return self._out_of_pages(read)
-            was_short = was_short or len(page) < size
+            # A capped store's pages are all short: the next one of the same length shows the data had not ended.
+            was_short = len(page) < size and (read.pages == 1 or len(page) < longest)
+            longest = max(longest, len(page))
             offset += len(page)
             before = len(graph)
             for triple in page:
