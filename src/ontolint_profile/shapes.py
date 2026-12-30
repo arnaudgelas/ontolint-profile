@@ -528,6 +528,41 @@ def _left_to_chance(shapes: Graph, shape: Node, paths: list[Node], validators: s
     return len({frozenset((p, o) for p, o in shapes.predicate_objects(v) if p != SH.message) for v in validators}) > 1
 
 
+def _settled(shapes: Graph, shape_nodes: Iterable[Node]) -> Graph:
+    """The shapes graph for pyshacl, with one validator per role and one value per parameter where there are several.
+
+    Nothing is reported from a choice that matters (``_left_to_chance``), but pyshacl's pick still decides what a
+    negation around it reports. Making the pick here, by content, gives every run the same one.
+    """
+    out = _copy(shapes)
+    components = _custom_components(shapes)
+    for component, _, _ in components:
+        of_node, of_property = (set(shapes.objects(component, p)) for p in (SH.nodeValidator, SH.propertyValidator))
+        generic = set(shapes.objects(component, SH.validator)) - of_node - of_property
+        for predicate, validators in ((SH.nodeValidator, of_node), (SH.propertyValidator, of_property)):
+            for spare in _all_but_first(validators, partial(_canon, shapes)):
+                out.remove((component, predicate, spare))
+                out.remove((component, SH.validator, spare))  # or it would turn into a generic one
+        for spare in _all_but_first(generic, partial(_canon, shapes)):
+            out.remove((component, SH.validator, spare))
+    # a predicate of SHACL, RDF or RDFS also means something by itself, so its values are left alone
+    reserved = (str(SH), str(RDF), str(RDFS))
+    paths = {path for _, _, every in components for path in every if not str(path).startswith(reserved)}
+    for shape in shape_nodes:
+        bound: dict[str, list[tuple[Node, Node]]] = defaultdict(list)
+        for path in paths:
+            for value in shapes.objects(shape, path):
+                bound[_local_name(path)].append((path, value))
+        for pairs in bound.values():
+            for path, value in _all_but_first(pairs, lambda pair: (_canon(shapes, pair[1]), str(pair[0]))):
+                out.remove((shape, path, value))
+    return out
+
+
+def _all_but_first[T](items: Collection_[T], key: Callable[[T], Any]) -> list[T]:
+    return sorted(items, key=key)[1:] if len(items) > 1 else []
+
+
 def _called_functions(query: str, namespaces: dict[str, Any]) -> set[Node]:
     """The IRIs ``query`` calls as functions, read by rdflib's own parser."""
     called: set[Node] = set()
@@ -973,7 +1008,7 @@ def _run_pyshacl(data: Graph, shapes: Graph) -> tuple[Graph | None, str | None]:
             warnings.simplefilter("ignore", ShapeRecursionWarning)
             report = validate(
                 _copy(data),
-                shacl_graph=_copy(shapes),
+                shacl_graph=shapes,
                 inference="none",
                 inplace=False,
                 advanced=False,
@@ -1198,7 +1233,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     selected = own if validated is data else {s: _own_targets(shapes, validated, Graph(), s) for s in shape_nodes}
     values = _ValueNodes(shapes, validated)
     targets = _all_targets(shapes, own, states, excluded | broken, values)
-    report, error = (None, mix_error) if mix_error else _run_pyshacl(validated, shapes)
+    report, error = (None, mix_error) if mix_error else _run_pyshacl(validated, _settled(shapes, shape_nodes))
 
     results: list[dict[str, Any]] = []
     if report is not None:

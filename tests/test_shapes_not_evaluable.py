@@ -5,10 +5,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from rdflib import Graph
+from rdflib import Graph, URIRef
+from rdflib.namespace import SH
 
 from ontolint_profile.pipeline import ProfileOptions, profile_files
-from ontolint_profile.shapes import _Coverage, _find_shapes, profile_shapes  # pyright: ignore[reportPrivateUsage]
+from ontolint_profile.shapes import (
+    _Coverage,  # pyright: ignore[reportPrivateUsage]
+    _find_shapes,  # pyright: ignore[reportPrivateUsage]
+    _settled,  # pyright: ignore[reportPrivateUsage]
+    profile_shapes,
+)
 
 _PREFIXES = """
 @prefix ex: <https://example.test/> .
@@ -521,3 +527,35 @@ def test_the_text_report_says_that_shapes_were_not_fully_checked(tmp_path: Path)
     shapes.write_text(_PREFIXES + "ex:S sh:targetClass ex:C ; sh:class ex:C .\n")
     text = profile_files(onto, data, format="text", options=ProfileOptions(shapes_path=shapes))
     assert "not fully checked" not in text
+
+
+def test_pyshacl_is_left_no_choice_and_the_same_one_is_made_every_run() -> None:
+    # its pick still decides what a negation around the component reports, so it must not be left to chance
+    shape_text = "ex:S sh:targetClass ex:C ; ex:flag ex:D, ex:C ."
+    picks: set[tuple[str, str]] = set()
+    for queries in ((_PASSES, _FAILS), (_FAILS, _PASSES)):
+        validators = [f'ex:V{(_PASSES, _FAILS).index(q)} sh:ask "{q}" .' for q in queries]
+        component = (
+            "ex:Component a sh:ConstraintComponent ; sh:parameter [ sh:path ex:flag ] ; sh:validator ex:V1, ex:V0 . "
+        )
+        shapes = ttl(component + " ".join(validators) + shape_text)
+        settled = _settled(shapes, _find_shapes(shapes))
+        (validator,) = settled.objects(URIRef(_EX + "Component"), SH.validator)
+        (value,) = settled.objects(URIRef(_EX + "S"), URIRef(_EX + "flag"))
+        picks.add((str(validator), str(value)))
+        assert len(list(shapes.objects(URIRef(_EX + "S"), URIRef(_EX + "flag")))) == 2  # the input is not changed
+    assert picks == {(_EX + "V0", _EX + "C")}
+
+
+def test_settling_a_role_leaves_the_other_roles_their_validator() -> None:
+    shapes = ttl(
+        "ex:Component a sh:ConstraintComponent ; sh:parameter [ sh:path ex:flag ] ; "
+        "sh:nodeValidator ex:V0, ex:V1 ; sh:propertyValidator ex:V1 ; sh:validator ex:V1, ex:V2, ex:V3 . "
+        f'ex:V0 sh:select "a" . ex:V1 sh:select "b" . ex:V2 sh:ask "{_PASSES}" . ex:V3 sh:ask "{_FAILS}" .'
+    )
+    settled = _settled(shapes, _find_shapes(shapes))
+    component = URIRef(_EX + "Component")
+    of = {name: set(settled.objects(component, SH[name])) for name in ("nodeValidator", "propertyValidator")}
+    assert of == {"nodeValidator": {URIRef(_EX + "V0")}, "propertyValidator": {URIRef(_EX + "V1")}}
+    generic = set(settled.objects(component, SH.validator)) - of["nodeValidator"] - of["propertyValidator"]
+    assert generic == {URIRef(_EX + "V2")}
