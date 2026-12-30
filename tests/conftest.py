@@ -1,13 +1,14 @@
 import re
 import threading
 import time
+import warnings
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs
 
 import pytest
-from rdflib import Graph, Namespace, URIRef
+from rdflib import Dataset, Graph, Namespace, URIRef
 
 EX = Namespace("https://example.test/")
 
@@ -20,14 +21,69 @@ def graph(*triples: tuple[object, object, object]) -> Graph:
 
 
 class FakeState:
+    """A store that evaluates the queries it gets, so that what a query means is not assumed by the test."""
+
     def __init__(self) -> None:
-        self.triples: list[tuple[URIRef, URIRef, URIRef]] = []
+        self.triples: list[tuple[Any, Any, Any]] = []  # the default graph, or part of it when ``union_default``
+        self.named: dict[URIRef, list[tuple[Any, Any, Any]]] = {}
+        self.union_default = False  # as RDF4J and GraphDB: the default graph holds the named graphs too
+        self.result_cap: int | None = None  # rows returned per page at most, whatever the LIMIT
+        self.max_offset: int | None = None  # pages at this offset or beyond come back empty
+        self.ignore_offset = False
         self.queries: list[str] = []
+        self.pages: list[str] = []  # the queries that asked for a page
         self.headers: list[dict[str, str]] = []
-        self.fail_from_request: int | None = None
+        self.fail_from_page: int | None = None
+        self.refuse: str | None = None  # answer HTTP 500, with this as a regex on the query
+        self.answer_empty: str | None = None  # answer an empty result, likewise
         self.sleep_s: float = 0.0
         self.raw_body: bytes | None = None  # served as the one and only page, bypassing rdflib on the server side
         self.lock = threading.Lock()
+
+    def evaluate(self, query: str) -> Graph:
+        dataset = Dataset(default_union=self.union_default)
+        for triple in self.triples:
+            dataset.default_graph.add(triple)
+        for name, triples in self.named.items():
+            graph = dataset.graph(name)
+            for triple in triples:
+                graph.add(triple)
+        with warnings.catch_warnings():
+            # rdflib's own query evaluation uses names that rdflib has deprecated.
+            warnings.filterwarnings("ignore", r"Dataset\.\w+ is deprecated", DeprecationWarning)
+            result = dataset.query(query).graph
+            assert result is not None
+            return result
+
+    def respond(self, query: str, headers: dict[str, str]) -> tuple[int, str, bytes]:
+        """Status, content type and body of the answer to ``query``."""
+        page = re.search(r"LIMIT (\d+) OFFSET (\d+)", query)
+        with self.lock:
+            self.queries.append(query)
+            self.headers.append(headers)
+            if page:
+                self.pages.append(query)
+            page_number = len(self.pages)
+        if self.sleep_s:
+            time.sleep(self.sleep_s)
+        failing = page is not None and self.fail_from_page is not None and page_number >= self.fail_from_page
+        if failing or (self.refuse is not None and re.search(self.refuse, query)):
+            return 500, "text/plain", b"FAKE-SERVER-TEXT"
+        if self.answer_empty is not None and re.search(self.answer_empty, query):
+            return 200, "text/turtle", b""
+        if page is None:
+            return 200, "text/turtle", self.evaluate(query).serialize(format="turtle").encode()
+        limit, offset = int(page.group(1)), int(page.group(2))
+        if self.raw_body is not None:
+            return 200, "application/n-triples", self.raw_body if offset == 0 else b""
+        if self.max_offset is not None and offset >= self.max_offset:
+            return 200, "text/turtle", b""
+        if self.result_cap is not None:
+            limit = min(limit, self.result_cap)
+        if self.ignore_offset:
+            offset = 0
+        query = query.replace(page.group(0), f"LIMIT {limit} OFFSET {offset}")
+        return 200, "text/turtle", self.evaluate(query).serialize(format="turtle").encode()
 
 
 class Fake:
@@ -44,37 +100,10 @@ def make_handler(state: FakeState) -> type[BaseHTTPRequestHandler]:
         def do_POST(self) -> None:
             length = int(self.headers["Content-Length"])
             form = parse_qs(self.rfile.read(length).decode())
-            query = form["query"][0]
-            with state.lock:
-                state.queries.append(query)
-                state.headers.append({k.lower(): v for k, v in self.headers.items()})
-                index = len(state.queries)
-            if state.sleep_s:
-                time.sleep(state.sleep_s)
-            if state.fail_from_request is not None and index >= state.fail_from_request:
-                self.send_response(500)
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
-            if state.raw_body is not None:
-                self.send_response(200)
-                self.send_header("Content-Type", "application/n-triples")
-                self.send_header("Content-Length", str(len(state.raw_body)))
-                self.end_headers()
-                self.wfile.write(state.raw_body)
-                return
-            limit = re.search(r"LIMIT\s+(\d+)", query)
-            offset = re.search(r"OFFSET\s+(\d+)", query)
-            lo = int(offset.group(1)) if offset else 0
-            rows = sorted(state.triples)[lo:]
-            if limit:
-                rows = rows[: int(limit.group(1))]
-            page = Graph()
-            for t in rows:
-                page.add(t)
-            body = page.serialize(format="turtle").encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/turtle")
+            headers = {k.lower(): v for k, v in self.headers.items()}
+            status, content_type, body = state.respond(form["query"][0], headers)
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

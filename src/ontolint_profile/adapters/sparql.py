@@ -1,23 +1,32 @@
 """SPARQL 1.1 protocol adapter (also GraphDB and RDF4J repository endpoints).
 
-Pages ``CONSTRUCT { ?s ?p ?o }`` with ``ORDER BY`` and ``LIMIT``/``OFFSET`` into a local
-graph. Only stdlib HTTP is used. Caveats recorded in the declaration, not hidden:
+Pages ``CONSTRUCT { ?s ?p ?o }`` over ``SELECT DISTINCT`` with ``ORDER BY`` and ``LIMIT``/``OFFSET``
+into a local graph. Only stdlib HTTP is used. Caveats recorded in the declaration, not hidden:
 LIMIT/OFFSET paging over a mutable store has no consistency guarantee, blank node
 labels are not stable across pages, and the store's inference setting is only what the
 caller declares.
+
+``complete`` is claimed only when the fetch can show it. ``LIMIT`` and ``OFFSET`` count solutions, so each
+solution must be one triple (``DISTINCT``). A short page is not the end of the data, because a store may cap
+its results below the page size: paging goes on until a page is empty, and what was read is compared with the
+store's own count of distinct triples. A check the store does not answer leaves the fetch
+``unverified``.
 """
 
 from __future__ import annotations
 
+import functools
 import re
 import urllib.error
 import urllib.request
+from collections import Counter
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from rdflib import BNode, Graph
+from rdflib import BNode, Graph, URIRef
 
 from ontolint_profile.xsd import exact_lexical_forms
 
@@ -33,6 +42,25 @@ from .base import AdapterError, Completeness, Consistency, Inference, SnapshotDe
 
 _ACCEPT = "text/turtle, application/n-triples;q=0.9"
 _IRI_FORBIDDEN = re.compile(r'[\s<>"{}|\\^`]')
+_PROBE = URIRef("urn:ontolint-profile:probe")
+_RESULT = URIRef("urn:ontolint-profile:result")
+
+
+@dataclass
+class _Read:
+    """What paging produced. ``stopped`` is ``None`` when it ran to what looks like the end of the data."""
+
+    graph: Graph = field(default_factory=Graph)
+    pages: int = 0
+    blank_pages: int = 0
+    stopped: Completeness | None = None
+    saw_empty_page: bool = False
+    warnings: list[str] = field(default_factory=list[str])
+
+
+def _shape(page: Graph) -> Counter[tuple[object, ...]]:
+    """The triples of a page with every blank node alike: what stays the same when a page is served twice."""
+    return Counter(tuple(None if isinstance(term, BNode) else term for term in triple) for triple in page)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -109,14 +137,19 @@ class SparqlAdapter:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._allow_partial = allow_partial
 
-    def _query(self, size: int, offset: int) -> str:
-        pattern = "?s ?p ?o"
-        if self._named_graph is not None:
-            pattern = f"GRAPH <{self._named_graph}> {{ {pattern} }}"
-        return f"CONSTRUCT {{ ?s ?p ?o }} WHERE {{ {pattern} }} ORDER BY ?s ?p ?o LIMIT {size} OFFSET {offset}"
+    def _pattern(self) -> str:
+        if self._named_graph is None:
+            return "?s ?p ?o"
+        return f"GRAPH <{self._named_graph}> {{ ?s ?p ?o }}"
 
-    def _fetch_page(self, size: int, offset: int, page: int) -> Graph:
-        body = urlencode({"query": self._query(size, offset)}).encode()
+    def _query(self, size: int, offset: int) -> str:
+        # A CONSTRUCT result is a set, but LIMIT and OFFSET count solutions: DISTINCT makes the two agree.
+        solutions = f"SELECT DISTINCT ?s ?p ?o WHERE {{ {self._pattern()} }} ORDER BY ?s ?p ?o"
+        return f"CONSTRUCT {{ ?s ?p ?o }} WHERE {{ {solutions} LIMIT {size} OFFSET {offset} }}"
+
+    def _request(self, query: str, what: str) -> Graph:
+        """POST a CONSTRUCT query and parse the response; ``what`` names the request in the error."""
+        body = urlencode({"query": query}).encode()
         request = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
             self._url,
             data=body,
@@ -147,43 +180,120 @@ class SparqlAdapter:
             else:
                 return result
         # Raised outside the handlers, so that the original, which may quote a secret, is not kept on the error.
-        raise AdapterError(f"{self._endpoint}: page {page} failed: {failure}")
+        raise AdapterError(f"{self._endpoint}: {what} failed: {failure}")
+
+    def _fetch_page(self, size: int, offset: int, page: int) -> Graph:
+        return self._request(self._query(size, offset), f"page {page}")
+
+    def _count(self, solutions: str) -> int | None:
+        """How many solutions ``SELECT`` query ``solutions`` has, or ``None`` if the store does not say.
+
+        A count is always one row, so a store that does not evaluate the query cannot pass for one that found nothing.
+        """
+        counting = f"SELECT (COUNT(*) AS ?n) WHERE {{ {solutions} }}"
+        query = f"CONSTRUCT {{ <{_PROBE}> <{_RESULT}> ?n }} WHERE {{ {{ {counting} }} }}"
+        try:
+            result = self._request(query, "count query")
+        except AdapterError:
+            return None
+        values = [str(value) for value in result.objects(_PROBE, _RESULT)]
+        if len(result) != 1 or len(values) != 1 or not (values[0].isascii() and values[0].isdigit()):
+            return None
+        return int(values[0])
+
+    def _read_pages(self, count: Callable[[], int | None]) -> _Read:  # noqa: C901, PLR0912
+        """Page until an empty page, the sample limit, ``max_pages``, a failure or a lack of progress."""
+        read = _Read()
+        graph = read.graph
+        total: int | None = None  # the store's count of distinct triples, asked for only when it matters
+        offset = 0  # solutions received, which is not len(graph) when the reader merged or repeated some
+        previous: Counter[tuple[object, ...]] | None = None
+        while True:
+            if self._limit is not None and len(graph) >= self._limit:
+                read.stopped = "sampled"
+                return read
+            if self._max_pages is not None and read.pages >= self._max_pages:
+                total = count()
+            # Everything counted has arrived: one more row settles whether that is the end.
+            confirming = total is not None and len(graph) == total == offset
+            if self._max_pages is not None and read.pages >= self._max_pages and not confirming:
+                read.stopped = "truncated"
+                read.warnings.append(f"stopped after max_pages={self._max_pages} without reaching the end of the data")
+                return read
+            size = 1 if confirming else self._page_size
+            if self._limit is not None:
+                size = min(size, self._limit - len(graph))
+            try:
+                page = self._fetch_page(size, offset, read.pages + 1)
+            except AdapterError as exc:
+                if confirming:
+                    read.warnings.append(f"{exc}; so the end of the data could not be confirmed")
+                    return read
+                if read.pages == 0 or not self._allow_partial:
+                    raise
+                read.stopped = "partial"
+                read.warnings.append(f"{exc}; returning the {len(graph)} triples fetched before the failure")
+                return read
+            read.pages += 1
+            if not page:
+                read.saw_empty_page = True
+                return read
+            offset += len(page)
+            before = len(graph)
+            for triple in page:
+                graph.add(triple)
+            blank = any(isinstance(term, BNode) for triple in page for term in triple)
+            read.blank_pages += blank
+            # A sample ends at its limit; only blank nodes, new in every response, could keep it going past the data.
+            if self._limit is None or (blank and len(graph) < self._limit):
+                total = count()
+            shape = _shape(page) if blank and total is None else None
+            repeated = len(graph) == before or (shape is not None and shape == previous)
+            # Past the count, pages of ground triples may go on (the store grew): they end when they repeat.
+            if repeated or (blank and total is not None and offset > total):
+                read.warnings.append(
+                    f"page {read.pages} added nothing new or went past the counted end, so paging stopped: the "
+                    "endpoint may ignore OFFSET, or distinct triples were merged on reading"
+                )
+                return read
+            previous = shape
+
+    def _compare_with_count(self, read: _Read, total: int | None) -> Completeness:
+        """What a read that reached an apparent end can claim."""
+        held = len(read.graph)
+        if total is None:
+            read.warnings.append(
+                "the endpoint did not answer the query that counts its distinct triples, so nothing shows that the "
+                "whole source was read"
+            )
+        elif held < total:
+            read.warnings.append(
+                f"the endpoint counts {total} distinct triples but only {held} were read: paging ended before the "
+                "end of the data, or distinct triples were merged on reading"
+            )
+            return "partial"
+        elif held > total:
+            read.warnings.append(
+                f"{held} triples were read but the endpoint counts {total} distinct ones: the data changed during "
+                "the read, the count is wrong, or blank nodes were read more than once"
+            )
+        elif read.saw_empty_page or not held:
+            return "complete"
+        return "unverified"
 
     def fetch(self) -> tuple[Graph, SnapshotDeclaration]:
         """Page the store into a graph; raise :class:`AdapterError` on failure."""
         started = self._clock()
-        graph = Graph()
-        warnings: list[str] = []
-        completeness: Completeness = "complete"
-        pages = 0
-        while True:
-            fetched = len(graph)
-            if self._max_pages is not None and pages >= self._max_pages:
-                completeness = "truncated"
-                warnings.append(f"stopped after max_pages={self._max_pages} without reaching the end of the data")
-                break
-            size = self._page_size if self._limit is None else min(self._page_size, self._limit - fetched)
-            try:
-                page_graph = self._fetch_page(size, fetched, pages + 1)
-            except AdapterError as exc:
-                if pages == 0 or not self._allow_partial:
-                    raise
-                completeness = "partial"
-                warnings.append(f"{exc}; returning the {fetched} triples fetched before the failure")
-                break
-            pages += 1
-            for triple in page_graph:
-                graph.add(triple)
-            if len(page_graph) < size:
-                break
-            if self._limit is not None and len(graph) >= self._limit:
-                completeness = "sampled"
-                break
-        if any(isinstance(term, BNode) for triple in graph for term in triple):
-            warnings.append(
+        count = functools.cache(
+            lambda: self._count(f"SELECT DISTINCT ?s ?p ?o WHERE {{ {self._pattern()} }}"),
+        )
+        read = self._read_pages(count)
+        completeness = read.stopped or self._compare_with_count(read, count())
+        if any(isinstance(term, BNode) for triple in read.graph for term in triple):
+            read.warnings.append(
                 "blank node labels are not stable across pages; blank-node structure may be split or duplicated"
             )
-        return graph, self._declaration(graph, pages, completeness, warnings, started)
+        return read.graph, self._declaration(read.graph, read.pages, completeness, read.warnings, started)
 
     def _declaration(
         self, graph: Graph, pages: int, completeness: Completeness, warnings: list[str], started: datetime
