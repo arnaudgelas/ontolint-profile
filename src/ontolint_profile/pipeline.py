@@ -340,6 +340,11 @@ def _materialization_lines(profile: PopulationProfile) -> list[str]:
     return lines
 
 
+def _snapshot_lines(profile: PopulationProfile) -> list[str]:
+    snapshot: dict[str, Any] | None = profile.context.get("snapshot")
+    return [] if snapshot is None else [f"warning: {message}" for message in snapshot["warnings"]]
+
+
 def text_report(profile: PopulationProfile) -> str:
     """Compact human-readable summary. The JSON profile is the authoritative output."""
     shape = profile.graph
@@ -361,6 +366,7 @@ def text_report(profile: PopulationProfile) -> str:
         f"data status: {profile.context['data_status']}",
         f"lexical validation: {profile.context['lexical_validation']}",
         f"completeness: {profile.context['completeness']}; named graphs: {profile.context['named_graph_scope']}",
+        *_snapshot_lines(profile),
         f"unresolved imports: {len(profile.context['unresolved_imports'])}",
         *_materialization_lines(profile),
         *_exclusion_lines(profile),
