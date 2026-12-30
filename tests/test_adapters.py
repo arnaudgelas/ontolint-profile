@@ -37,14 +37,15 @@ def test_multi_page_complete_fetch(fake: Fake) -> None:
     assert _triples(g) == _source(fake.state)
     assert d.completeness == "complete"
     assert d.triples_fetched == 10
-    assert d.pagination == {"method": "limit_offset", "page_size": 3, "pages_fetched": 4}
+    assert d.pagination == {"method": "limit_offset", "page_size": 3, "pages_fetched": 5}
     assert d.consistency == "none_guaranteed"
     assert d.inference == "unknown"
     assert d.sampling is None
     assert d.named_graph is None
     assert d.adapter == "sparql"
-    assert "ORDER BY ?s ?p ?o LIMIT 3 OFFSET 0" in fake.state.queries[0]
-    assert "OFFSET 9" in fake.state.queries[3]
+    assert "ORDER BY ?s ?p ?o LIMIT 3 OFFSET 0" in fake.state.pages[0]
+    assert "OFFSET 9" in fake.state.pages[3]
+    assert "LIMIT 1 OFFSET 10" in fake.state.pages[4]  # only an empty page ends the data
 
 
 def test_exact_multiple_boundary_requests_one_more_page(fake: Fake) -> None:
@@ -52,12 +53,12 @@ def test_exact_multiple_boundary_requests_one_more_page(fake: Fake) -> None:
     assert len(g) == 10
     assert d.completeness == "complete"
     assert d.pagination["pages_fetched"] == 3
-    assert len(fake.state.queries) == 3
+    assert len(fake.state.pages) == 3
 
 
-def test_single_page_when_short(fake: Fake) -> None:
+def test_a_short_page_is_not_taken_for_the_last(fake: Fake) -> None:
     _, d = SparqlAdapter(endpoint=fake.url, page_size=100).fetch()
-    assert d.pagination["pages_fetched"] == 1
+    assert d.pagination["pages_fetched"] == 2
     assert d.completeness == "complete"
 
 
@@ -67,7 +68,7 @@ def test_max_pages_truncates_with_warning(fake: Fake) -> None:
     assert d.completeness == "truncated"
     assert d.pagination["pages_fetched"] == 2
     assert d.warnings
-    assert len(fake.state.queries) == 2
+    assert len(fake.state.pages) == 2
 
 
 def test_limit_sampling(fake: Fake) -> None:
@@ -77,7 +78,7 @@ def test_limit_sampling(fake: Fake) -> None:
     assert d.sampling is not None
     assert d.sampling["method"] == "limit"
     assert d.sampling["limit"] == 6
-    assert "LIMIT 2 OFFSET 4" in fake.state.queries[-1]
+    assert "LIMIT 2 OFFSET 4" in fake.state.pages[-1]
 
 
 def test_limit_not_reached_is_complete(fake: Fake) -> None:
@@ -133,7 +134,7 @@ def test_userinfo_sent_as_basic_auth(fake: Fake) -> None:
 
 
 def test_http_500_raises_adapter_error_naming_endpoint(fake: Fake) -> None:
-    fake.state.fail_from_request = 1
+    fake.state.fail_from_page = 1
     url = fake.url.replace("http://", "http://alice:s3cret@")
     with pytest.raises(AdapterError, match=r"page 1") as exc:
         SparqlAdapter(endpoint=url).fetch()
@@ -143,13 +144,13 @@ def test_http_500_raises_adapter_error_naming_endpoint(fake: Fake) -> None:
 
 
 def test_mid_stream_failure_raises(fake: Fake) -> None:
-    fake.state.fail_from_request = 3
+    fake.state.fail_from_page = 3
     with pytest.raises(AdapterError, match=r"page 3"):
         SparqlAdapter(endpoint=fake.url, page_size=2).fetch()
 
 
 def test_mid_stream_failure_allow_partial(fake: Fake) -> None:
-    fake.state.fail_from_request = 3
+    fake.state.fail_from_page = 3
     g, d = SparqlAdapter(endpoint=fake.url, page_size=2, allow_partial=True).fetch()
     assert len(g) == 4
     assert d.completeness == "partial"
@@ -158,7 +159,7 @@ def test_mid_stream_failure_allow_partial(fake: Fake) -> None:
 
 
 def test_allow_partial_still_raises_when_first_page_fails(fake: Fake) -> None:
-    fake.state.fail_from_request = 1
+    fake.state.fail_from_page = 1
     with pytest.raises(AdapterError):
         SparqlAdapter(endpoint=fake.url, allow_partial=True).fetch()
 

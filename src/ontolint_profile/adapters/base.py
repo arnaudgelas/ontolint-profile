@@ -18,7 +18,7 @@ from typing import Any, Literal, Protocol
 
 from rdflib import Graph
 
-Completeness = Literal["complete", "partial", "sampled", "truncated"]
+Completeness = Literal["complete", "partial", "sampled", "truncated", "unverified"]
 Consistency = Literal["none_guaranteed", "snapshot_isolated"]
 Inference = Literal["unknown", "none", "store_inference_enabled"]
 
@@ -33,7 +33,9 @@ class SnapshotDeclaration:
 
     ``endpoint`` never contains userinfo, query string or fragment; its path is kept as given. ``consistency`` is
     ``none_guaranteed`` for paged reads over a mutable store unless the caller asserts
-    ``snapshot_isolated``. ``inference`` is whatever the caller declared.
+    ``snapshot_isolated``. ``inference`` is whatever the caller declared. ``completeness`` is ``complete`` only when
+    the adapter can show that the whole source was read, ``partial`` when some of it is known to be unread, and
+    ``unverified`` when neither can be shown; ``warnings`` say why.
     """
 
     adapter: str

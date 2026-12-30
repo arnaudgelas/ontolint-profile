@@ -247,7 +247,7 @@ def test_sparql_source_is_profiled_and_declared(
     assert out["graph"]["triples"] == 10
     assert out["context"]["completeness"] == "complete"
     assert out["context"]["snapshot"]["adapter"] == "sparql"
-    assert out["context"]["snapshot"]["pagination"]["pages_fetched"] == 4
+    assert out["context"]["snapshot"]["pagination"]["pages_fetched"] == 5  # 4 with triples, 1 empty
     assert out["context"]["dataset"]["digest"] is None  # a live store has no byte digest
 
 

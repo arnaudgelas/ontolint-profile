@@ -372,7 +372,7 @@ def test_redirect_without_location() -> None:
 
 
 def test_partial_warning_holds_no_secret(fake: Fake) -> None:
-    fake.state.fail_from_request = 2
+    fake.state.fail_from_page = 2
     url = fake.url.replace("http://", "http://u:FAKEPW@") + "?apikey=FAKEKEY"
     _, declaration = SparqlAdapter(endpoint=url, page_size=3, allow_partial=True).fetch()
     assert declaration.completeness == "partial"
