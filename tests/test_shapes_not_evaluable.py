@@ -215,3 +215,28 @@ def test_the_text_summary_says_how_many_nodes_were_not_evaluated(tmp_path: Any) 
         tmp_path / "o.ttl", tmp_path / "d.ttl", format="text", options=ProfileOptions(shapes_path=tmp_path / "s.ttl")
     )
     assert "0 results on 0 of 0 target nodes; 1 nodes not evaluated" in text
+
+
+def test_a_failed_validation_still_reports_every_discovered_target() -> None:
+    r = profile_shapes(
+        ttl("ex:a a ex:C ."),
+        ttl('ex:S sh:targetClass ex:C ; sh:js [ sh:jsFunctionName "f" ] . ex:T sh:targetClass ex:C ; sh:pattern "(" .'),
+    )
+    assert "error" in r
+    assert (r["graph"]["target_node_count"], r["graph"]["unevaluated_node_count"]) == (1, None)
+
+
+@pytest.mark.parametrize("kind", ["SPARQLFunction", "JSFunction"])
+def test_a_sparql_constraint_that_may_call_an_unregistered_function_is_not_conforming(kind: str) -> None:
+    # pyshacl runs the query without the function: the filter errors, so it selects nothing
+    r = profile_shapes(
+        ttl("ex:a a ex:C ; ex:p 1 ."),
+        ttl(
+            f"ex:f a sh:{kind} . ex:S sh:targetClass ex:C ; sh:sparql [ sh:select "
+            '"SELECT $this WHERE { $this ?p ?v . FILTER(!<https://example.test/f>(?v)) }" ] .'
+        ),
+    )
+    graph = r["graph"]
+    assert (graph["conforming_node_count"], graph["unevaluated_node_count"]) == (0, 1)
+    assert [c["construct"] for c in graph["skipped_constraints"]] == ["sparql_function"]
+    assert r["shapes"]["https://example.test/S"]["status"] == "not_evaluable"
