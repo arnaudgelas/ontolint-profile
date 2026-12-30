@@ -61,7 +61,7 @@ def test_a_store_that_ignores_offset_is_given_up_on(fake: Fake) -> None:
     fake.state.ignore_offset = True
     triples, declaration = _fetch(fake, page_size=4)
     assert len(triples) == 4
-    assert len(fake.state.pages) == 2
+    assert len(fake.state.pages) == 3  # the third asks for a row far past the data
     assert declaration.completeness == "partial"
     assert "OFFSET" in _said(declaration)
 
@@ -172,6 +172,81 @@ def test_an_empty_store_is_complete(fake: Fake) -> None:
     assert declaration.warnings == []
 
 
+# Fifty nodes with the same two values: every page of them looks like the one before.
+ALIKE = [triple for node in (BNode() for _ in range(50)) for triple in ((node, EX.p, EX.a), (node, EX.q, EX.b))]
+STAR = [(EX.s, EX.p, BNode()) for _ in range(100)]
+
+
+@pytest.mark.parametrize("triples", [ALIKE, STAR], ids=["alike", "star"])
+@pytest.mark.parametrize("probe_answered", [True, False])
+def test_pages_that_look_alike_are_all_read_when_there_is_no_count(
+    fake: Fake, triples: list[Any], probe_answered: bool
+) -> None:
+    fake.state.triples = triples
+    fake.state.refuse = "COUNT" if probe_answered else "COUNT|OFFSET 2147483647"
+    read, declaration = _fetch(fake, page_size=10)
+    assert len(read) == 100
+    assert declaration.completeness == "unverified"
+
+
+@pytest.mark.parametrize("cap", [None, 7])
+def test_a_failure_after_a_short_page_keeps_the_data(fake: Fake, cap: int | None) -> None:
+    fake.state.result_cap = cap
+    fake.state.refuse = f"COUNT|OFFSET {cap or 10}\\b"
+    triples, declaration = _fetch(fake, page_size=20 if cap is None else 10)
+    if cap is None:  # all ten fit one short page, and the request after it fails
+        assert triples == set(TEN)
+    else:  # an adapter that ends at the first short page would have returned these, without an error
+        assert len(triples) == cap
+    assert declaration.completeness == "unverified"
+    assert "could not be confirmed" in _said(declaration)
+
+
+def test_a_failure_after_a_short_page_is_partial_when_the_count_says_so(fake: Fake) -> None:
+    fake.state.result_cap = 7
+    fake.state.refuse = r"OFFSET 7\b"
+    triples, declaration = _fetch(fake, page_size=10)
+    assert len(triples) == 7
+    assert declaration.completeness == "partial"
+
+
+@pytest.mark.parametrize(("refuse", "label"), [("COUNT", "unverified"), (None, "complete")])
+@pytest.mark.parametrize(("page_size", "max_pages"), [(4, 3), (100, 1)])
+def test_data_that_fits_max_pages_is_not_called_truncated(
+    fake: Fake, refuse: str | None, label: str, page_size: int, max_pages: int
+) -> None:
+    fake.state.refuse = refuse
+    triples, declaration = _fetch(fake, page_size=page_size, max_pages=max_pages)
+    assert triples == set(TEN)
+    assert declaration.completeness == label
+    assert "LIMIT 1 OFFSET 10" in fake.state.pages[-1]  # one row past the cap, to see that nothing is left
+    assert len(fake.state.pages) == max_pages + 1
+
+
+@pytest.mark.parametrize("refuse", ["COUNT", None])
+def test_max_pages_with_more_data_behind_is_truncated_and_keeps_to_the_cap(fake: Fake, refuse: str | None) -> None:
+    fake.state.refuse = refuse
+    fake.state.result_cap = 3
+    triples, declaration = _fetch(fake, page_size=4, max_pages=2)
+    assert len(triples) == 6
+    assert declaration.completeness == "truncated"
+
+
+def test_an_insertion_during_the_read_is_seen_by_the_second_count(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = fake.state.respond
+
+    def respond(query: str, headers: dict[str, str]) -> tuple[int, str, bytes]:
+        if "OFFSET 4 " in query and len(fake.state.triples) == 10:
+            fake.state.triples.append((EX.a, EX.p, EX.o))  # sorts before what was read: one row is read twice
+        return real(query, headers)
+
+    monkeypatch.setattr(fake.state, "respond", respond)
+    triples, declaration = _fetch(fake, page_size=4)
+    assert len(triples) == 10
+    assert declaration.completeness == "unverified"
+    assert "is now 11" in _said(declaration)
+
+
 # -- named graphs (#160) -----------------------------------------------------------------------------------------
 
 
@@ -232,11 +307,14 @@ def test_one_named_graph_is_read_without_the_named_graph_check(fake: Fake) -> No
     assert not any("GRAPH ?g" in query for query in fake.state.queries)
 
 
-def test_a_sample_stays_a_sample_when_named_graphs_are_left_out(fake: Fake) -> None:
+@pytest.mark.parametrize(("options", "label"), [({"limit": 4}, "sampled"), ({"max_pages": 1}, "truncated")])
+def test_named_graphs_are_not_asked_about_when_the_read_is_cut_short_anyway(
+    fake: Fake, options: dict[str, int], label: str
+) -> None:
     fake.state.named = {G1: [(EX.other, EX.p, EX.o)]}
-    _, declaration = _fetch(fake, limit=4)
-    assert declaration.completeness == "sampled"
-    assert "not in the default graph" in _said(declaration)
+    _, declaration = _fetch(fake, page_size=4, **options)
+    assert declaration.completeness == label
+    assert not any("GRAPH ?g" in query for query in fake.state.queries)
 
 
 # -- blank nodes (#161) ------------------------------------------------------------------------------------------

@@ -46,6 +46,8 @@ _IRI_FORBIDDEN = re.compile(r'[\s<>"{}|\\^`]')
 _PROBE = URIRef("urn:ontolint-profile:probe")
 _RESULT = URIRef("urn:ontolint-profile:result")
 _NAMED = "GRAPH ?g { ?s ?p ?o }"
+_FAR_OFFSET = 2**31 - 1  # past any data, and still a number every store can read
+_MAX_STALLS = 3
 
 
 @dataclass
@@ -210,32 +212,43 @@ class SparqlAdapter:
             return None
         return int(values[0])
 
-    def _read_pages(self, count: Callable[[], int | None]) -> _Read:  # noqa: C901, PLR0912
+    def _honours_offset(self) -> bool | None:
+        """Whether a page far past any data comes back empty; ``None`` when the store does not answer."""
+        try:
+            return not self._request(self._query(1, _FAR_OFFSET), "offset check")
+        except AdapterError:
+            return None
+
+    def _read_pages(self, count: Callable[[], int | None]) -> _Read:  # noqa: C901, PLR0911, PLR0912, PLR0915
         """Page until an empty page, the sample limit, ``max_pages``, a failure or a lack of progress."""
         read = _Read()
         graph = read.graph
+        honours_offset = functools.cache(self._honours_offset)
         total: int | None = None  # the store's count of distinct triples, asked for only when it matters
         offset = 0  # solutions received, which is not len(graph) when the reader merged or repeated some
         previous: Counter[tuple[object, ...]] | None = None
+        was_short = False  # a page held less than was asked for: the data may have ended there
+        stalls = 0  # pages in a row that added nothing
         while True:
             if self._limit is not None and len(graph) >= self._limit:
                 read.stopped = "sampled"
                 return read
-            if self._max_pages is not None and read.pages >= self._max_pages:
+            capped = self._max_pages is not None and read.pages >= self._max_pages
+            if capped:
                 total = count()
             # Everything counted has arrived: one more row settles whether that is the end.
             confirming = total is not None and len(graph) == total == offset
-            if self._max_pages is not None and read.pages >= self._max_pages and not confirming:
-                read.stopped = "truncated"
-                read.warnings.append(f"stopped after max_pages={self._max_pages} without reaching the end of the data")
-                return read
-            size = 1 if confirming else self._page_size
+            # Past max_pages only that one row is asked for, and only when the data may all have fitted.
+            if capped and not (confirming or (total is None and was_short)):
+                return self._out_of_pages(read)
+            size = 1 if confirming or capped else self._page_size
             if self._limit is not None:
                 size = min(size, self._limit - len(graph))
             try:
                 page = self._fetch_page(size, offset, read.pages + 1)
             except AdapterError as exc:
-                if confirming:
+                # After a short page or a complete count the data held may be all there is: it is not thrown away.
+                if confirming or was_short:
                     read.warnings.append(f"{exc}; so the end of the data could not be confirmed")
                     return read
                 if read.pages == 0 or not self._allow_partial:
@@ -247,6 +260,9 @@ class SparqlAdapter:
             if not page:
                 read.saw_empty_page = True
                 return read
+            if capped:
+                return self._out_of_pages(read)
+            was_short = was_short or len(page) < size
             offset += len(page)
             before = len(graph)
             for triple in page:
@@ -256,16 +272,27 @@ class SparqlAdapter:
             # A sample ends at its limit; only blank nodes, new in every response, could keep it going past the data.
             if self._limit is None or (blank and len(graph) < self._limit):
                 total = count()
-            shape = _shape(page) if blank and total is None else None
-            repeated = len(graph) == before or (shape is not None and shape == previous)
-            # Past the count, pages of ground triples may go on (the store grew): they end when they repeat.
-            if repeated or (blank and total is not None and offset > total):
-                read.warnings.append(
-                    f"page {read.pages} added nothing new or went past the counted end, so paging stopped: the "
-                    "endpoint may ignore OFFSET, or distinct triples were merged on reading"
-                )
-                return read
+            shape = _shape(page) if blank else None
+            nothing_new = len(graph) == before
+            repeated = shape is not None and shape == previous
+            past_count = blank and total is not None and offset > total
             previous = shape
+            stalls = stalls + 1 if nothing_new else 0
+            # None of these proves that OFFSET is ignored (a store grows, blank-node pages look alike), so ask.
+            if nothing_new or past_count or (repeated and total is None):
+                honoured = honours_offset()
+                unanswered_stop = honoured is None and (nothing_new or (past_count and repeated))
+                if honoured is False or unanswered_stop or stalls >= _MAX_STALLS:
+                    read.warnings.append(
+                        f"page {read.pages} added nothing new or repeated an earlier one, so paging stopped: the "
+                        "endpoint may ignore OFFSET, or distinct triples were merged on reading"
+                    )
+                    return read
+
+    def _out_of_pages(self, read: _Read) -> _Read:
+        read.stopped = "truncated"
+        read.warnings.append(f"stopped after max_pages={self._max_pages} without reaching the end of the data")
+        return read
 
     def _compare_with_count(self, read: _Read, total: int | None) -> Completeness:
         """What a read that reached an apparent end can claim."""
@@ -288,6 +315,21 @@ class SparqlAdapter:
             )
         elif read.saw_empty_page or not held:
             return "complete"
+        return "unverified"
+
+    def _count_triples(self) -> int | None:
+        return self._count(f"SELECT DISTINCT ?s ?p ?o WHERE {{ {self._pattern()} }}")
+
+    def _count_again(self, read: _Read) -> Completeness:
+        """Pages are separate requests: count once more, to see a store that changed between them."""
+        total = self._count_triples()
+        if total == len(read.graph):
+            return "complete"
+        now = "could not be asked again" if total is None else f"is now {total}"
+        read.warnings.append(
+            f"the endpoint's count of distinct triples {now} after the last page ({len(read.graph)} were read), "
+            "so the store may have changed during the read"
+        )
         return "unverified"
 
     def _check_named_graphs(self, read: _Read) -> Completeness | None:
@@ -320,11 +362,12 @@ class SparqlAdapter:
     def fetch(self) -> tuple[Graph, SnapshotDeclaration]:
         """Page the store into a graph; raise :class:`AdapterError` on failure."""
         started = self._clock()
-        count = functools.cache(
-            lambda: self._count(f"SELECT DISTINCT ?s ?p ?o WHERE {{ {self._pattern()} }}"),
-        )
+        count = functools.cache(self._count_triples)
         read = self._read_pages(count)
         completeness = read.stopped or self._compare_with_count(read, count())
+        data_pages = read.pages - read.saw_empty_page
+        if completeness == "complete" and data_pages > 1:
+            completeness = self._count_again(read)
         if read.blank_pages > 1:
             total = count() if read.stopped is None else None  # a cut-short read is not worth another query
             above = "the number of triples" if total is None else str(total)
@@ -334,8 +377,8 @@ class SparqlAdapter:
                 "them in one response, if the endpoint returns that many at once"
             )
             completeness = _weaken(completeness, "unverified")
-        # After a failed page the endpoint is not asked for more.
-        if self._named_graph is None and read.stopped != "partial":
+        # A read that was cut short stays so labelled whatever the named graphs hold: they are not asked about.
+        if self._named_graph is None and read.stopped is None:
             found = self._check_named_graphs(read)
             if found is not None:
                 completeness = _weaken(completeness, found)
