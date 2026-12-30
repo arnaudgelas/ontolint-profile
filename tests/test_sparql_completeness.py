@@ -202,6 +202,24 @@ def test_a_failure_after_a_short_page_keeps_the_data(fake: Fake, cap: int | None
     assert "could not be confirmed" in _said(declaration)
 
 
+@pytest.mark.parametrize("refuse_count", ["COUNT|", ""])
+def test_a_failure_after_further_pages_of_a_capped_store_is_not_passed_over(fake: Fake, refuse_count: str) -> None:
+    fake.state.result_cap = 3
+    fake.state.refuse = rf"{refuse_count}OFFSET 6\b"  # the second page of three shows the first was not the last
+    with pytest.raises(AdapterError, match="page 3"):
+        _fetch(fake, page_size=10)
+    triples, declaration = _fetch(fake, page_size=10, allow_partial=True)
+    assert len(triples) == 6
+    assert declaration.completeness == "partial"
+
+
+def test_a_failure_after_the_shorter_last_page_keeps_the_data(fake: Fake) -> None:
+    fake.state.refuse = r"COUNT|OFFSET 10\b"
+    triples, declaration = _fetch(fake, page_size=4)
+    assert triples == set(TEN)
+    assert declaration.completeness == "unverified"
+
+
 def test_a_failure_after_a_short_page_is_partial_when_the_count_says_so(fake: Fake) -> None:
     fake.state.result_cap = 7
     fake.state.refuse = r"OFFSET 7\b"
