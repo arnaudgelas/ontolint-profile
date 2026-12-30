@@ -26,6 +26,7 @@ from ._secrets import (
     describe_parse_failure,
     describe_request_failure,
     parse_endpoint,
+    quiet_response_parsing,
     redirect_target,
 )
 from .base import AdapterError, Completeness, Consistency, Inference, SnapshotDeclaration
@@ -139,7 +140,7 @@ class SparqlAdapter:
             result = Graph()
             fmt = "nt" if "n-triples" in content_type else "turtle"
             try:
-                with exact_lexical_forms():
+                with exact_lexical_forms(), quiet_response_parsing():
                     result.parse(data=payload, format=fmt)
             except Exception as exc:  # noqa: BLE001 - as above
                 failure = describe_parse_failure(exc, fmt, content_type)

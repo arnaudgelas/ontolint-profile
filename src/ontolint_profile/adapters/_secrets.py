@@ -4,7 +4,8 @@ An endpoint URL can hold a password, a user name that is a token, and an API key
 is usually a token. So no message here repeats a value it was given, and a failure is described from its type and from
 text the standard library or this package wrote, not from whatever an exception happens to quote: ``http.client``
 quotes header values and request targets, ``urllib`` quotes redirect targets, and the RDF parsers quote the response,
-which a server or a proxy can fill with the request it received.
+which a server or a proxy can fill with the request it received. rdflib also logs and warns about the terms of a
+response while it parses it: :func:`quiet_response_parsing` stops that.
 """
 
 from __future__ import annotations
@@ -13,18 +14,67 @@ import base64
 import contextlib
 import http.client
 import ipaddress
+import logging
 import re
+import threading
 import urllib.error
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
 from http import HTTPStatus
+from typing import Any, cast
 from urllib.parse import SplitResult, quote, unquote_to_bytes, urljoin, urlsplit, urlunsplit
+
+import rdflib.term
+from rdflib.namespace import XSD
 
 _ENCODE_HINT = "if the user name or password contains '@', '/', '?' or '#', percent-encode it (%40, %2F, %3F, %23)"
 _NOT_VISIBLE_ASCII = re.compile(r"[^\x21-\x7e]")
 _SPACE_OR_CONTROL = re.compile(r"[\x00-\x20\x7f]")
-_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+_SENDABLE_HEADER_NAME = re.compile(r"[^:\s][^:\r\n]*")  # the rule of http.client
+_HEADER_TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 _MEDIA_TYPE = re.compile(r"[a-z0-9.+-]{1,40}/[a-z0-9.+-]{1,60}")
 _LATIN_1_END = 0xFF
+
+
+class _ResponseParsing(threading.local):
+    active = False
+
+
+_response_parsing = _ResponseParsing()
+
+
+def _not_from_a_response(_record: logging.LogRecord) -> bool:
+    return not _response_parsing.active
+
+
+# ``rdflib.term`` is the only logger the Turtle and N-Triples parsers reach: it quotes an IRI that is not valid, and,
+# with a traceback, a literal it cannot convert. The filter does nothing on a thread that is not parsing a response.
+logging.getLogger(rdflib.term.__name__).addFilter(_not_from_a_response)
+
+
+def _boolean_without_warning(lexical: str) -> bool:
+    """rdflib's ``xsd:boolean`` converter, which warns with the text of a value that is not one."""
+    if _response_parsing.active and lexical.lower() not in ("1", "true", "0", "false"):
+        return False  # what rdflib answers after warning
+    return rdflib.term._parseBoolean(lexical)  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+
+
+@contextlib.contextmanager
+def quiet_response_parsing() -> Generator[None]:
+    """Parse a response without rdflib repeating any of it in a log record or a warning, on this thread only.
+
+    Nothing is kept for later, and no logger level or warning filter changes: ``warnings.catch_warnings`` is not
+    thread-safe, so the one converter that warns is wrapped instead.
+    """
+    converters = rdflib.term._toPythonMapping  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+    # A converter the caller bound instead of rdflib's is left alone. The key is a URIRef, which no str equals.
+    if converters.get(XSD.boolean) is rdflib.term._parseBoolean:  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+        converters[XSD.boolean] = _boolean_without_warning
+    previous = _response_parsing.active
+    _response_parsing.active = True
+    try:
+        yield
+    finally:
+        _response_parsing.active = previous
 
 
 def _split(url: str) -> tuple[SplitResult, str, int | None]:
@@ -128,20 +178,40 @@ def _basic_authorization(parts: SplitResult) -> str | None:
     return f"Basic {base64.b64encode(credentials).decode()}"
 
 
-def clean_headers(headers: Mapping[str, str]) -> dict[str, str]:
-    """Trim surrounding whitespace, which HTTP ignores anyway, and refuse what ``http.client`` would quote back."""
-    cleaned: dict[str, str] = {}
-    for name, given in headers.items():
-        if not _HEADER_NAME.fullmatch(name):
-            raise ValueError("a header name is not a valid HTTP token (it is not shown)")
-        value = given.strip(" \t\r\n")  # a secret read from a file often ends with a newline
-        if any(char in "\r\n\0" or ord(char) > _LATIN_1_END for char in value):
-            source = " (ONTOLINT_SPARQL_AUTHORIZATION on the command line)" if name.lower() == "authorization" else ""
-            raise ValueError(
-                f"the value of the {name} header{source} must be one line of Latin-1 text (it is not shown)"
-            )
+def clean_headers(headers: Mapping[Any, Any]) -> dict[str, Any]:
+    """Trim surrounding whitespace, which HTTP ignores anyway, and refuse what ``http.client`` would quote back.
+
+    A library caller's ``bytes`` names and values and ``int`` values are accepted, as ``http.client`` accepts them.
+    """
+    cleaned: dict[str, Any] = {}
+    for given_name, given in headers.items():
+        name = _header_name(given_name)
+        shown = f"the {name} header" if _HEADER_TOKEN.fullmatch(name) else "a header"
+        if name.lower() == "authorization":
+            shown += " (ONTOLINT_SPARQL_AUTHORIZATION on the command line)"
+        value: str | bytes
+        # A secret read from a file often ends with a newline.
+        if isinstance(given, str):
+            value = given.strip(" \t\r\n")
+            sendable = all(ord(char) <= _LATIN_1_END and char not in "\r\n\0" for char in value)
+        elif isinstance(given, bytes | bytearray | memoryview):
+            value = bytes(cast("bytes", given)).strip(b" \t\r\n")
+            sendable = not any(byte in b"\r\n\0" for byte in value)
+        elif isinstance(given, int):
+            value, sendable = str(int(given)), True
+        else:
+            raise ValueError(f"the value of {shown} must be a str, bytes or int (it is not shown)")
+        if not sendable:
+            raise ValueError(f"the value of {shown} must be one line of Latin-1 text (it is not shown)")
         cleaned[name] = value
     return cleaned
+
+
+def _header_name(given: object) -> str:
+    name = given.decode("latin-1") if isinstance(given, bytes) else given
+    if not isinstance(name, str) or not name.isascii() or not _SENDABLE_HEADER_NAME.fullmatch(name):
+        raise ValueError("a header name cannot be sent in an HTTP request (it is not shown)")
+    return name
 
 
 def redirect_target(requested: str, location: str | None) -> str:
