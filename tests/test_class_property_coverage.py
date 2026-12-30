@@ -169,6 +169,7 @@ def test_an_unknown_pair_nothing_has_gets_no_row() -> None:
         ("ex:S sh:targetClass ex:Person ; sh:and ( ex:T ) . ex:T sh:property [ sh:path ex:p ] ; sh:node ex:S .", True),
         ("ex:S sh:targetClass ex:Org ; sh:property [ sh:path ex:p ] .", False),
         ("ex:S sh:targetClass ex:Person ; sh:property [ sh:path ex:p ; sh:maxCount 0 ] .", False),  # forbids it
+        ("ex:S sh:targetClass ex:Person ; sh:property [ sh:path ex:p ; sh:maxCount 1 ] .", True),
         ("ex:S sh:targetClass ex:Person ; sh:not [ sh:property [ sh:path ex:p ] ] .", False),
         ("ex:S sh:targetClass ex:Person ; sh:deactivated true ; sh:property [ sh:path ex:p ] .", False),
         ("ex:S sh:targetClass ex:Person ; sh:property [ sh:path ex:p ; sh:deactivated true ] .", False),
@@ -239,6 +240,24 @@ def test_the_matrix_stays_bounded_however_large_the_limit(limit: int) -> None:
     assert section["classes_truncated"] is section["properties_truncated"] is True
     # Only the matrix is bounded: the lists that grow linearly still follow the limit.
     assert len(graph["predicates_per_entity"]["classes"]) == min(limit, 101)
+
+
+def test_pairs_follow_the_order_of_the_rows_and_the_columns() -> None:
+    data = _ttl("ex:a a ex:Person ; ex:z 1 ; ex:b 1 . ex:c a ex:Person ; ex:z 1 . ex:d a ex:Org ; ex:z 1 ; ex:b 1 .")
+    section = _coverage(data, Graph())
+    assert [_short(p) for p in section["properties"]] == ["z", "b"]  # by holders, against the order of the names
+    assert [(_short(p["class"]), _short(p["property"])) for p in section["pairs"]] == [
+        ("Person", "z"),
+        ("Person", "b"),
+        ("Org", "z"),
+        ("Org", "b"),
+    ]
+
+
+@pytest.mark.parametrize(("limit", "truncated"), [(1, True), (2, False), (3, False)])
+def test_predicates_per_entity_says_when_a_class_has_no_row(limit: int, truncated: bool) -> None:
+    data = _ttl("ex:a a ex:Person . ex:b a ex:Org .")
+    assert _breadth(data, distribution_limit=limit)["truncated"] is truncated
 
 
 def test_the_three_class_sections_list_the_same_classes() -> None:
