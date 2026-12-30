@@ -30,12 +30,13 @@ Semantics:
   well-formed literal of another datatype is ``not_evaluable``; without one a literal of a known datatype is
   ``incompatible`` (an unknown datatype: see below).
 * A datatype is unknown here when it is neither an XSD built-in nor an RDF or OWL datatype named above (a mistyped
-  ``xsd:Integer`` is unknown too). Nothing is known about the value of its literal: it is ``compatible`` with its own
-  datatype (by name, the text unchecked), ``rdfs:Literal`` and ``rdfs:Resource``, ``incompatible`` with a class, with
-  ``rdf:langString`` (unless the ontology defines the datatype or gives it a built-in supertype) and where a built-in
-  base of it and one of the range have disjoint value spaces (``_value_spaces``), and ``not_evaluable`` against every
-  other datatype range. ``rdfs:subClassOf`` never makes it ``compatible``: whether the text is a value of that
-  datatype cannot be checked.
+  ``xsd:Integer`` is unknown too, as is ``rdfs:Literal`` written as a literal's datatype). Nothing is known about the
+  value of its literal: it is ``compatible`` with its own datatype (by name, the text unchecked), ``rdfs:Literal`` and
+  ``rdfs:Resource``, ``incompatible`` with a class, with ``rdf:langString`` (unless the ontology defines the datatype,
+  gives it a built-in supertype, or leads from it to a datatype of tagged strings) and where a built-in base of it and
+  one of the range have disjoint value spaces (``_value_spaces``), and ``not_evaluable`` against every other datatype
+  range. ``rdfs:subClassOf`` never makes it ``compatible``: whether the text is a value of that datatype cannot be
+  checked.
 * The text of a literal whose datatype restricts or is equivalent to an XSD datatype must be in that datatype's lexical
   space, or the literal is ``incompatible`` with every range but ``rdfs:Literal`` and ``rdfs:Resource``.
 * Resources never satisfy a datatype range; literals never satisfy a class range and, having no types, are never
@@ -122,6 +123,8 @@ class _Definitions(NamedTuple):
     own: frozenset[URIRef] = frozenset()
     # Those restricted from or equivalent to XSD datatypes, whose lexical spaces their literals share.
     lexical: Mapping[URIRef, frozenset[URIRef]] = MappingProxyType({})
+    # IRIs with an rdfs:subClassOf or owl:equivalentClass path, declared or not, to a datatype of tagged strings.
+    tagged: frozenset[Node] = frozenset()
     # IRIs declared to be classes, so that a literal typed with one is still no instance of it.
     classes: frozenset[Node] = _BUILT_IN_CLASSES
 
@@ -236,6 +239,23 @@ def _propagate(bases: dict[Node, set[URIRef]], inherits: Mapping[Node, set[Node]
                 pending.append(heir)
 
 
+def _may_hold_tagged_strings(ontology: Graph) -> frozenset[Node]:
+    """The nodes from which ``rdfs:subClassOf`` or equivalence leads to ``rdf:langString`` or ``rdf:PlainLiteral``.
+
+    Unlike the bases, this follows undeclared IRIs too: it is only used to withhold a violation.
+    """
+    found: set[Node] = set()
+    pending: list[Node] = [RDF.langString, RDF.PlainLiteral]
+    while pending:
+        node = pending.pop()
+        below = [*ontology.subjects(RDFS.subClassOf, node), *ontology.subjects(OWL.equivalentClass, node)]
+        for other in (*below, *ontology.objects(node, OWL.equivalentClass)):
+            if other not in found:
+                found.add(other)
+                pending.append(other)
+    return frozenset(found)
+
+
 def _definitions(ontology: Graph, datatype_nodes: set[Node]) -> _Definitions:
     """Read the definitions of the ontology's datatypes, without interpreting them.
 
@@ -259,6 +279,7 @@ def _definitions(ontology: Graph, datatype_nodes: set[Node]) -> _Definitions:
         bases={node: frozenset(subsets.get(node, ())) for node in (*own, *named(bounded))},
         own=own,
         lexical={node: frozenset(b for b in stated.get(node, ()) if str(b).startswith(_XSD)) for node in own},
+        tagged=_may_hold_tagged_strings(ontology),
         classes=_BUILT_IN_CLASSES | classes,
     )
 
@@ -308,7 +329,8 @@ def _outside_or_undecided(constraint: URIRef, lit: Literal, definitions: _Defini
         if _disjoint(values, constraint, definitions):
             return "incompatible"
         # Only a language-tagged literal is an rdf:langString, unless the ontology says more about this datatype.
-        silent = not values and URIRef(datatype) not in definitions.own
+        name = URIRef(datatype)
+        silent = not values and name not in definitions.own and name not in definitions.tagged
         return "incompatible" if constraint == RDF.langString and silent else "not_evaluable"
     bases = definitions.bases.get(constraint)
     if bases is None:
