@@ -1,8 +1,8 @@
 """Range verdicts for literals whose value is unknown (issue #150).
 
-``incompatible`` needs proof that the value is outside the range and ``compatible`` that it is inside; a literal of a
-datatype that is neither an XSD built-in nor an RDF or OWL datatype gives neither, except where the range does not
-depend on the value.
+A literal of a datatype that is neither an XSD built-in nor an RDF or OWL datatype is ``incompatible`` only where
+that is proven (disjoint value spaces) or cannot depend on the value (a class), and ``compatible`` only by name or
+where every literal is. Two verdicts on known literals are policy; both are pinned here.
 """
 
 from __future__ import annotations
@@ -48,25 +48,110 @@ SUBSET_OF_A_CLASS = "e:U a rdfs:Datatype ; rdfs:subClassOf e:C ."
 UNKNOWN_LITERALS = [UNDECLARED, DECLARED, SUBSET_OF_STRING, SUBSET_OF_INTEGER, CYCLE, TWO_SUPERTYPES, SUBSET_OF_A_CLASS]
 
 
+DATATYPE_RANGES = [
+    "xsd:integer",
+    "xsd:string",
+    "xsd:dateTimeStamp",
+    "xsd:yearMonthDuration",
+    "xsd:anySimpleType",
+    "xsd:NMTOKENS",
+    "xsd:Integer",
+    "owl:real",
+    "owl:rational",
+    "rdf:PlainLiteral",
+    "rdf:XMLLiteral",
+]
+# Ranges that no string, or no integer, is in. A mistyped name, anySimpleType and rdf:XMLLiteral prove nothing.
+NO_STRING = {"xsd:integer", "xsd:dateTimeStamp", "xsd:yearMonthDuration", "xsd:NMTOKENS", "owl:real", "owl:rational"}
+NO_INTEGER = {"xsd:string", "xsd:dateTimeStamp", "xsd:yearMonthDuration", "xsd:NMTOKENS", "rdf:PlainLiteral"}
+OUTSIDE = {SUBSET_OF_STRING: NO_STRING, SUBSET_OF_INTEGER: NO_INTEGER, TWO_SUPERTYPES: NO_STRING | NO_INTEGER}
+
+
 @pytest.mark.parametrize("ontology", UNKNOWN_LITERALS)
+@pytest.mark.parametrize("range_", DATATYPE_RANGES)
+def test_an_unknown_value_is_outside_only_what_its_supertypes_exclude(ontology: str, range_: str) -> None:
+    expected = "incompatible" if range_ in OUTSIDE.get(ontology, set()) else "not_evaluable"
+    assert _verdict(ontology, '"5"^^e:U', range_) == expected
+
+
 @pytest.mark.parametrize(
-    "range_",
+    ("supertype", "range_", "verdict"),
     [
-        "xsd:integer",
-        "xsd:string",
-        "xsd:dateTimeStamp",
-        "xsd:yearMonthDuration",
-        "xsd:anySimpleType",
-        "xsd:NMTOKENS",
-        "xsd:Integer",
-        "owl:real",
-        "owl:rational",
-        "rdf:PlainLiteral",
-        "rdf:XMLLiteral",
+        ("xsd:float", "xsd:double", "incompatible"),
+        ("xsd:float", "owl:real", "incompatible"),
+        ("xsd:decimal", "xsd:integer", "not_evaluable"),
+        ("xsd:positiveInteger", "xsd:negativeInteger", "not_evaluable"),  # one primitive: left undecided
+        ("owl:real", "xsd:byte", "not_evaluable"),
+        ("owl:rational", "xsd:string", "incompatible"),
+        ("xsd:anyURI", "xsd:string", "incompatible"),
+        ("xsd:hexBinary", "xsd:base64Binary", "incompatible"),
+        ("xsd:dateTime", "xsd:date", "incompatible"),
+        ("xsd:token", "xsd:NCName", "not_evaluable"),
+        ("xsd:string", "rdf:langString", "incompatible"),
+        ("rdf:langString", "rdf:langString", "not_evaluable"),
+        ("rdf:langString", "xsd:string", "incompatible"),
+        ("rdf:PlainLiteral", "rdf:langString", "not_evaluable"),
+        ("rdf:PlainLiteral", "xsd:string", "not_evaluable"),
+        ("rdf:PlainLiteral", "xsd:integer", "incompatible"),
+        ("xsd:string", "rdf:JSON", "not_evaluable"),
+        ("xsd:string", "rdf:HTML", "not_evaluable"),
+        ("xsd:string", "xsd:anyAtomicType", "not_evaluable"),
     ],
 )
-def test_an_unknown_value_is_neither_inside_nor_outside_a_datatype(ontology: str, range_: str) -> None:
-    assert _verdict(ontology, '"5"^^e:U', range_) == "not_evaluable"
+def test_only_disjoint_value_spaces_prove_a_violation(supertype: str, range_: str, verdict: str) -> None:
+    ontology = f"e:U a rdfs:Datatype ; rdfs:subClassOf {supertype} ."
+    assert _verdict(ontology, '"x"^^e:U', range_) == verdict
+
+
+def test_the_bases_of_a_custom_range_count_too() -> None:
+    ontology = SUBSET_OF_STRING + "e:I a rdfs:Datatype ; rdfs:subClassOf xsd:integer . e:T a rdfs:Datatype ."
+    assert _verdict(ontology, '"x"^^e:U', "e:I") == "incompatible"
+    assert _verdict(ontology, '"x"^^e:U', "e:T") == "not_evaluable"
+    assert _verdict(ontology + "e:T rdfs:subClassOf xsd:token .", '"x"^^e:U', "e:T") == "not_evaluable"
+
+
+@pytest.mark.parametrize("how", ["owl:onDatatype", "owl:equivalentClass"])
+def test_a_definition_base_proves_as_much_as_a_supertype(how: str) -> None:
+    ontology = f"e:U a rdfs:Datatype ; {how} xsd:integer ."
+    assert _verdict(ontology, '"5"^^e:U', "xsd:string") == "incompatible"
+    assert _verdict(ontology, '"5"^^e:U', "xsd:decimal") == "not_evaluable"
+
+
+def test_the_chain_stops_at_an_iri_that_is_no_datatype_of_the_ontology() -> None:
+    ontology = "e:U a rdfs:Datatype ; rdfs:subClassOf e:E . e:E rdfs:subClassOf xsd:string ."
+    assert _verdict(ontology, '"x"^^e:U', "xsd:integer") == "not_evaluable"
+
+
+def test_a_supertype_can_turn_an_undecided_value_into_a_violation() -> None:
+    ontology = "e:D a rdfs:Datatype ; owl:oneOf ( 1 2 ) ; rdfs:subClassOf xsd:integer ."
+    assert _verdict(ontology, '"abc"', "e:D") == "incompatible"
+    assert _verdict(ontology, "1", "e:D") == "not_evaluable"
+
+
+# Changed by #150 (main reads it as a class range): nothing shows that the value is outside.
+def test_a_literal_of_an_undeclared_datatype_is_not_outside_its_own_range() -> None:
+    literal = '"POINT(1 2)"^^e:wkt'
+    assert _verdict("", literal, "e:wkt") == "not_evaluable"
+    assert _verdict("e:wkt rdfs:subClassOf xsd:string .", literal, "e:wkt") == "not_evaluable"
+    assert _verdict("", '"POINT(1 2)"', "e:wkt") == "incompatible"
+    assert _verdict("", literal, "e:other") == "incompatible"
+
+
+@pytest.mark.parametrize("kind", ["owl:Class", "rdfs:Class", "owl:DeprecatedClass"])
+def test_a_declared_class_holds_no_literal(kind: str) -> None:
+    assert _verdict(f"e:wkt a {kind} .", '"x"^^e:wkt', "e:wkt") == "incompatible"
+
+
+def test_the_built_in_classes_hold_no_literal() -> None:
+    assert _verdict("", '"x"^^owl:Thing', "owl:Thing") == "incompatible"
+
+
+@pytest.mark.parametrize(
+    ("ontology", "literal", "range_"),
+    [("e:D a rdfs:Datatype .", '"POINT(1 2)"', "e:D"), ("", "5", "xsd:Integer")],
+)
+def test_the_two_verdicts_that_are_policy(ontology: str, literal: str, range_: str) -> None:
+    assert _verdict(ontology, literal, range_) == "incompatible"
 
 
 @pytest.mark.parametrize("ontology", UNKNOWN_LITERALS)

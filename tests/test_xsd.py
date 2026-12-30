@@ -225,10 +225,15 @@ def test_a_literal_never_satisfies_a_class_range() -> None:
     ontology.add((EX.employer, RDFS.range, EX.Organization))
     data = Graph()
     data.add((EX.a, EX.employer, Literal("ACME")))
-    data.add((EX.b, EX.employer, _lit("ACME", EX.Organization)))  # not declared a datatype: still a class range
+    # Changed by #150: the IRI types the literal and nothing declares it a class, so it may be a datatype.
+    data.add((EX.b, EX.employer, _lit("ACME", EX.Organization)))
     range_side = _evaluate(ontology, data)["range"]
     assert isinstance(range_side, dict)
-    assert (range_side["compatible"], range_side["incompatible"]) == (0, 2)
+    assert (range_side["compatible"], range_side["incompatible"], range_side["not_evaluable"]) == (0, 1, 1)
+    ontology.add((EX.Organization, RDF.type, OWL.Class))  # a declared class holds no literal, whatever types it
+    range_side = _evaluate(ontology, data)["range"]
+    assert isinstance(range_side, dict)
+    assert (range_side["compatible"], range_side["incompatible"], range_side["not_evaluable"]) == (0, 2, 0)
 
 
 def test_a_resource_never_satisfies_an_ontology_defined_datatype_range() -> None:
