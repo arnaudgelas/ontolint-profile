@@ -23,8 +23,9 @@ Semantics:
   The SPARQL in a shapes graph is executed on the data.
 * ``not_evaluable``: the shape was not fully checked. pyshacl is run without the Advanced Features and JavaScript, so
   it ignores ``sh:js``, ``sh:rule``, ``sh:expression`` and a ``sh:qualifiedValueShape`` on a node shape; a SPARQL
-  query (of ``sh:sparql`` or of a custom constraint component) cannot call a SHACL function the shapes graph
-  declares, so the results of such a constraint are all dropped, being possibly made up; it backs out
+  query (of ``sh:sparql`` or of the validator a custom constraint component uses on that shape) cannot call a
+  function rdflib has no implementation for, such as one the shapes graph declares, so the results of that
+  constraint on that shape are all dropped, being possibly made up; it backs out
   of recursive shapes after a few levels, so shapes they hand nodes to through ``sh:property`` are not fully checked
   either; and it skips a shape with an ill-formed ``sh:deactivated``. It treats all of
   these as conforming. A shape that depends on such a shape (``sh:property``, ``sh:node``, ``sh:not``, ...) is not
@@ -32,7 +33,8 @@ Semantics:
   can turn into a failure that was never established. All results of that component of that shape are then dropped,
   also any that would have held anyway (the report does not tell them apart), and the shape is listed in
   ``skipped_constraints`` as ``negated_unevaluated_shape``. A shape with a custom ``sh:target`` is also
-  ``not_evaluable``, because which nodes it selects is unknown; the nodes its other targets select are checked.
+  ``not_evaluable``, because which nodes it selects is unknown, and so are the shapes it hands nodes to through
+  ``sh:property``; the nodes its other targets select are checked.
 * At graph level a node conforms only if every shape that targets it was checked in full. A node with a finding does
   not conform, however it was checked. The other nodes targeted by a shape that was not checked in full have no verdict:
   they are left out of the node counts and rates, and counted in ``unevaluated_node_count``.
@@ -83,16 +85,26 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Generator, Iterable, Mapping
 from collections.abc import Collection as Collection_
 from contextlib import contextmanager
+from functools import cache, partial
 from types import SimpleNamespace
 from typing import Any, cast
 
 from pyshacl import validate  # pyright: ignore[reportUnknownVariableType]  # pyshacl is partly untyped
 from pyshacl.errors import ReportableRuntimeError, ShapeLoadError, ShapeRecursionWarning
 from pyshacl.helper.expression_helper import value_nodes_from_path  # pyright: ignore[reportUnknownVariableType]  # pyshacl is partly untyped
+from pyshacl.helper.sparql_query_helper import SPARQLQueryHelper
 from pyshacl.rdfutil.inoculate import inoculate
 from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 from rdflib.collection import Collection
 from rdflib.namespace import OWL, SH
+from rdflib.plugins.sparql.algebra import (
+    translatePName,
+    translatePrologue,
+    traverse,  # pyright: ignore[reportUnknownVariableType]  # rdflib leaves its argument untyped
+)
+from rdflib.plugins.sparql.operators import _CUSTOM_FUNCTIONS  # pyright: ignore[reportPrivateUsage]  # no public list
+from rdflib.plugins.sparql.parser import parseQuery
+from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.term import BNode, Node
 
 MAX_VIOLATIONS = 100
@@ -100,9 +112,6 @@ _RECURSION_PASSES = 6  # pyshacl backs out of a recursive shape before this many
 _SEVERITIES = ("Info", "Violation", "Warning")
 _TARGET_PREDS = (SH.targetClass, SH.targetNode, SH.targetSubjectsOf, SH.targetObjectsOf)
 _UNRUN_PREDS = (SH.js, SH.rule, SH.expression)  # constraints pyshacl ignores as it is run here
-_FUNCTION_TYPES = (SH.Function, SH.SPARQLFunction, SH.JSFunction)  # not registered without the Advanced Features
-# a function call in a query: <iri>( or prefix:name(
-_CALL = re.compile(r"(?:<([^<>\s]*)>|(?<![\w?$<])(?:[^\W\d][\w.-]*)?:([\w.-]*))\s*\(")
 _UNEVALUABLE_TARGETS = (SH.target,)
 _MISSING = frozenset({"MinCountConstraintComponent", "QualifiedMinCountConstraintComponent"})
 _EXCESS = frozenset({"MaxCountConstraintComponent", "QualifiedMaxCountConstraintComponent"})
@@ -368,8 +377,25 @@ def _deactivation(shapes: Graph, shape: Node) -> str:
     return "invalid" if value.value else "on"
 
 
+def _is_disjoint(shapes: Graph, shape: Node) -> bool:
+    """``sh:qualifiedValueShapesDisjoint`` as pyshacl reads it: only a boolean true counts, not the string "false"."""
+    values = shapes.objects(shape, SH.qualifiedValueShapesDisjoint)
+    return any(isinstance(v, Literal) and v.value is True for v in values)
+
+
+def _value_shapes_beside(shapes: Graph) -> Callable[[Node], set[Node]]:
+    """The ``sh:qualifiedValueShape`` values declared under one parent, read once: a parent can have very many."""
+
+    @cache
+    def of_parent(parent: Node) -> set[Node]:
+        return {v for p in shapes.objects(parent, SH.property) for v in shapes.objects(p, SH.qualifiedValueShape)}
+
+    return of_parent
+
+
 def _references(shapes: Graph, shape_nodes: set[Node]) -> dict[Node, set[Node]]:
     """The shapes pyshacl consults while it evaluates each shape."""
+    beside = _value_shapes_beside(shapes)
     out: dict[Node, set[Node]] = {}
     for shape in shape_nodes:
         refs: set[Node] = set()
@@ -379,11 +405,10 @@ def _references(shapes: Graph, shape_nodes: set[Node]) -> dict[Node, set[Node]]:
             for head in shapes.objects(shape, predicate):
                 refs.update(_list_members(shapes, head))
         # a disjoint qualified shape also consults its siblings' value shapes, even those of deactivated siblings
-        if any(getattr(v, "value", None) for v in shapes.objects(shape, SH.qualifiedValueShapesDisjoint)):
+        # (a shape's own value shapes are among them, and referenced already)
+        if _is_disjoint(shapes, shape):
             for parent in shapes.subjects(SH.property, shape):
-                for sibling in shapes.objects(parent, SH.property):
-                    if sibling != shape:
-                        refs.update(shapes.objects(sibling, SH.qualifiedValueShape))
+                refs |= beside(parent)
         out[shape] = refs & shape_nodes
     return out
 
@@ -450,55 +475,91 @@ def _custom_components(shapes: Graph) -> list[tuple[Node, list[Node]]]:
     return out
 
 
-def _calls(query: str, functions: set[str]) -> bool:
-    """Whether ``query`` may call one of ``functions``.
+def _validator_queries(shapes: Graph, component: Node, *, property_shape: bool) -> list[tuple[Node, Node]]:
+    """(validator, query) for each validator pyshacl may use for ``component`` on such a shape.
 
-    The query is not parsed: a call written as ``<iri>(`` or ``prefix:name(`` is matched on the end of the function
-    IRI, without resolving the prefix, so this errs towards yes.
+    It takes one for the kind of shape (``sh:propertyValidator``, ``sh:nodeValidator``), else a ``sh:validator``; where
+    there are several of the kind it takes any one of them.
     """
-    for iri, name in _CALL.findall(query):
-        called = iri or name
-        for function in functions:
-            if function.endswith(called) and (function == called or function[-len(called) - 1] in "/#:_.-="):
-                return True
-        if not called:
-            return True
-    return False
-
-
-def _function_calls(shapes: Graph, shape_nodes: Iterable[Node]) -> dict[Node, set[str]]:
-    """Per shape, the constraint components whose query calls a SHACL function (SHACL-AF, section 5).
-
-    The functions are not registered without the Advanced Features, so a call errors in every solution. That can hide
-    a result (``FILTER``) or make one up (``FILTER NOT EXISTS``, ``ASK``).
-    """
-    functions = {str(f) for t in _FUNCTION_TYPES for f in shapes.subjects(RDF.type, t)}
-    if not functions:
-        return {}
-
-    def calls(holder: Node) -> bool:
-        return any(_calls(str(q), functions) for p in (SH.select, SH.ask) for q in shapes.objects(holder, p))
-
-    components = [
-        (_component(component), mandatory)
-        for component, mandatory in _custom_components(shapes)
-        if any(
-            calls(validator)
-            for p in (SH.validator, SH.nodeValidator, SH.propertyValidator)
-            for validator in shapes.objects(component, p)
-        )
-    ]
-    out: dict[Node, set[str]] = {}
-    for shape in shape_nodes:
-        found = {name for name, mandatory in components if all((shape, path, None) in shapes for path in mandatory)}
-        if any(calls(constraint) for constraint in shapes.objects(shape, SH.sparql)):
-            found.add("SPARQLConstraintComponent")
-        if found:
-            out[shape] = found
+    of_node = set(shapes.objects(component, SH.nodeValidator))
+    of_property = set(shapes.objects(component, SH.propertyValidator))
+    specific = of_property if property_shape else of_node
+    out: list[tuple[Node, Node]] = []
+    for validator in specific or set(shapes.objects(component, SH.validator)) - of_node - of_property:
+        types = set(shapes.objects(validator, RDF.type))
+        if SH.SPARQLSelectValidator in types:
+            predicate = SH.select
+        elif SH.SPARQLAskValidator in types or (validator, SH.select, None) not in shapes:
+            predicate = SH.ask
+        else:
+            predicate = SH.select
+        out.extend((validator, query) for query in shapes.objects(validator, predicate))
     return out
 
 
-def _dependencies(shapes: Graph, shape: Node) -> list[tuple[str, Node, str]]:
+def _runs(shapes: Graph, holder: Node, query: str, *, property_shape: bool) -> bool:
+    """Whether every function ``query`` calls is one rdflib can call.
+
+    The query is parsed as it is executed: with the ``sh:prefixes`` of ``holder``, read by pyshacl's own code, and the
+    prefixes rdflib binds on any graph (those of the data file do not reach the graph pyshacl is given). A call to
+    anything else errors in every solution. That can hide a result (``FILTER``) or make one up (``FILTER NOT EXISTS``,
+    ``ASK``). A query that cannot be read here counts as not run.
+    """
+    called: set[Node] = set()
+
+    def collect(node: object) -> None:
+        if isinstance(node, CompValue) and node.name == "Function":
+            called.add(cast("Node", node["iri"]))
+
+    try:
+        owner: Any = SimpleNamespace(sg=SimpleNamespace(graph=shapes))  # all the helper reads of a shape here
+        helper = SPARQLQueryHelper(owner, holder, query)
+        helper.collect_prefixes()
+        if property_shape:  # pyshacl writes the path into the text; any IRI parses the same
+            query = helper.bind_path_regex.sub(r"\g<1><urn:path>", query)
+        with _quiet_logging(), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            text = helper.apply_prefixes(query)  # pyright: ignore[reportUnknownMemberType]  # untyped
+            parsed: Any = parseQuery(text)
+            prologue = translatePrologue(parsed[0], None, dict(Graph().namespaces()))
+            resolved = traverse(parsed[1], visitPost=partial(translatePName, prologue=prologue))
+            traverse(resolved, visitPost=collect)
+    except Exception:  # noqa: BLE001 - whatever cannot be read cannot be said to run
+        return False
+    return all(function in _CUSTOM_FUNCTIONS for function in called)
+
+
+# (shape, constraint component, sh:sparql constraint or None): what identifies the results of one query on one shape
+_Query = tuple[Node, Node, Node | None]
+
+
+def _unrun_queries(shapes: Graph, shape_nodes: Iterable[Node]) -> set[_Query]:
+    """The queries pyshacl executes that call a function it cannot call."""
+
+    @cache
+    def runs(holder: Node, query: Node, property_shape: bool) -> bool:  # noqa: FBT001 - a cache key
+        return _runs(shapes, holder, str(query), property_shape=property_shape)
+
+    components = _custom_components(shapes)
+    out: set[_Query] = set()
+    for shape in shape_nodes:
+        property_shape = (shape, SH.path, None) in shapes
+        for constraint in shapes.objects(shape, SH.sparql):
+            off = set(shapes.objects(constraint, SH.deactivated))
+            if off and all(isinstance(v, Literal) and v.value is True for v in off):
+                continue
+            if not all(runs(constraint, q, property_shape) for q in shapes.objects(constraint, SH.select)):
+                out.add((shape, SH.SPARQLConstraintComponent, constraint))
+        for component, mandatory in components:
+            if not all((shape, path, None) in shapes for path in mandatory):
+                continue
+            queries = _validator_queries(shapes, component, property_shape=property_shape)
+            if not all(runs(validator, q, property_shape) for validator, q in queries):
+                out.add((shape, component, None))
+    return out
+
+
+def _dependencies(shapes: Graph, shape: Node, beside: Callable[[Node], set[Node]]) -> list[tuple[str, Node, str]]:
     """(constraint component that reports it, referenced shape, polarity) for each reference of ``shape``."""
     out = [("PropertyConstraintComponent", t, _SAME) for t in shapes.objects(shape, SH.property)]
     out += [("NodeConstraintComponent", t, _SAME) for t in shapes.objects(shape, SH.node)]
@@ -511,20 +572,21 @@ def _dependencies(shapes: Graph, shape: Node) -> list[tuple[str, Node, str]]:
         out += [
             (component, t, polarity) for head in shapes.objects(shape, predicate) for t in _list_members(shapes, head)
         ]
-    return out + _qualified_dependencies(shapes, shape)
+    return out + _qualified_dependencies(shapes, shape, beside)
 
 
-def _qualified_dependencies(shapes: Graph, shape: Node) -> list[tuple[str, Node, str]]:
+def _qualified_dependencies(
+    shapes: Graph, shape: Node, beside: Callable[[Node], set[Node]]
+) -> list[tuple[str, Node, str]]:
     values = set(shapes.objects(shape, SH.qualifiedValueShape))
     if not values or _qualifies_a_node_shape(shapes, shape):
         return []
     declared: set[Node] = set()  # by the shape and by those that share a parent with it
-    if any(getattr(v, "value", None) for v in shapes.objects(shape, SH.qualifiedValueShapesDisjoint)):
+    if _is_disjoint(shapes, shape):
         for parent in shapes.subjects(SH.property, shape):
-            for sibling in shapes.objects(parent, SH.property):
-                declared.update(shapes.objects(sibling, SH.qualifiedValueShape))
+            declared |= beside(parent)
     # pyshacl's siblings of a value shape are all of those but itself, also when the shape has several values
-    siblings = set[Node]().union(*(declared - {v} for v in values))
+    siblings = declared - values if len(values) == 1 else declared
     out: list[tuple[str, Node, str]] = []
     # a value that conforms to a disjoint sibling is not counted, so the sibling works against the count
     for parameter, component, of_value, of_sibling in (
@@ -542,23 +604,27 @@ class _Coverage:
 
     def __init__(self, shapes: Graph, states: dict[Node, str]) -> None:
         active = {s for s, state in states.items() if state != "off"}
-        self._deps = {
-            s: [d for d in _dependencies(shapes, s) if d[1] in active] if states[s] == "on" else [] for s in active
-        }
         refs = _references(shapes, set(states))
         on = {s for s, state in states.items() if state == "on"}
         self.recursive = _cyclic({s: refs[s] & on for s in on})
-        self.calls = _function_calls(shapes, active)
+        self.queries = _unrun_queries(shapes, active)
+        self.calls = {shape for shape, _, _ in self.queries}
         # may_pass: a node can conform only because something was not run. may_fail: it can fail only because of that.
         self.may_pass = {s for s in active if states[s] == "invalid" or s in self.recursive or s in self.calls}
         self.may_pass |= {s for s in active for p in _UNRUN_PREDS if (s, p, None) in shapes}
         self.may_pass |= {s for s in active if _qualifies_a_node_shape(shapes, s)}
         self.may_fail = set(self.calls)
+        # with nothing unrun there is nothing to hand on, and a large sibling family costs its square to list
+        beside = _value_shapes_beside(shapes)
+        self._deps = {
+            s: [d for d in _dependencies(shapes, s, beside) if d[1] in active] if states[s] == "on" else []
+            for s in (active if self.may_pass or self.may_fail else ())
+        }
         self._propagate()
         self.partial = self.may_pass | self.may_fail
         # looked up once per result: a node shape can have many references and many results
         self._negated = {
-            (shape, component)
+            (shape, SH[component])
             for shape, deps in self._deps.items()
             for component, ref, polarity in deps
             if self._unsound_failure(ref, polarity)
@@ -588,11 +654,11 @@ class _Coverage:
 
     def negated(self, result: dict[str, Any]) -> bool:
         """Whether the result is a failure only because something was taken to conform without being run."""
-        return (result["_source"], result["component"]) in self._negated
+        return (result["_source"], result["_component"]) in self._negated
 
     def made_up(self, result: dict[str, Any]) -> bool:
         """Whether the result is of a query that calls a function that was not there to be called."""
-        return result["component"] in self.calls.get(result["_source"], ())
+        return (result["_source"], result["_component"], result["_constraint"]) in self.queries
 
 
 def _skipped(
@@ -614,13 +680,14 @@ def _skipped(
     return out
 
 
-def _below_recursion(shapes: Graph, recursive: set[Node], run: set[Node]) -> set[Node]:
-    """Shapes handed nodes through ``sh:property`` from a recursive shape.
+def _handed_on(shapes: Graph, starts: set[Node], run: set[Node]) -> set[Node]:
+    """``starts`` and the shapes they hand nodes to through ``sh:property``, at any depth.
 
-    pyshacl backs out before the deeper nodes reach them, so a node without a finding may never have been checked.
+    From a recursive shape pyshacl backs out before the deeper nodes reach them, and what a custom ``sh:target``
+    selects is unknown, so a node without a finding may never have been checked.
     """
     refs = {s: set(shapes.objects(s, SH.property)) & run for s in run}
-    return _reach(refs, recursive & run, lambda _: True)
+    return _reach(refs, starts & run, lambda _: True)
 
 
 def _declares_target(shapes: Graph, shape: Node) -> bool:
@@ -679,6 +746,8 @@ def _read_results(report: Graph, label: _Labels, report_label: _Labels) -> list[
             "severity": _severity(report.value(res, SH.resultSeverity)),
             "_focus": focus,
             "_source": source,
+            "_component": report.value(res, SH.sourceConstraintComponent),
+            "_constraint": report.value(res, SH.sourceConstraint),
         }
         if msg is not None:
             row["message"] = str(msg)
@@ -1097,7 +1166,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     skipped = _skipped(shapes, shape_nodes - excluded, states, coverage, label)
     skipped += [{"shape": label(s), "construct": "negated_unevaluated_shape"} for s in dropped]
     custom = {s for s in shape_nodes - excluded for p in _UNEVALUABLE_TARGETS if (s, p, None) in shapes}
-    unevaluable = coverage.partial | broken | custom | _below_recursion(shapes, coverage.recursive, run)
+    unevaluable = coverage.partial | broken | custom | _handed_on(shapes, coverage.recursive | custom, run)
 
     nested = _nested(shapes, shape_nodes, excluded) - excluded
     entries = {
