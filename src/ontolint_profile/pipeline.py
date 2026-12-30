@@ -374,6 +374,12 @@ def text_report(profile: PopulationProfile) -> str:
             + (f"; {shapes['unevaluated_node_count']} nodes not evaluated" if shapes["unevaluated_node_count"] else "")
             + (" (SHACL validation failed, see shapes.error)" if "error" in profile.shapes else "")
         )
+        if shapes["unevaluable_shapes"] and "error" not in profile.shapes:
+            targets = sum(1 for skipped in shapes["skipped_constraints"] if skipped["construct"] == "target")
+            lines.append(
+                f"shapes not fully checked: {len(shapes['unevaluable_shapes'])}"
+                + (f" ({targets} with a custom sh:target, whose nodes are not counted)" if targets else "")
+            )
         if shapes["excluded_shapes"]:
             lines.append(f"shapes excluded as deactivated: {len(shapes['excluded_shapes'])}")
     return "\n".join(lines)

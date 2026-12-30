@@ -1,6 +1,7 @@
 """What was not fully checked never reads as conforming, and never yields a failure of its own (issue #75)."""
 
 import warnings
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -455,3 +456,68 @@ def test_a_large_family_of_disjoint_siblings_is_read_once_per_parent(monkeypatch
     monkeypatch.setattr(shapes, "objects", counted)
     _Coverage(shapes, dict.fromkeys(_find_shapes(shapes), "on"))
     assert lookups < 40 * family
+
+
+_PASSES, _FAILS = "ASK { $value a <https://example.test/C> }", "ASK { $value a <urn:absent> }"
+
+
+def _ask_component(*queries: str, extra: str = "") -> str:
+    validators = ", ".join(
+        f'[ a sh:SPARQLAskValidator ; sh:message "{n}" ; sh:ask "{query}" ]' for n, query in enumerate(queries)
+    )
+    return (
+        f"ex:Component a sh:ConstraintComponent ; sh:parameter [ sh:path ex:flag ] {extra} ; "
+        f"sh:validator {validators} . "
+    )
+
+
+def test_validators_that_differ_leave_no_verdict_and_no_result() -> None:
+    # pyshacl takes any one of them, differently from run to run (#191)
+    r = run(_ask_component(_PASSES, _FAILS) + "ex:S sh:targetClass ex:C ; ex:flag 1 .")
+    assert (shape(r, "S")["status"], population(r)) == ("not_evaluable", (0, 0, 0, 1, None, 0))
+    assert r["graph"]["skipped_constraints"] == [{"shape": _EX + "S", "construct": "sparql_choice"}]
+
+
+def test_validators_that_differ_only_in_their_messages_are_trusted() -> None:
+    r = run(_ask_component(_FAILS, _FAILS) + "ex:S sh:targetClass ex:C ; ex:flag 1 .")
+    assert (population(r), r["graph"]["skipped_constraints"]) == ((1, 0, 1, 0, 1.0, 1), [])
+
+
+def test_several_values_of_one_parameter_leave_no_verdict() -> None:
+    # SHACL makes each value its own constraint, but pyshacl checks one of them only, so a failing one can be missed
+    component = _ask_component("ASK { $value a $flag }")
+    r = run(component + "ex:S sh:targetClass ex:C ; ex:flag ex:C, ex:D .")
+    assert (shape(r, "S")["status"], population(r)) == ("not_evaluable", (0, 0, 0, 1, None, 0))
+
+
+def test_parameters_of_one_local_name_share_a_binding_and_leave_no_verdict() -> None:
+    component = _ask_component(
+        "ASK { FILTER($flag = 1) }", extra=", [ sh:path <https://other.test/flag> ; sh:optional true ]"
+    )
+    r = run(component + "ex:S sh:targetClass ex:C ; ex:flag 1 ; <https://other.test/flag> 2 .")
+    assert (shape(r, "S")["status"], population(r)) == ("not_evaluable", (0, 0, 0, 1, None, 0))
+
+
+def test_a_choice_under_negation_invents_no_violation() -> None:
+    r = run(_ask_component(_PASSES, _FAILS) + "ex:S sh:targetClass ex:C ; sh:not [ ex:flag 1 ] .")
+    assert population(r) == (0, 0, 0, 1, None, 0)
+
+
+def test_no_query_is_trusted_when_calls_can_no_longer_be_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    # a release of rdflib that parses otherwise must not make every query look runnable
+    monkeypatch.setattr("ontolint_profile.shapes._detects_calls", lambda: False)
+    r = run('ex:S sh:targetClass ex:C ; sh:sparql [ sh:select "SELECT $this WHERE { }" ] .')
+    assert shape(r, "S")["status"] == "not_evaluable"
+
+
+def test_the_text_report_says_that_shapes_were_not_fully_checked(tmp_path: Path) -> None:
+    # a custom target selects no node the profiler knows, so no node count would show that anything was left out
+    onto, data, shapes = tmp_path / "o.ttl", tmp_path / "d.ttl", tmp_path / "s.ttl"
+    onto.write_text("")
+    data.write_text("<https://example.test/a> a <https://example.test/C> .\n")
+    shapes.write_text(_PREFIXES + "ex:S sh:target [ a sh:SPARQLTarget ] ; sh:class ex:D .\n")
+    text = profile_files(onto, data, format="text", options=ProfileOptions(shapes_path=shapes))
+    assert "shapes not fully checked: 1 (1 with a custom sh:target, whose nodes are not counted)" in text
+    shapes.write_text(_PREFIXES + "ex:S sh:targetClass ex:C ; sh:class ex:C .\n")
+    text = profile_files(onto, data, format="text", options=ProfileOptions(shapes_path=shapes))
+    assert "not fully checked" not in text
