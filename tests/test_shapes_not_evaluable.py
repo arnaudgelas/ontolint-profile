@@ -7,7 +7,7 @@ import pytest
 from rdflib import Graph
 
 from ontolint_profile.pipeline import ProfileOptions, profile_files
-from ontolint_profile.shapes import _calls, profile_shapes  # pyright: ignore[reportPrivateUsage]
+from ontolint_profile.shapes import _Coverage, _find_shapes, profile_shapes  # pyright: ignore[reportPrivateUsage]
 
 _PREFIXES = """
 @prefix ex: <https://example.test/> .
@@ -322,16 +322,136 @@ def test_a_query_that_calls_no_declared_function_keeps_its_results() -> None:
     assert shape(r, "S")["status"] == "observed_invalid"
 
 
+def _function_shapes(constraints: str) -> str:
+    return _FUNCTION + f"ex:S sh:targetClass ex:C ; {constraints} ."
+
+
+_KEPT = 'sh:sparql [ sh:select "SELECT $this WHERE { $this ?p ?o }" ]'
+
+
+def test_only_the_results_of_the_constraint_that_calls_the_function_are_dropped() -> None:
+    r = run(_function_shapes(f'{_KEPT}, [ sh:select "SELECT $this WHERE {{ FILTER({_F}(1)) }}" ]'))
+    assert population(r) == (1, 0, 1, 0, 1.0, 1)
+    assert (shape(r, "S")["status"], shape(r, "S")["violation_result_count"]) == ("not_evaluable", 1)
+
+
+def test_a_deactivated_constraint_that_calls_a_function_withholds_nothing() -> None:
+    off = f'sh:sparql [ sh:deactivated true ; sh:select "SELECT $this WHERE {{ FILTER({_F}(1)) }}" ]'
+    r = run(_function_shapes(f"{_KEPT} ; {off}"))
+    assert (shape(r, "S")["status"], population(r)) == ("observed_invalid", (1, 0, 1, 0, 1.0, 1))
+
+
 @pytest.mark.parametrize(
-    ("query", "calls"),
+    "where",
     [
-        ("FILTER(<https://example.test/f>(?v))", True),
-        ("FILTER(ex:f (?v))", True),
-        ("FILTER(é:f(?v))", True),
-        ("FILTER(:f(?v))", True),
-        ("FILTER(xsd:string(?v) = 'x' && STR(?v) = 'f')", False),
-        ("$this ex:f ?v", False),
+        '{ $this ?p ?o FILTER(?o != \\"Error: (none)\\") }',
+        "{ $this ?p ?o } # TODO: (later)",
+        "{ $this ?p ?o FILTER(xsd:string(?o) != '') }",
     ],
 )
-def test_calls_of_declared_functions_are_recognised_by_name(query: str, calls: bool) -> None:
-    assert _calls(query, {"https://example.test/f"}) is calls
+def test_text_that_only_looks_like_a_call_keeps_the_results(where: str) -> None:
+    declared = "ex:to_string a sh:SPARQLFunction . ex:none a sh:SPARQLFunction . "
+    r = run(declared + f'ex:S sh:targetClass ex:C ; sh:sparql [ sh:select "SELECT $this WHERE {where}" ] .')
+    assert population(r) == (1, 0, 1, 0, 1.0, 1)
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "?o<ex:limit()",  # no space: not an IRI, a comparison with a call
+        "ex:limit ()",
+        "<https://example.test/undeclared>(?o)",  # no declaration makes it run either (#177)
+        "xsd:date(?o) = ?o",  # a cast rdflib does not have
+    ],
+)
+def test_a_call_that_rdflib_cannot_make_is_found_however_it_is_written(condition: str) -> None:
+    query = f"SELECT $this WHERE {{ $this ?p ?o . FILTER NOT EXISTS {{ FILTER({condition}) }} }}"
+    r = run(
+        'ex:P sh:declare [ sh:prefix "ex" ; sh:namespace "https://example.test/" ] . '
+        f'ex:S sh:targetClass ex:C ; sh:sparql [ sh:prefixes ex:P ; sh:select "{query}" ] .'
+    )
+    assert population(r) == (0, 0, 0, 1, None, 0)
+    assert [c["construct"] for c in r["graph"]["skipped_constraints"]] == ["sparql_function"]
+
+
+def test_a_path_written_into_a_query_is_parsed_with_it() -> None:
+    r = run(
+        "ex:S sh:targetClass ex:C ; sh:property [ sh:path ex:p ; "
+        'sh:sparql [ sh:select "SELECT $this ?value WHERE { $this $PATH* ?value }" ] ] .',
+        "ex:a a ex:C ; ex:p 1 .",
+    )
+    assert r["graph"]["skipped_constraints"] == []
+    assert r["graph"]["violating_node_count"] == 1
+
+
+_COMPONENT = (
+    _FUNCTION + "ex:Comp a sh:ConstraintComponent ; sh:parameter [ sh:path ex:flag ] ; "
+    f'sh:nodeValidator [ sh:select "SELECT $this WHERE {{ FILTER({_F}($this)) }}" ] ; '
+    'sh:propertyValidator [ sh:select "SELECT $this ?value WHERE { $this $PATH ?value }" ] . '
+)
+
+
+def test_a_validator_pyshacl_does_not_select_withholds_nothing() -> None:
+    r = run(
+        _COMPONENT + "ex:S sh:targetClass ex:C ; sh:property [ sh:path ex:p ; ex:flag true ] .",
+        "ex:a a ex:C ; ex:p 1 .",
+    )
+    assert (population(r), r["graph"]["skipped_constraints"]) == ((1, 0, 1, 0, 1.0, 1), [])
+
+
+def test_the_validator_pyshacl_selects_is_the_one_looked_at() -> None:
+    r = run(_COMPONENT + "ex:S sh:targetClass ex:C ; ex:flag true .")
+    assert population(r) == (0, 0, 0, 1, None, 0)
+
+
+def test_a_component_named_like_a_core_one_does_not_take_its_results_with_it() -> None:
+    component = (
+        _FUNCTION + "<https://example.test/x#MinCountConstraintComponent> a sh:ConstraintComponent ; "
+        f'sh:parameter [ sh:path ex:flag ] ; sh:validator [ sh:ask "ASK {{ FILTER({_F}($value)) }}" ] . '
+    )
+    r = run(component + "ex:S sh:targetClass ex:C ; sh:property [ sh:path ex:p ; ex:flag true ; sh:minCount 2 ] .")
+    assert [v["component"] for v in r["violations"]] == ["MinCountConstraintComponent"]
+    assert r["graph"]["violating_node_count"] == 1
+
+
+@pytest.mark.parametrize("value", ['"false"', '"true"', "1"])
+def test_only_a_boolean_true_makes_qualified_value_shapes_disjoint(value: str) -> None:
+    # pyshacl ignores any other value, so the unrun sibling cannot have caused the missing value
+    r = run(
+        "ex:S sh:targetClass ex:C ; sh:property [ sh:path ex:p ; sh:qualifiedValueShape [ sh:class ex:D ] ; "
+        f"sh:qualifiedMinCount 1 ; sh:qualifiedValueShapesDisjoint {value} ], "
+        f"[ sh:path ex:q ; sh:qualifiedValueShape [ {_JS} ] ; sh:qualifiedMinCount 0 ] ."
+    )
+    assert population(r) == (1, 0, 1, 0, 1.0, 1)
+
+
+def test_a_shape_handed_nodes_by_a_custom_target_is_not_fully_checked() -> None:
+    r = run(
+        "ex:S sh:targetNode ex:a ; sh:target [ a sh:SPARQLTarget ] ; sh:property ex:P . "
+        "ex:P sh:path ex:p ; sh:minCount 1 .",
+        "ex:a ex:p 1 .",
+    )
+    assert (shape(r, "P")["status"], shape(r, "P")["conforming_node_count"]) == ("not_evaluable", None)
+    assert population(r) == (1, 1, 0, 0, 0.0, 0)  # ex:a itself was checked
+
+
+def test_a_large_family_of_disjoint_siblings_is_read_once_per_parent(monkeypatch: pytest.MonkeyPatch) -> None:
+    # reading every sibling again for each of them made the lookups grow with the square of the family (#75)
+    family = 100
+    properties = ", ".join(
+        f"[ sh:path ex:p{i} ; sh:qualifiedValueShape [ sh:class ex:C ] ; sh:qualifiedMinCount 0 ; "
+        "sh:qualifiedValueShapesDisjoint true ]"
+        for i in range(family)
+    )
+    shapes = ttl(f"ex:S sh:targetClass ex:C ; {_JS} ; sh:property {properties} .")
+    lookups = 0
+    objects = shapes.objects
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        nonlocal lookups
+        lookups += 1
+        return objects(*args, **kwargs)
+
+    monkeypatch.setattr(shapes, "objects", counted)
+    _Coverage(shapes, dict.fromkeys(_find_shapes(shapes), "on"))
+    assert lookups < 40 * family
