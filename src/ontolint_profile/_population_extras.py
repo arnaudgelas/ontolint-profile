@@ -21,6 +21,8 @@ from .reasoning import superclasses
 from .stats import DEFAULT_DISTRIBUTION_LIMIT, summarize
 
 NEVER_OBSERVED_CAP = 100
+# Rows and columns of the coverage matrix: its entries grow with their product, so --distribution-limit cannot raise it.
+COVERAGE_AXIS_CAP = 100
 
 
 def ratio(numerator: int, denominator: int) -> float | None:
@@ -542,12 +544,14 @@ def class_property_coverage(
     """For the largest classes and their most common properties, how many instances have each property.
 
     Rows are the ``limit`` classes with the most instances. Columns are the ``limit`` properties that most instances of
-    those classes have, among the ones observed on them or declared for them. A pair has an entry when an instance has
-    the property or the model declares it; a listed pair with no entry is therefore 0 instances, and not known to be
+    those classes have, among the ones observed on them or declared for them. ``limit`` counts as at most
+    ``COVERAGE_AXIS_CAP`` here, so there are never more than its square entries. A pair has an entry when an instance
+    has the property or the model declares it; a listed pair with no entry is therefore 0 instances, and not known to be
     declared.
     Memory and time are linear in the triples for the ranking, plus at most ``limit`` classes times their instances'
     predicates and declarations. Only the pairs that get an entry are visited, never every row against every column.
     """
+    limit = min(limit, COVERAGE_AXIS_CAP)
     ranked = _ranked_classes(types)
     rows = ranked[:limit]
     holders: Counter[URIRef] = Counter()
