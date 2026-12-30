@@ -5,14 +5,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from rdflib import Graph, URIRef
-from rdflib.namespace import SH
+from rdflib import Graph
 
 from ontolint_profile.pipeline import ProfileOptions, profile_files
 from ontolint_profile.shapes import (
     _Coverage,  # pyright: ignore[reportPrivateUsage]
     _find_shapes,  # pyright: ignore[reportPrivateUsage]
-    _settled,  # pyright: ignore[reportPrivateUsage]
     profile_shapes,
 )
 
@@ -529,33 +527,59 @@ def test_the_text_report_says_that_shapes_were_not_fully_checked(tmp_path: Path)
     assert "not fully checked" not in text
 
 
-def test_pyshacl_is_left_no_choice_and_the_same_one_is_made_every_run() -> None:
-    # its pick still decides what a negation around the component reports, so it must not be left to chance
-    shape_text = "ex:S sh:targetClass ex:C ; ex:flag ex:D, ex:C ."
-    picks: set[tuple[str, str]] = set()
-    for queries in ((_PASSES, _FAILS), (_FAILS, _PASSES)):
-        validators = [f'ex:V{(_PASSES, _FAILS).index(q)} sh:ask "{q}" .' for q in queries]
-        component = (
-            "ex:Component a sh:ConstraintComponent ; sh:parameter [ sh:path ex:flag ] ; sh:validator ex:V1, ex:V0 . "
-        )
-        shapes = ttl(component + " ".join(validators) + shape_text)
-        settled = _settled(shapes, _find_shapes(shapes))
-        (validator,) = settled.objects(URIRef(_EX + "Component"), SH.validator)
-        (value,) = settled.objects(URIRef(_EX + "S"), URIRef(_EX + "flag"))
-        picks.add((str(validator), str(value)))
-        assert len(list(shapes.objects(URIRef(_EX + "S"), URIRef(_EX + "flag")))) == 2  # the input is not changed
-    assert picks == {(_EX + "V0", _EX + "C")}
+def _is_a(name: str, *paths: str) -> str:
+    """A component that holds where the node has the class its parameter names; all parameters are called ``kind``."""
+    parameters = ", ".join(f"[ sh:path {path} ]" for path in paths)
+    validator = 'sh:validator [ sh:ask "ASK { $value a $kind }" ]'
+    return f"ex:{name} a sh:ConstraintComponent ; sh:parameter {parameters} ; {validator} . "
 
 
-def test_settling_a_role_leaves_the_other_roles_their_validator() -> None:
-    shapes = ttl(
-        "ex:Component a sh:ConstraintComponent ; sh:parameter [ sh:path ex:flag ] ; "
-        "sh:nodeValidator ex:V0, ex:V1 ; sh:propertyValidator ex:V1 ; sh:validator ex:V1, ex:V2, ex:V3 . "
-        f'ex:V0 sh:select "a" . ex:V1 sh:select "b" . ex:V2 sh:ask "{_PASSES}" . ex:V3 sh:ask "{_FAILS}" .'
+_A = "@prefix a: <https://a.test/> . @prefix b: <https://b.test/> . "
+
+
+@pytest.mark.parametrize(("first", "second"), [("ex:C", "ex:D"), ("ex:D", "ex:C")])
+def test_components_whose_parameters_share_a_local_name_are_each_run(first: str, second: str) -> None:
+    # pyshacl binds names per component, so there is no choice here and the failing one must be reported
+    shapes = _A + _is_a("A", "a:kind") + _is_a("B", "b:kind")
+    r = run(shapes + f"ex:S sh:targetClass ex:C ; a:kind {first} ; b:kind {second} .")
+    assert (population(r), r["graph"]["skipped_constraints"]) == ((1, 0, 1, 0, 1.0, 1), [])
+
+
+def test_components_whose_parameters_share_a_local_name_are_each_run_under_negation() -> None:
+    shapes = _A + _is_a("A", "a:kind") + _is_a("B", "b:kind")
+    r = run(shapes + "ex:S sh:targetClass ex:C ; sh:not [ a:kind ex:C ; b:kind ex:D ] .")
+    assert (population(r), r["graph"]["skipped_constraints"]) == ((1, 1, 0, 0, 0.0, 0), [])
+
+
+def test_a_choice_in_one_component_takes_nothing_from_another_that_shares_its_parameter() -> None:
+    # ex:A has two values for the name "kind" and no verdict; ex:B has one, b:kind, which the node fails
+    shapes = _A + _is_a("A", "a:kind", "b:kind") + _is_a("B", "b:kind")
+    r = run(shapes + "ex:S sh:targetClass ex:C ; a:kind ex:C ; b:kind ex:D .")
+    assert population(r) == (1, 0, 1, 0, 1.0, 1)
+    assert r["graph"]["skipped_constraints"] == [{"shape": _EX + "S", "construct": "sparql_choice"}]
+
+
+@pytest.mark.parametrize("parameter", ["ex:flag", "<http://www.w3.org/2000/01/rdf-schema#seeAlso>"])
+def test_a_negation_is_listed_whatever_pyshacl_picked(parameter: str) -> None:
+    # neither validator passes, so there is no result to drop here; with another pick there could be one
+    validators = '[ sh:ask "ASK { $value a <urn:absent> }" ], [ sh:ask "ASK { $value a <urn:other> }" ]'
+    component = f"ex:K a sh:ConstraintComponent ; sh:parameter [ sh:path {parameter} ] ; sh:validator {validators} . "
+    r = run(component + f"ex:S sh:targetClass ex:C ; sh:not [ {parameter} ex:T, ex:U ] .")
+    assert population(r) == (0, 0, 0, 1, None, 0)
+    listed = [s for s in r["graph"]["skipped_constraints"] if s["construct"] == "negated_unevaluated_shape"]
+    assert listed == [{"shape": _EX + "S", "construct": "negated_unevaluated_shape"}]
+
+
+def test_a_parent_of_an_untrusted_property_shape_negates_nothing() -> None:
+    r = run(
+        "ex:S sh:targetClass ex:C ; sh:property [ sh:path ex:p ; "
+        'sh:sparql [ sh:select "SELECT $this WHERE { FILTER(<urn:f>($this)) }" ] ] .'
     )
-    settled = _settled(shapes, _find_shapes(shapes))
-    component = URIRef(_EX + "Component")
-    of = {name: set(settled.objects(component, SH[name])) for name in ("nodeValidator", "propertyValidator")}
-    assert of == {"nodeValidator": {URIRef(_EX + "V0")}, "propertyValidator": {URIRef(_EX + "V1")}}
-    generic = set(settled.objects(component, SH.validator)) - of["nodeValidator"] - of["propertyValidator"]
-    assert generic == {URIRef(_EX + "V2")}
+    assert [s["construct"] for s in r["graph"]["skipped_constraints"]] == ["sparql_function"]
+
+
+def test_a_shape_that_is_not_run_at_all_is_not_listed_as_negating() -> None:
+    r = run(
+        f"ex:S sh:targetClass ex:C ; sh:deactivated true ; sh:property ex:P . ex:P sh:path ex:p ; sh:not [ {_JS} ] ."
+    )
+    assert [s for s in r["graph"]["skipped_constraints"] if s["construct"] == "negated_unevaluated_shape"] == []
