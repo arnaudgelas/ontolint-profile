@@ -8,11 +8,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 from urllib.parse import urlsplit
 
 from rdflib.exceptions import ParserError
@@ -28,6 +29,18 @@ from .stats import DEFAULT_DISTRIBUTION_LIMIT
 EXIT_USAGE = 2
 EXIT_NOT_COMPARABLE = 3
 _AUTH_ENV = "ONTOLINT_SPARQL_AUTHORIZATION"
+
+
+class _Parser(argparse.ArgumentParser):
+    """argparse quotes arguments in its errors, so a mistyped option would print an endpoint's password."""
+
+    def error(self, message: str) -> NoReturn:
+        # Cut at the first URL, or at the first word holding '@': a password may hold spaces, so nothing after is safe.
+        secret = re.search(r"://|\S*@", message)
+        if secret:
+            end = secret.end() if secret.group() == "://" else secret.start()
+            message = f"{message[:end]}(not shown: it may hold a password)"
+        super().error(message)
 
 
 def _add_population_arguments(population: argparse.ArgumentParser) -> None:
@@ -142,7 +155,7 @@ def _add_identity_arguments(population: argparse.ArgumentParser) -> None:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ontolint-profile")
+    parser = _Parser(prog="ontolint-profile")
     parser.add_argument("--version", action="version", version=f"ontolint-profile {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
     population = subparsers.add_parser("population", help="profile how RDF data populates an ontology")
@@ -167,7 +180,7 @@ def _source_map(pairs: Sequence[str]) -> dict[str, str]:
 
 
 def _sparql_adapter(args: argparse.Namespace) -> SparqlAdapter:
-    authorization = os.environ.get(_AUTH_ENV)
+    authorization = os.environ.get(_AUTH_ENV, "").strip(" \t\r\n")
     return SparqlAdapter(
         endpoint=args.sparql,
         page_size=args.sparql_page_size,

@@ -9,19 +9,25 @@ caller declares.
 
 from __future__ import annotations
 
-import base64
 import re
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import quote, urlencode, urlsplit, urlunsplit
+from urllib.parse import quote, urlencode
 
 from rdflib import BNode, Graph
 
 from ontolint_profile.xsd import exact_lexical_forms
 
+from ._secrets import (
+    clean_headers,
+    describe_parse_failure,
+    describe_request_failure,
+    parse_endpoint,
+    redirect_target,
+)
 from .base import AdapterError, Completeness, Consistency, Inference, SnapshotDeclaration
 
 _ACCEPT = "text/turtle, application/n-triples;q=0.9"
@@ -31,10 +37,13 @@ _IRI_FORBIDDEN = re.compile(r'[\s<>"{}|\\^`]')
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Refuse every redirect: urllib would replay request headers (credentials) to the new target."""
 
-    def redirect_request(  # noqa: PLR0913, PLR0917
-        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
-    ) -> None:
-        raise urllib.error.URLError(f"redirect ({code}) to {_strip(newurl)} refused; configure the final endpoint URL")
+    # urllib's own handler parses the Location before it asks, and quotes it whole when it is not http: replace it.
+    def http_error_302(self, req: Any, fp: Any, code: int, msg: str, headers: Any) -> None:
+        fp.close()
+        target = redirect_target(req.full_url, headers.get("location") or headers.get("uri"))
+        raise urllib.error.URLError(f"redirect ({code}) to {target} refused; configure the final endpoint URL")
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
@@ -48,22 +57,6 @@ def rdf4j_repository_url(base: str, repository: str) -> str:
 def graphdb_repository_url(base: str, repository: str) -> str:
     """Return the GraphDB ``<base>/repositories/<id>`` endpoint (id URL-quoted)."""
     return rdf4j_repository_url(base, repository)
-
-
-def _strip(endpoint: str) -> str:
-    """Endpoint without userinfo, query string or fragment."""
-    parts = urlsplit(endpoint)
-    host = parts.hostname or ""
-    if ":" in host:
-        host = f"[{host}]"
-    netloc = f"{host}:{parts.port}" if parts.port else host
-    return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
-
-
-def _request_url(endpoint: str) -> str:
-    """Endpoint without userinfo, keeping any query string (sent, never declared)."""
-    parts = urlsplit(endpoint)
-    return urlunsplit((parts.scheme, _strip(endpoint).split("//", 1)[1].split("/", 1)[0], parts.path, parts.query, ""))
 
 
 class SparqlAdapter:
@@ -91,9 +84,7 @@ class SparqlAdapter:
         clock: Callable[[], datetime] | None = None,
         allow_partial: bool = False,
     ) -> None:
-        parts = urlsplit(endpoint)
-        if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise ValueError("endpoint must be an http or https URL")
+        declared, requested, basic = parse_endpoint(endpoint)
         if page_size <= 0:
             raise ValueError("page_size must be positive")
         if max_pages is not None and max_pages <= 0:
@@ -102,12 +93,11 @@ class SparqlAdapter:
             raise ValueError("limit must be positive")
         if named_graph is not None and (not named_graph or _IRI_FORBIDDEN.search(named_graph)):
             raise ValueError("named_graph must be a plain IRI without whitespace or '<>\"{}|\\^`'")
-        self._endpoint = _strip(endpoint)
-        self._url = _request_url(endpoint)
-        self._headers = dict(headers or {})
-        if parts.username is not None and not any(k.lower() == "authorization" for k in self._headers):
-            token = base64.b64encode(f"{parts.username}:{parts.password or ''}".encode()).decode()
-            self._headers["Authorization"] = f"Basic {token}"
+        self._endpoint = declared
+        self._url = requested
+        self._headers = clean_headers(headers or {})
+        if basic is not None and not any(k.lower() == "authorization" for k in self._headers):
+            self._headers["Authorization"] = basic
         self._page_size = page_size
         self._max_pages = max_pages
         self._timeout_s = timeout_s
@@ -136,19 +126,27 @@ class SparqlAdapter:
                 "Content-Type": "application/x-www-form-urlencoded",
             },
         )
+        failure: str
         try:
             with _OPENER.open(request, timeout=self._timeout_s) as response:
                 content_type = str(response.headers.get("Content-Type", "")).lower()
                 payload = response.read()
-            result = Graph()
-            fmt = "nt" if "n-triples" in content_type else "turtle"
-            with exact_lexical_forms():
-                result.parse(data=payload, format=fmt)
         except Exception as exc:  # noqa: BLE001 - every failure mode is reported uniformly
             if isinstance(exc, urllib.error.HTTPError):
                 exc.close()
-            raise AdapterError(f"{self._endpoint}: page {page} failed: {type(exc).__name__}: {exc}") from exc
-        return result
+            failure = describe_request_failure(exc)
+        else:
+            result = Graph()
+            fmt = "nt" if "n-triples" in content_type else "turtle"
+            try:
+                with exact_lexical_forms():
+                    result.parse(data=payload, format=fmt)
+            except Exception as exc:  # noqa: BLE001 - as above
+                failure = describe_parse_failure(exc, fmt, content_type)
+            else:
+                return result
+        # Raised outside the handlers, so that the original, which may quote a secret, is not kept on the error.
+        raise AdapterError(f"{self._endpoint}: page {page} failed: {failure}")
 
     def fetch(self) -> tuple[Graph, SnapshotDeclaration]:
         """Page the store into a graph; raise :class:`AdapterError` on failure."""

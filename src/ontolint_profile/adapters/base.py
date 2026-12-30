@@ -31,7 +31,7 @@ class AdapterError(RuntimeError):
 class SnapshotDeclaration:
     """How a snapshot graph was obtained from a live store.
 
-    ``endpoint`` never contains userinfo, query string or fragment. ``consistency`` is
+    ``endpoint`` never contains userinfo, query string or fragment; its path is kept as given. ``consistency`` is
     ``none_guaranteed`` for paged reads over a mutable store unless the caller asserts
     ``snapshot_isolated``. ``inference`` is whatever the caller declared.
     """
