@@ -785,34 +785,49 @@ def _focus_shapes(shapes: Graph, shape: Node) -> list[Node]:
     return found
 
 
+def _names(shapes: Graph, shape: Node) -> tuple[set[URIRef], list[Node]]:
+    """What one shape adds for its focus nodes: the properties it names, and the shapes to read next."""
+    if _deactivation(shapes, shape) != "on":
+        return set(), []
+    paths = list(shapes.objects(shape, SH.path))
+    if not paths:
+        return set(), _focus_shapes(shapes, shape)
+    if _forbids(shapes, shape):
+        return set(), []
+    return {p for p in paths if isinstance(p, URIRef)}, []
+
+
 def properties_by_target_class(shapes: Graph) -> dict[URIRef, set[URIRef]]:
     """The properties that active shapes name for the instances of each class they target.
 
     Only a plain IRI ``sh:path`` names a property of the focus node; one with ``sh:maxCount 0`` forbids it instead.
     What a property shape says about its values is not followed. Other target kinds name no class.
     """
-    named: defaultdict[URIRef, set[URIRef]] = defaultdict(set)
+    roots: defaultdict[URIRef, list[Node]] = defaultdict(list)
     for shape in _find_shapes(shapes):
         classes = set(shapes.objects(shape, SH.targetClass))
         if any((shape, RDF.type, c) in shapes for c in (RDFS.Class, OWL.Class)):
             classes.add(shape)
-        targets = [cls for cls in classes if isinstance(cls, URIRef)]
-        if not targets:
-            continue
+        for cls in classes:
+            if isinstance(cls, URIRef):
+                roots[cls].append(shape)
+    # One walk per class, not per shape, and each shape is read once: many shapes sharing others stay cheap.
+    read: dict[Node, tuple[set[URIRef], list[Node]]] = {}
+    named: dict[URIRef, set[URIRef]] = {}
+    for cls, stack in roots.items():
+        found = named[cls] = set[URIRef]()
         seen: set[Node] = set()
-        stack = [shape]
         while stack:
             current = stack.pop()
-            if current in seen or _deactivation(shapes, current) != "on":
+            if current in seen:
                 continue
             seen.add(current)
-            paths = list(shapes.objects(current, SH.path))
-            if not paths:
-                stack += _focus_shapes(shapes, current)
-            elif not _forbids(shapes, current):
-                for cls in targets:
-                    named[cls].update(p for p in paths if isinstance(p, URIRef))
-    return dict(named)
+            if current not in read:
+                read[current] = _names(shapes, current)
+            properties, following = read[current]
+            found |= properties
+            stack.extend(following)
+    return named
 
 
 def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None) -> dict[str, Any]:
