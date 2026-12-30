@@ -197,7 +197,7 @@ def test_blank_node_property_shapes() -> None:
     assert [k for k in r2["shapes"] if k.startswith("_:")] == bn
 
 
-def test_sparql_shape_not_evaluable() -> None:
+def test_a_sparql_constraint_is_evaluated() -> None:
     shapes = ttl(
         """
         ex:S a sh:NodeShape ; sh:targetClass ex:Person ;
@@ -205,9 +205,10 @@ def test_sparql_shape_not_evaluable() -> None:
         """
     )
     r = profile_shapes(ttl("ex:a a ex:Person ."), shapes)
-    assert r["shapes"][SHAPES_NS + "S"]["status"] == "not_evaluable"
-    assert SHAPES_NS + "S" in r["graph"]["unevaluable_shapes"]
-    assert r["graph"]["skipped_constraints"]
+    e = r["shapes"][SHAPES_NS + "S"]
+    assert (e["status"], e["violation_result_count"], e["violating_node_count"]) == ("observed_invalid", 1, 1)
+    assert r["graph"]["unevaluable_shapes"] == []
+    assert r["graph"]["skipped_constraints"] == []
 
 
 def test_malformed_shapes_no_exception() -> None:
@@ -325,6 +326,7 @@ _GRAPH_UNKNOWN = _ENTRY_UNKNOWN | {
     "missing_property_count",
     "invalid_value_count",
     "excess_value_count",
+    "unevaluated_node_count",
 }
 
 

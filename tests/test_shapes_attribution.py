@@ -183,7 +183,7 @@ def test_a_deactivated_property_shape_hands_nothing_down() -> None:
 
 
 @pytest.mark.filterwarnings("ignore::pyshacl.errors.ShapeRecursionWarning")
-def test_a_recursive_shape_still_reads_as_invalid() -> None:
+def test_a_recursive_shape_keeps_the_results_it_finds() -> None:
     # SHACL leaves recursive shapes undefined; a failure pyshacl finds deep in the chain must not be lost
     r = run(
         "ex:A sh:targetNode ex:a ; sh:property ex:Next . "
@@ -191,8 +191,10 @@ def test_a_recursive_shape_still_reads_as_invalid() -> None:
         "ex:a ex:ok 1 ; ex:next ex:b . ex:b ex:ok 1 ; ex:next ex:c .",
     )
     assert "error" not in r
-    assert (shape(r, "A")["status"], numbers(shape(r, "A"))) == ("observed_invalid", (1, 1, 1))
-    assert numbers(r["graph"]) == (1, 1, 1)
+    # not checked in full, so no node numbers (#75); the result is still attributed to the shape that led there
+    assert (shape(r, "A")["status"], shape(r, "A")["violation_result_count"]) == ("not_evaluable", 1)
+    assert numbers(r["graph"]) == (0, 1, 0)
+    assert r["graph"]["unevaluated_node_count"] == 1
 
 
 def test_value_nodes_come_from_the_graph_pyshacl_validates() -> None:
@@ -264,7 +266,8 @@ def test_a_recursive_branch_leaves_the_other_property_shapes_exact() -> None:
         "ex:P sh:path ex:p ; sh:minCount 1 . ex:Q sh:path ex:n ; sh:property ex:Q .",
         "ex:x ex:n ex:y . ex:y ex:n ex:x .",
     )
-    assert numbers(shape(r, "A")) == (1, 1, 1)
+    # ex:A has a recursive property shape, so it has no node verdict (#75); its one result is still counted once
+    assert (shape(r, "A")["status"], shape(r, "A")["violation_result_count"]) == ("not_evaluable", 1)
     assert numbers(shape(r, "B")) == (1, 1, 1)
 
 

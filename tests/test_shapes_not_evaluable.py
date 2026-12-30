@@ -1,0 +1,183 @@
+"""What was not fully checked never reads as conforming, and never yields a failure of its own (issue #75)."""
+
+from typing import Any
+
+import pytest
+from rdflib import Graph
+
+from ontolint_profile.pipeline import ProfileOptions, profile_files
+from ontolint_profile.shapes import profile_shapes
+
+_PREFIXES = """
+@prefix ex: <https://example.test/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+"""
+_EX = "https://example.test/"
+_JS = 'sh:js [ sh:jsFunctionName "f" ]'
+_UNRUN = [_JS, "sh:rule [ a sh:TripleRule ]", "sh:expression false"]
+_NODE_COUNTS = (
+    "conforming_node_count",
+    "violating_node_count",
+    "violation_rate",
+    "missing_property_node_count",
+    "invalid_value_node_count",
+    "excess_value_node_count",
+)
+
+
+def ttl(body: str) -> Graph:
+    g = Graph()
+    g.parse(data=_PREFIXES + body, format="turtle")
+    return g
+
+
+def run(shapes: str, data: str = "ex:a a ex:C .") -> dict[str, Any]:
+    return profile_shapes(ttl(data), ttl(shapes))
+
+
+def shape(report: dict[str, Any], name: str) -> dict[str, Any]:
+    return report["shapes"][_EX + name]
+
+
+def population(report: dict[str, Any]) -> tuple[Any, ...]:
+    """Graph level: (targets, conforming, violating, unevaluated, violation rate, results)."""
+    g = report["graph"]
+    keys = ("target_node_count", "conforming_node_count", "violating_node_count", "unevaluated_node_count")
+    return (*(g[k] for k in keys), g["violation_rate"], g["violation_result_count"])
+
+
+@pytest.mark.parametrize("constraint", _UNRUN)
+def test_a_node_of_a_shape_that_is_not_run_is_unevaluated(constraint: str) -> None:
+    r = run(f"ex:S sh:targetClass ex:C ; {constraint} .")
+    s = shape(r, "S")
+    assert s["status"] == "not_evaluable"
+    assert s["target_node_count"] == 1
+    for key in (*_NODE_COUNTS, "violation_result_count", "severity_distribution"):
+        assert s[key] is None, key
+    assert population(r) == (0, 0, 0, 1, None, 0)
+    assert r["graph"]["unevaluable_shapes"] == [_EX + "S"]
+
+
+def test_a_node_another_shape_checks_in_full_is_counted() -> None:
+    r = run(f"ex:S sh:targetClass ex:C ; {_JS} . ex:T sh:targetClass ex:C ; sh:class ex:C .", "ex:a a ex:C .")
+    assert population(r) == (1, 1, 0, 0, 0.0, 0)
+    assert shape(r, "T")["status"] == "observed_valid"
+
+
+def test_findings_of_a_partly_run_shape_are_reported_but_give_no_node_numbers() -> None:
+    r = run(f"ex:S sh:targetClass ex:C ; {_JS} ; sh:class ex:Z .")
+    s = shape(r, "S")
+    assert (s["status"], s["violation_result_count"]) == ("not_evaluable", 1)
+    assert s["severity_distribution"] == {"Info": 0, "Violation": 1, "Warning": 0}
+    for key in _NODE_COUNTS:
+        assert s[key] is None, key
+    assert population(r) == (0, 0, 0, 1, None, 1)
+    assert len(r["violations"]) == 1
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "sh:property [ sh:path ex:q ; sh:node ex:I ]",
+        "sh:node ex:I",
+        "sh:and ( ex:I )",
+        "sh:or ( ex:I )",
+    ],
+)
+def test_a_shape_that_depends_on_an_unrun_shape_is_not_conforming(reference: str) -> None:
+    r = run(f"ex:S sh:targetClass ex:C ; {reference} . ex:I {_JS} .", "ex:a a ex:C ; ex:q ex:v .")
+    assert shape(r, "S")["status"] == "not_evaluable"
+    assert population(r) == (0, 0, 0, 1, None, 0)
+    assert r["graph"]["skipped_constraints"] == [{"shape": _EX + "I", "construct": "js"}]
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "sh:not ex:I",
+        "sh:xone ( ex:I [ sh:class ex:C ] )",
+        "sh:property [ sh:path ex:q ; sh:qualifiedValueShape ex:I ; sh:qualifiedMaxCount 0 ]",
+        "sh:node [ sh:not ex:I ]",
+    ],
+)
+def test_no_failure_is_invented_by_negating_a_shape_that_was_not_run(reference: str) -> None:
+    # pyshacl takes ex:I to conform, so the negation "fails"; nothing established that
+    r = run(f"ex:S sh:targetClass ex:C ; {reference} . ex:I {_JS} .", "ex:a a ex:C ; ex:q ex:v .")
+    assert (shape(r, "S")["status"], shape(r, "S")["violation_result_count"]) == ("not_evaluable", None)
+    assert population(r) == (0, 0, 0, 1, None, 0)
+    assert r["violations"] == []
+    constructs = {d["construct"] for d in r["graph"]["skipped_constraints"]}
+    assert constructs == {"js", "negated_unevaluated_shape"}
+
+
+def test_a_failure_that_stands_on_its_own_survives() -> None:
+    r = run(
+        f"ex:S sh:targetClass ex:C ; sh:not ex:I ; sh:class ex:Z . ex:I {_JS} . "
+        "ex:T sh:targetClass ex:C ; sh:not [ sh:class ex:C ] ."
+    )
+    assert [v["component"] for v in r["violations"] if v["shape"] == _EX + "S"] == ["ClassConstraintComponent"]
+    assert shape(r, "T")["status"] == "observed_invalid"  # an ordinary sh:not is untouched
+    assert population(r) == (1, 0, 1, 0, 1.0, 2)
+
+
+def test_a_double_negation_is_a_pass_that_was_not_established() -> None:
+    r = run(f"ex:S sh:targetClass ex:C ; sh:not [ sh:not ex:I ] . ex:I {_JS} .")
+    assert (shape(r, "S")["status"], population(r)) == ("not_evaluable", (0, 0, 0, 1, None, 0))
+
+
+def test_an_ill_formed_deactivated_value_reaches_the_shapes_that_use_it() -> None:
+    shapes = (
+        'ex:S sh:targetClass ex:C ; sh:property ex:P . ex:P sh:path ex:q ; sh:minCount 1 ; sh:deactivated "false" .'
+    )
+    r = run(shapes)
+    assert shape(r, "S")["status"] == "not_evaluable"
+    p = shape(r, "P")
+    assert (p["violation_result_count"], p["severity_distribution"], p["missing_property_node_count"]) == (
+        None,
+        None,
+        None,
+    )
+    assert population(r) == (0, 0, 0, 1, None, 0)
+
+
+def test_a_properly_deactivated_dependency_leaves_the_shape_evaluated() -> None:
+    r = run(f"ex:S sh:targetClass ex:C ; sh:node ex:I . ex:I sh:deactivated true ; {_JS} .")
+    assert shape(r, "S")["status"] == "observed_valid"
+    assert population(r) == (1, 1, 0, 0, 0.0, 0)
+
+
+@pytest.mark.filterwarnings("ignore::pyshacl.errors.ShapeRecursionWarning")
+def test_a_recursive_shape_is_not_reported_as_conforming() -> None:
+    # pyshacl backs out after a few levels: the missing ex:ok five steps down is not found
+    shapes = (
+        "ex:S sh:targetNode ex:n0 ; sh:property ex:Next . "
+        "ex:Next sh:path ex:next ; sh:property ex:Next, ex:Has . ex:Has sh:path ex:ok ; sh:minCount 1 ."
+    )
+    data = " ".join(f"ex:n{i} ex:next ex:n{i + 1} ." + ("" if i == 5 else f" ex:n{i} ex:ok 1 .") for i in range(8))
+    r = run(shapes, data)
+    assert shape(r, "S")["status"] == "not_evaluable"
+    assert population(r)[:5] == (0, 0, 0, 1, None)
+    assert {"shape": _EX + "Next", "construct": "recursion"} in r["graph"]["skipped_constraints"]
+
+
+def test_a_custom_target_leaves_the_nodes_of_the_other_targets_checked() -> None:
+    r = run("ex:S sh:targetClass ex:C ; sh:target [ a sh:SPARQLTarget ] ; sh:class ex:C .")
+    s = shape(r, "S")
+    assert (s["status"], s["conforming_node_count"]) == ("not_evaluable", None)
+    assert population(r) == (1, 1, 0, 0, 0.0, 0)
+
+
+def test_the_results_of_sparql_constraints_count_like_any_other() -> None:
+    r = run('ex:S sh:targetClass ex:C ; sh:sparql [ sh:select "SELECT $this WHERE { $this a ?c }" ] .')
+    s = shape(r, "S")
+    assert (s["status"], s["violation_result_count"], s["violation_rate"]) == ("observed_invalid", 1, 1.0)
+    assert population(r) == (1, 0, 1, 0, 1.0, 1)
+
+
+def test_the_text_summary_says_how_many_nodes_were_not_evaluated(tmp_path: Any) -> None:
+    for name, body in (("o", ""), ("d", "ex:a a ex:C ."), ("s", f"ex:S sh:targetClass ex:C ; {_JS} .")):
+        (tmp_path / f"{name}.ttl").write_text(_PREFIXES + body, encoding="utf-8")
+    text = profile_files(
+        tmp_path / "o.ttl", tmp_path / "d.ttl", format="text", options=ProfileOptions(shapes_path=tmp_path / "s.ttl")
+    )
+    assert "0 results on 0 of 0 target nodes; 1 nodes not evaluated" in text
