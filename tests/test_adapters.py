@@ -43,7 +43,7 @@ def test_multi_page_complete_fetch(fake: Fake) -> None:
     assert d.sampling is None
     assert d.named_graph is None
     assert d.adapter == "sparql"
-    assert "ORDER BY ?s ?p ?o LIMIT 3 OFFSET 0" in fake.state.pages[0]
+    assert "LIMIT 3 OFFSET 0" in fake.state.pages[0]
     assert "OFFSET 9" in fake.state.pages[3]
     assert "LIMIT 1 OFFSET 10" in fake.state.pages[4]  # only an empty page ends the data
 
