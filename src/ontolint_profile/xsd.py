@@ -218,8 +218,9 @@ def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
     """True only when the lexical form is known to be outside its datatype's lexical space.
 
     The integer family's bounds are part of its lexical space (``"300"^^xsd:unsignedByte`` is ill-typed); they are
-    checked here too, because rdflib misses some of ``xsd:long`` and ``xsd:unsignedLong``. For the decimal family
-    the XSD lexical space is also checked here, because rdflib accepts what Python's number parsers accept
+    checked here too, because rdflib misses some of ``xsd:long`` and ``xsd:unsignedLong``. The whole decimal family is
+    judged here alone, because rdflib flags a valid integer of more than 4,300 digits and accepts what Python's number
+    parsers accept
     (``"NaN"``, ``"1e3"``, ``"1_000"``, non-ASCII digits), none of which is a valid ``xsd:decimal``. The same goes for
     ``xsd:float`` and ``xsd:double``, where Python also takes ``"1_0"``, ``"Inf"`` and ``"Infinity"`` (the XSD
     spellings are ``INF``, ``-INF`` and ``NaN``). The date, time, duration, binary, language and name datatypes are
@@ -243,13 +244,15 @@ def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
         text = str(lit)
         collapsed = text.strip(" \t\n\r")
         return collapsed not in _BOOLEAN_LEXICAL or (collapsed == text and lit.ill_typed is True)
+    if derives_from(datatype, _DECIMAL):
+        # Never rdflib's flag: int() refuses more than 4,300 digits, and rdflib then calls a valid integer ill-typed.
+        return not is_lexical_form(str(lit), datatype, exact=exact)
     if lit.ill_typed is True:
         return True
     if datatype in _FLOAT_TYPES:
         pattern = _FLOAT_LEXICAL if exact else _FLOAT_LEXICAL_NORMALIZED
         return pattern.fullmatch(str(lit).strip(" \t\n\r")) is None
-    # Lexical space and bounds: rdflib checks no bound of xsd:long and not the upper one of xsd:unsignedLong.
-    return derives_from(datatype, _DECIMAL) and not is_lexical_form(str(lit), datatype, exact=exact)
+    return False
 
 
 def _number_pattern(datatype: str, *, exact: bool) -> re.Pattern[str] | None:
@@ -283,24 +286,13 @@ def is_lexical_form(text: str, datatype: str, *, exact: bool) -> bool:
     return (low is None or value >= low) and (high is None or value <= high)
 
 
-def _integral_value(lit: Literal) -> int | None:
-    value = lit.value
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, Decimal) and value.is_finite() and value == value.to_integral_value():
-        return int(value)
-    return None
-
-
 def _value_in_integer_range(lit: Literal, datatype: str, range_: str) -> bool:
-    """Inside the decimal family, whether the literal's value lies in the value space of an integer-family range."""
+    """Inside the decimal family, whether a well-formed literal's value is in the value space of an integer range."""
     bounds = INT_BOUNDS.get(range_)
     if bounds is None or not derives_from(datatype, _DECIMAL):
         return False
-    value = _integral_value(lit)
-    if value is None:
+    value = Decimal(str(lit).strip(" \t\n\r"))  # not lit.value: rdflib has none for thousands of digits
+    if value != value.to_integral_value():
         return False
     low, high = bounds
     return (low is None or value >= low) and (high is None or value <= high)

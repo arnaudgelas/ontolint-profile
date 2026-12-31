@@ -214,9 +214,18 @@ after trimming surrounding whitespace. An exponent, an embedded space or a trail
 from the range check. The comparison uses the digits directly through `Decimal` and leaves Python's integer
 conversion limit in place.
 
-A 5,000-digit `xsd:integer` can count as evaluated with zero range violations because that type has no upper or
-lower bound. The same literal can also raise `invalid_lexical_form_count` if rdflib cannot convert it within
-Python's digit limit. Check both metrics when deciding whether a downstream application can read a value.
+The same holds for every other judgement of an integer (`invalid_lexical_form_count`, `declared_range_conformance`,
+`rdfs:range`): the digits and the type's bounds decide, not how many digits there are. A downstream application can
+still refuse such a value.
+
+SHACL results come from pyshacl, which gets a valid integer of more than 4,300 digits with its value, so it is not
+reported for its length. Two limits remain. `sh:datatype` reads rdflib's flag, so an `xsd:long` outside its bounds
+passes when it has at most 4,300 digits. An integer that long in the shapes graph has no value there: as a count or a
+length it fails the validation, and as a bound it is not compared by value.
+
+A Turtle or TriG file that writes such an integer without quotes (`ex:s ex:p 111…1 .`) is refused by rdflib's parser.
+Written as `"111…1"^^xsd:integer` it is read.
+
 A range violation sample retains the text supplied by the graph, including any leading zeros still present.
 
 For untrusted RDF, set limits on input bytes, the number of literals and the length of each literal before
