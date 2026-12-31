@@ -3,14 +3,18 @@
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 from pyshacl import validate  # pyright: ignore[reportUnknownVariableType]  # pyshacl is partly untyped
-from rdflib import Graph
+from pyshacl.helper.sparql_query_helper import SPARQLQueryHelper
+from rdflib import Graph, Literal
 from rdflib.namespace import SH
 
+from ontolint_profile._pyshacl_values import every_value_bound
 from ontolint_profile.shapes import (
     _OTHER_TERMS,  # pyright: ignore[reportPrivateUsage]
     _PARAMETERS,  # pyright: ignore[reportPrivateUsage]
@@ -30,7 +34,7 @@ def run(shapes: str, data: str = _DATA) -> dict[str, Any]:
     return profile_shapes(ttl(data), ttl(shapes))
 
 
-def nodes(report: dict[str, Any]) -> tuple[int, int, int]:
+def nodes(report: dict[str, Any]) -> tuple[int | None, int | None, int | None]:
     """(conforming, violating, unevaluated)"""
     g = report["graph"]
     return g["conforming_node_count"], g["violating_node_count"], g["unevaluated_node_count"]
@@ -112,11 +116,31 @@ def test_every_shacl_term_rdflib_knows_is_classified() -> None:
     assert properties <= known
 
 
-def test_a_requested_entailment_is_listed_and_changes_no_verdict() -> None:
-    shape = "ex:S sh:targetClass ex:C ; sh:property [ sh:path ex:p ; sh:minCount 1 ] ."
-    report = run(f"<urn:g> sh:entailment <http://www.w3.org/ns/entailment/RDFS> . {shape}")
+_NAMED = "ex:S sh:targetClass ex:C ; sh:property [ sh:path ex:p ; sh:minCount 1 ] ."
+
+
+def test_a_requested_entailment_fails_the_validation() -> None:
+    regimes = "<http://www.w3.org/ns/entailment/RDFS>, <http://www.w3.org/ns/entailment/OWL-Direct>"
+    report = run(f"<urn:g> sh:entailment {regimes} . {_NAMED}")
+    assert report["error"].startswith(
+        "shacl_validation_failed: sh:entailment <http://www.w3.org/ns/entailment/OWL-Direct>, "
+        "<http://www.w3.org/ns/entailment/RDFS> is not supported"
+    )
+    assert nodes(report) == (None, None, None)
+    assert report["violations"] is None
+    assert report["shapes"]["https://example.test/S"]["status"] == "not_evaluable"
+
+
+def test_simple_entailment_asks_for_nothing_more() -> None:
+    report = run(f"<urn:g> sh:entailment <http://www.w3.org/ns/entailment/Simple> . {_NAMED}")
+    assert "error" not in report
     assert nodes(report) == (1, 0, 0)
-    assert report["graph"]["skipped_constraints"] == [{"shape": "urn:g", "construct": "entailment"}]
+
+
+def test_a_shape_that_checks_entailment_statements_does_not_ask_for_one() -> None:
+    # as SHACL for SHACL does
+    report = run(f"ex:E sh:targetObjectsOf sh:entailment ; sh:nodeKind sh:IRI . {_NAMED}")
+    assert "error" not in report
 
 
 def _at_most(validator: str) -> str:
@@ -152,6 +176,34 @@ def test_the_binding_is_ours_only_while_we_validate() -> None:
     assert (before, violations()) == (1, 1)
 
 
+def test_another_thread_that_uses_pyshacl_keeps_its_own_behaviour_during_a_profile() -> None:
+    seen: list[Any] = []
+
+    def bound() -> bool:
+        helper = SPARQLQueryHelper(
+            SimpleNamespace(sg=None, path=lambda: None, node=None), None, "ASK { FILTER($value = 0) }"
+        )
+        return "value" in cast("Any", helper).pre_bind_variables(None, valuenode=Literal(0))[0]
+
+    with every_value_bound():
+        thread = threading.Thread(target=lambda: seen.append(bound()))
+        thread.start()
+        thread.join()
+        assert bound()
+    assert seen == [False]
+    assert not bound()
+
+
+def test_a_pyshacl_whose_method_changed_is_refused_with_a_reason() -> None:
+    code = (
+        "from pyshacl.helper.sparql_query_helper import SPARQLQueryHelper as H\n"
+        "H.pre_bind_variables = lambda self, focus: None\n"
+        "import ontolint_profile.shapes"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)  # noqa: S603
+    assert "ImportError: this version of pyshacl is not supported" in result.stderr
+
+
 def test_reloading_the_correction_does_not_wrap_it_twice() -> None:
     code = (
         "import importlib; from ontolint_profile import _pyshacl_values as m; importlib.reload(m); "
@@ -171,6 +223,6 @@ def test_the_catalog_names_every_construct_that_can_be_listed() -> None:
     source = (Path(__file__).resolve().parent.parent / "src" / "ontolint_profile" / "shapes.py").read_text("utf-8")
     constructs = set(re.findall(r'"construct": "(\w+)"', source)) | set(re.findall(r'= "(sparql_\w+)"', source))
     constructs |= {"js", "rule", "expression", "values", "qualifiedValueShape", "target", "recursion", "deactivated"}
-    assert {"unknown_parameter", "entailment", "negated_unevaluated_shape", "sparql_choice"} <= constructs
+    assert {"unknown_parameter", "negated_unevaluated_shape", "sparql_choice"} <= constructs
     (row,) = [r for r in _CATALOG.read_text("utf-8").splitlines() if "`shapes.graph.skipped_constraints.**`" in r]
     assert {c for c in constructs if f"`{c}`" not in row} == set()
