@@ -112,7 +112,7 @@ from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.term import BNode, Node
 
 from ._isolation import no_external_access
-from ._pyshacl_values import every_value_bound
+from ._pyshacl_values import every_value_counts
 from ._quiet import quiet_loggers
 
 MAX_VIOLATIONS = 100
@@ -309,11 +309,13 @@ def _unsupported_entailment(shapes: Graph) -> str | None:
     A processor that does not support a requested regime "MUST signal a failure": results on the triples as given would
     pass for results under that regime. pyshacl ignores the request.
     """
-    regimes = sorted({str(regime) for regime in shapes.objects(None, SH.entailment)} - {_SIMPLE_ENTAILMENT})
+    asked = set(shapes.objects(None, SH.entailment)) - {URIRef(_SIMPLE_ENTAILMENT)}
+    # the id of a blank node differs from run to run
+    regimes = sorted({"a blank node" if isinstance(regime, BNode) else f"<{regime}>" for regime in asked})
     if not regimes:
         return None
     return (
-        f"shacl_validation_failed: sh:entailment {', '.join(f'<{regime}>' for regime in regimes)} is not supported; "
+        f"shacl_validation_failed: sh:entailment {', '.join(regimes)} is not supported; "
         "to validate the triples as given, remove sh:entailment from the shapes graph"
     )
 
@@ -1026,7 +1028,7 @@ def _marked(rows: list[dict[str, Any]], nodes: set[Node]) -> list[dict[str, Any]
 
 def _run_pyshacl(data: Graph, shapes: Graph) -> tuple[Graph | None, str | None]:
     try:
-        with _quiet_logging(), no_external_access(), every_value_bound(), warnings.catch_warnings():
+        with _quiet_logging(), no_external_access(), every_value_counts(), warnings.catch_warnings():
             # recursion is reported as not_evaluable; the caller's warning filters must not decide the result
             warnings.simplefilter("ignore", ShapeRecursionWarning)
             report = validate(
@@ -1241,7 +1243,8 @@ def properties_by_target_class(shapes: Graph) -> dict[URIRef, set[URIRef]]:
 def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None) -> dict[str, Any]:
     """Profile SHACL ``shapes`` against ``data``; inputs are never mutated."""
     shape_nodes = _find_shapes(shapes)
-    if not shape_nodes:
+    refused = _unsupported_entailment(shapes)
+    if not shape_nodes and not refused:
         return {"shapes": {}, "graph": _empty_graph_summary(), "violations": [], "violations_truncated": False}
 
     label = _Labels(shapes)
@@ -1256,7 +1259,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     selected = own if validated is data else {s: _own_targets(shapes, validated, Graph(), s) for s in shape_nodes}
     values = _ValueNodes(shapes, validated)
     targets = _all_targets(shapes, own, states, excluded | broken, values)
-    refused = mix_error or _unsupported_entailment(shapes)
+    refused = mix_error or refused
     report, error = (None, refused) if refused else _run_pyshacl(validated, shapes)
 
     results: list[dict[str, Any]] = []
@@ -1278,6 +1281,9 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     skipped = _skipped(shapes, shape_nodes - excluded, states, coverage, label)
     skipped += [{"shape": label(s), "construct": "negated_unevaluated_shape"} for s in coverage.negating - excluded]
     custom = {s for s in shape_nodes - excluded for p in _UNEVALUABLE_TARGETS if (s, p, None) in shapes}
+    # sh:targetClas, or sh:targetWhere of SHACL 1.2: which nodes it selects is as unknown
+    unknown = _unknown_parameters(shapes, shape_nodes - excluded)
+    custom |= {s for s, names in unknown.items() if any(name.startswith("target") for name in names)}
     unevaluable = coverage.partial | broken | custom | _handed_on(shapes, coverage.recursive | custom, run)
 
     nested = _nested(shapes, shape_nodes, excluded) - excluded

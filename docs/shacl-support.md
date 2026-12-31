@@ -1,7 +1,7 @@
 # SHACL support
 
 What the `shapes` section of a population profile evaluates, and what happens to a verdict where it does not. The
-rule is that nothing unchecked reads as conforming: the shape is `not_evaluable`, its nodes are counted in
+rule is that a construct known not to be checked never reads as conforming: the shape is `not_evaluable`, its nodes are counted in
 `shapes.graph.unevaluated_node_count` unless a finding shows that they fail, and
 `shapes.graph.skipped_constraints` says why. The [metric catalog](metric-catalog.md#shacl-shapes) defines these keys.
 
@@ -18,7 +18,8 @@ rule is that nothing unchecked reads as conforming: the shape is `not_evaluable`
 | `sh:entailment` | no | the whole validation fails: `shapes.error`, as SHACL 1.0 (section 1.5) requires of a processor that does not support the regime. `http://www.w3.org/ns/entailment/Simple` asks for nothing more than the triples as given and is accepted |
 | `owl:imports`, `sh:shapesGraph`, `sh:suggestedShapesGraph` | no: only the given files are read | not listed |
 | `sh:message`, `sh:severity`, `sh:name`, `sh:description`, `sh:order`, `sh:group`, `sh:defaultValue` | annotations | no verdict depends on them |
-| JavaScript validators, `$shapesGraph` in a query, an ill-formed constraint | no | the whole validation fails: `shapes.error` |
+| JavaScript validators, `$shapesGraph` in a query | no | the whole validation fails: `shapes.error` |
+| An ill-formed constraint | as pyshacl reads it | often `shapes.error`, for example for two `sh:minCount`; but `sh:in 5` or `sh:nodeKind ex:Foo` fails every value, and `sh:flags` without `sh:pattern` is ignored. Validate the shapes graph with SHACL for SHACL to find these |
 
 **This is a check on the SHACL namespace, not a spelling checker.** A property of a shape is known when SHACL 1.0 or its
 Advanced Features define it, or when the shapes graph declares it as a parameter: the `sh:path` of a `sh:parameter` of a
@@ -26,6 +27,9 @@ Advanced Features define it, or when the shapes graph declares it as a parameter
 `owl:imports` is not followed. An unknown property in the SHACL namespace withholds the verdict, so a term that a later
 SHACL version adds does so until the profiler knows it. An unknown property in any other namespace is taken for an
 annotation and is not reported: nothing tells it from a misspelled parameter of your own.
+
+A SHACL property in the wrong place is not reported either: `sh:select` directly on a shape, without `sh:sparql` around
+it, means nothing in SHACL and is passed over.
 
 ## When two choices are the same
 

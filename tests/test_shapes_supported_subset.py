@@ -12,9 +12,9 @@ import pytest
 from pyshacl import validate  # pyright: ignore[reportUnknownVariableType]  # pyshacl is partly untyped
 from pyshacl.helper.sparql_query_helper import SPARQLQueryHelper
 from rdflib import Graph, Literal
-from rdflib.namespace import SH
+from rdflib.namespace import RDF, SH
 
-from ontolint_profile._pyshacl_values import every_value_bound
+from ontolint_profile._pyshacl_values import every_value_counts
 from ontolint_profile.shapes import (
     _OTHER_TERMS,  # pyright: ignore[reportPrivateUsage]
     _PARAMETERS,  # pyright: ignore[reportPrivateUsage]
@@ -131,6 +131,19 @@ def test_a_requested_entailment_fails_the_validation() -> None:
     assert report["shapes"]["https://example.test/S"]["status"] == "not_evaluable"
 
 
+def test_a_requested_entailment_fails_without_any_shape_and_reads_the_same_each_time() -> None:
+    reports = [run("<urn:g> sh:entailment [] .") for _ in range(2)]
+    assert nodes(reports[0]) == (None, None, None)
+    assert "sh:entailment a blank node is not supported" in reports[0]["error"]
+    assert reports[0] == reports[1]
+
+
+@pytest.mark.parametrize("target", ["sh:targetClas ex:C", "sh:targetWhere [ sh:class ex:C ]"])
+def test_a_shape_reached_only_from_an_unknown_target_is_not_evaluable(target: str) -> None:
+    report = run(f"ex:S a sh:NodeShape ; {target} ; sh:property ex:P . ex:P sh:path ex:p ; sh:minCount 1 .")
+    assert report["shapes"]["https://example.test/P"]["status"] == "not_evaluable"
+
+
 def test_simple_entailment_asks_for_nothing_more() -> None:
     report = run(f"<urn:g> sh:entailment <http://www.w3.org/ns/entailment/Simple> . {_NAMED}")
     assert "error" not in report
@@ -165,6 +178,84 @@ def test_a_falsy_value_is_bound(value: str) -> None:
     assert nodes(run(shapes, f"ex:a a ex:C ; ex:p {value} .")) == (1, 0, 0)
 
 
+def _select(role: str, text: str) -> str:
+    return (
+        "ex:K a sh:ConstraintComponent ; sh:parameter [ sh:path ex:max ] ; "
+        f'sh:{role} [ a sh:SPARQLSelectValidator ; sh:select "{text}" ] . '
+    )
+
+
+_BELOW = _select("nodeValidator", "SELECT $this WHERE { FILTER($this < $max) }")
+
+
+@pytest.mark.parametrize("value", ["0", "0.0", "3"])
+def test_a_select_validator_reports_a_focus_node_whatever_it_is(value: str) -> None:
+    assert nodes(run(f"{_BELOW} ex:S a sh:NodeShape ; sh:targetNode {value} ; ex:max 5 .")) == (0, 1, 0)
+    assert nodes(run(f"{_BELOW} ex:S a sh:NodeShape ; sh:targetNode {value} ; ex:max -1 .")) == (1, 0, 0)
+
+
+@pytest.mark.parametrize("value", ["0", "3"])
+def test_negating_a_select_validator_makes_up_no_violation(value: str) -> None:
+    negated = f"{_BELOW} ex:S a sh:NodeShape ; sh:targetNode {value} ; sh:not [ a sh:NodeShape ; ex:max 5 ] ."
+    assert nodes(run(negated)) == (1, 0, 0)
+
+
+def test_a_select_validator_reports_each_falsy_value() -> None:
+    component = _select("nodeValidator", "SELECT $this WHERE { FILTER(!sameTerm($this, $max)) }")
+    shapes = f"{component} ex:S a sh:NodeShape ; sh:targetObjectsOf ex:p ; ex:max 5 ."
+    report = run(shapes, 'ex:a ex:p 0, false, "", 3, 5 .')
+    assert nodes(report) == (1, 4, 0)
+    assert report["graph"]["violation_result_count"] == 4
+
+
+@pytest.mark.parametrize("value", ["0", "3"])
+def test_a_select_validator_is_reached_through_other_shapes(value: str) -> None:
+    through = "ex:S sh:targetNode ex:a ; sh:property [ sh:path ex:p ; sh:node ex:N ] . ex:N a sh:NodeShape ; ex:max 5 ."
+    assert nodes(run(f"{_BELOW} {through}", f"ex:a ex:p {value} .")) == (0, 1, 0)
+
+
+@pytest.mark.parametrize("value", ["0", "3"])
+def test_a_select_property_validator_reports_a_literal_focus_node(value: str) -> None:
+    component = _select("propertyValidator", "SELECT $this WHERE { $this $PATH ?s . FILTER($this < $max) }")
+    shape = f"ex:S a sh:PropertyShape ; sh:path [ sh:inversePath ex:p ] ; sh:targetNode {value} ; ex:max 5 ."
+    assert nodes(run(f"{component} {shape}", f"ex:a ex:p {value} .")) == (0, 1, 0)
+
+
+def test_a_row_that_reports_no_failure_is_none() -> None:
+    component = _select("nodeValidator", "SELECT ?failure WHERE { BIND(false AS ?failure) }")
+    assert nodes(run(f"{component} ex:S a sh:NodeShape ; sh:targetNode 0, 3 ; ex:max 5 .")) == (2, 0, 0)
+
+
+def test_a_row_is_reported_once_and_pyshacl_keeps_its_own_result() -> None:
+    shapes = f"{_BELOW} ex:S a sh:NodeShape ; sh:targetNode 0, 3 ; ex:max 5 ."
+    assert run(shapes)["graph"]["violation_result_count"] == 2
+    # pyshacl on its own misses 0: once this fails, _pyshacl_values.py is not needed for it
+    report = cast("Any", validate(ttl(_DATA), shacl_graph=ttl(shapes)))[1]
+    assert len(set(report.subjects(RDF.type, SH.ValidationResult))) == 1
+
+
+def test_the_wrapper_of_another_library_stays() -> None:
+    code = """
+import functools
+from pyshacl.helper.sparql_query_helper import SPARQLQueryHelper as H
+original, calls = H.pre_bind_variables, []
+@functools.wraps(original)
+def other(self, thisnode, valuenode=None, extravars=None):
+    calls.append(thisnode)
+    return original(self, thisnode, valuenode=valuenode, extravars=extravars)
+H.pre_bind_variables = other
+from rdflib import Graph
+from ontolint_profile.shapes import profile_shapes
+P = "@prefix ex: <https://e.test/> . @prefix sh: <http://www.w3.org/ns/shacl#> . "
+S = '[] a sh:ConstraintComponent ; sh:parameter [ sh:path ex:k ] ; sh:validator [ sh:ask "ASK {}" ] . '
+S += "ex:S a sh:NodeShape ; sh:targetNode 0 ; ex:k 1 ."
+profile_shapes(Graph(), Graph().parse(data=P + S, format="turtle"))
+assert calls
+"""
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)  # noqa: S603
+    assert result.returncode == 0, result.stderr
+
+
 def test_the_binding_is_ours_only_while_we_validate() -> None:
     def violations() -> int:
         out = cast("Any", validate(ttl("ex:a a ex:C ; ex:p 0 ."), shacl_graph=ttl(_at_most(_ASK))))
@@ -185,7 +276,7 @@ def test_another_thread_that_uses_pyshacl_keeps_its_own_behaviour_during_a_profi
         )
         return "value" in cast("Any", helper).pre_bind_variables(None, valuenode=Literal(0))[0]
 
-    with every_value_bound():
+    with every_value_counts():
         thread = threading.Thread(target=lambda: seen.append(bound()))
         thread.start()
         thread.join()
