@@ -1,5 +1,6 @@
 """The before and after of output schema 4 for SHACL reports, and what the migration guide says about it (#206)."""
 
+import hashlib
 import json
 import re
 from collections.abc import Callable
@@ -47,6 +48,60 @@ def test_the_profiler_still_writes_the_published_report(case: str) -> None:
     now = profile_shapes(Graph().parse(folder / "data.ttl"), Graph().parse(folder / "shapes.ttl"))
     published = _saved(case, "4")
     assert _restricted(json.loads(json.dumps(now)), published) == published
+
+
+# Worked out by hand from the inputs: (conforming, violating, unevaluated), results, status of the targeted shape.
+_BY_HAND: dict[str, tuple[tuple[int | None, ...], int | None, str]] = {
+    "fully-checked": ((2, 1, 0), 1, "observed_invalid"),  # ex:c has no name
+    "unrun-constraint": ((1, 1, 2), 1, "observed_invalid"),  # ex:b has no name; ex:c and ex:d are only scripted
+    "nothing-checked": ((0, 0, 2), 0, "not_evaluable"),
+    "recursion": ((0, 0, 2), 0, "not_evaluable"),
+    "partly-checked-and-failing": (
+        (0, 1, 1),
+        1,
+        "not_evaluable",
+    ),  # ex:d has no name: certain, whatever the script says
+    "nested-path": ((1, 1, 0), 1, "observed_invalid"),  # the line of ex:b has no price
+    "failed-validation": ((None, None, None), None, "not_evaluable"),
+}
+_TARGETED = {
+    "fully-checked": "Person",
+    "unrun-constraint": "Checked",
+    "nothing-checked": "Scripted",
+    "recursion": "Node",
+    "partly-checked-and-failing": "Scripted",
+    "nested-path": "Order",
+    "failed-validation": "Broken",
+}
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_the_published_reports_say_what_the_inputs_mean(case: str) -> None:
+    report = _saved(case, "4")
+    graph = report["graph"]
+    found = tuple(graph[f"{state}_node_count"] for state in ("conforming", "violating", "unevaluated"))
+    status = report["shapes"][f"https://example.test/{_TARGETED[case]}"]["status"]
+    assert (found, graph["violation_result_count"], status) == _BY_HAND[case]
+
+
+def test_a_failed_validation_has_no_number_that_was_read_from_a_report() -> None:
+    report = _saved("failed-validation", "4")
+    read = ("severity_distribution", "constraint_component_distribution", "missing_property_count", "violation_rate")
+    assert {report["graph"][key] for key in read} == {None}
+    assert report["violations"] is None
+    assert report["violations_truncated"] is None
+    assert _saved("failed-validation", "3")["violations"] == []
+
+
+def test_the_inputs_and_the_old_reports_are_the_ones_that_were_generated() -> None:
+    lines = (FIXTURES / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+    listed = {name: digest for digest, name in (line.split("  ") for line in lines)}
+    files = [*FIXTURES.glob("*/*.ttl"), *FIXTURES.glob("*/schema-3.json")]
+    # read as text: a checkout on Windows can have other line endings
+    assert listed == {
+        f.relative_to(FIXTURES).as_posix(): hashlib.sha256(f.read_text(encoding="utf-8").encode()).hexdigest()
+        for f in files
+    }
 
 
 @pytest.mark.parametrize("case", CASES)
@@ -109,3 +164,5 @@ def test_the_example_reader_knows_a_clean_and_an_empty_report() -> None:
     assert of("ex:a a ex:C .") == {"state": "conforming", "violation_rate": 0.0, "judged_share": 1.0}
     assert of("ex:a a ex:D .") == {"state": "no targets", "violation_rate": None, "judged_share": None}
     assert health({"context": {"schema_version": "4"}, "shapes": None}) == {"state": "not requested"}
+    with pytest.raises(ValueError, match="migration notes"):
+        health({"context": {"schema_version": "5"}, "shapes": _saved("fully-checked", "4")})

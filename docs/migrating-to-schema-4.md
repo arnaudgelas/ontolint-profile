@@ -47,7 +47,10 @@ reports. Numbers are those of `shapes.graph`: conforming / violating / unevaluat
 - **Per shape.** `shapes.shapes.*` has no `unevaluated_node_count`. For a `not_evaluable` shape the node counts and
   rates are `null`, and `target_node_count` is what the shape targets, not what was judged.
 
-This reads both schemas and never reports a node as passing that has no verdict:
+This example never reports a node as passing that has no verdict. It expects a whole population report as written by
+0.3.0 or later, with `context` and `shapes`, and does not check that: a file from anywhere else raises `KeyError`. It
+takes no numbers from a schema 3 report, because the report does not say which of its nodes were checked. A schema later
+than 4 is refused:
 
 ```python
 def shacl_health(report):
@@ -57,6 +60,8 @@ def shacl_health(report):
     if "error" in shapes:
         return {"state": "failed", "why": shapes["error"]}
     graph = shapes["graph"]
+    if report["context"]["schema_version"] not in ("3", "4"):
+        raise ValueError("read the migration notes of this schema first")
     if report["context"]["schema_version"] == "3":
         return {"state": "unknown", "why": "schema 3 counts unchecked nodes as conforming"}
     judged = graph["target_node_count"]
