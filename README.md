@@ -51,7 +51,8 @@ ontolint-profile diff before.json after.json
 ontolint-profile regression p1.json p2.json p3.json
 ```
 
-Other useful options: `--format text` for a short summary, `--no-terms` to omit the per-term inventory while
+Other useful options: `--format text` for a short summary, `--sparql-inference` to declare whether a live store returns
+inferred triples, `--no-terms` to omit the per-term inventory while
 keeping aggregates, `--distribution-limit N` to keep more or fewer entries in the per-property, per-class, edge-signature,
 authority and rejection-reason distributions (the class by property coverage matrix never lists more than 100 classes
 or 100 properties, whatever `N`), `--include-deprecated` to count deprecated terms among the unused ones.
@@ -90,18 +91,22 @@ in a status model that separates `observed_valid`, `observed_unknown`, `not_obse
 `not_evaluable` and `excluded_by_scope`; unknown is never reported as invalid, unused is never reported as defective,
 and inferred is never reported as asserted. The full definitions, semantic choices and limitations are in
 [`docs/population-metrics.md`](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/population-metrics.md); every output key is described in
-[`docs/metric-catalog.md`](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/metric-catalog.md). If you
-read SHACL reports of 0.3.0, see
-[Migrating to output schema 4](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/migrating-to-schema-4.md).
+[`docs/metric-catalog.md`](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/metric-catalog.md).
+[SHACL support](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/shacl-support.md) says which constructs of a shapes graph are evaluated. A node whose shapes
+could not be checked in full is counted apart, not as conforming, and
+[SHACL coverage loss](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/shacl-coverage-loss.md) says what that does to the rates.
 
 ## Status
 
-Version 0.3.0 emits output schema `3`; the main branch, not yet released, emits `4`. It is an early release: below 1.0.0, a minor release may change the schema.
+The current output schema is `4`, written since version 0.4.0. The package is in an early stage: below 1.0.0, a minor release may
+change the schema.
 
-**Upgrading from 0.2.0:** profiles of schema `2` cannot be compared with new ones, so re-profile your baseline. Keys
-were renamed and removed, and some numbers changed meaning: undeclared input is reported as `unknown` instead of
-`asserted`, datatype ranges are tested by value, and deactivated shapes no longer count as conforming. The
-[changelog](https://github.com/arnaudgelas/ontolint-profile/blob/main/CHANGELOG.md) gives the migration for each key.
+**Upgrading from 0.3.0 or earlier:** `diff` refuses to compare profiles of another schema with new ones, so re-profile
+your baseline. Keys were renamed and removed, and some numbers changed meaning: a SHACL node that was not checked no
+longer counts as conforming, a failed SHACL validation reports `null` instead of zero findings, and more datatypes are
+checked by value and spelling. For SHACL reports see
+[Migrating to output schema 4](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/migrating-to-schema-4.md); the
+[changelog](https://github.com/arnaudgelas/ontolint-profile/blob/main/CHANGELOG.md) says how to migrate for each breaking change.
 
 Treat the schema as provisional: the metrics have been checked against only a few real datasets, and those runs
 [found defects](https://github.com/arnaudgelas/ontolint-profile/tree/main/docs/examples). Known gaps:
