@@ -103,7 +103,8 @@ without rdflib, and agree. `owl:sameAs` was recounted with rdflib.
    ontolint-profile population --ontology empty.ttl --data rel.nq
    ```
 
-   The run succeeds, with a warning from rdflib on stderr. The profile has `named_graph_scope` `named_graphs` with
+   Since 0.4.2 this is an error that names the line. In the version used here, the run succeeds, with a warning from
+   rdflib on stderr. The profile has `named_graph_scope` `named_graphs` with
    `named_graph_count` 0, the only graph in `provenance.graphs` is `default`, and `relative_iri_count` is 0.
 2. **Some well-formed `rdf:HTML` literals are counted as invalid**
    ([#162](https://github.com/arnaudgelas/ontolint-profile/issues/162)). RDF 1.1 allows any string as `rdf:HTML`, but
