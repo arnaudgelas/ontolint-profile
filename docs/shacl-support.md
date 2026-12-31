@@ -15,12 +15,17 @@ rule is that nothing unchecked reads as conforming: the shape is `not_evaluable`
 | `sh:target` | no | the shape is `not_evaluable`, listed as `target`; the nodes are unknown |
 | `sh:rule`, `sh:expression`, `sh:values`, `sh:js` | no | `not_evaluable`, listed under that name; results found on the asserted values stay |
 | Any other property of a shape in the namespace `http://www.w3.org/ns/shacl#`: a misspelling such as `sh:minCout`, or a constraint of a later SHACL version such as `sh:memberShape` | no | `not_evaluable`, listed as `unknown_parameter` with the name in `parameter` |
-| `sh:entailment` | no: the asserted triples are validated | listed as `entailment`; no verdict changes |
+| `sh:entailment` | no | the whole validation fails: `shapes.error`, as SHACL 1.0 (section 1.5) requires of a processor that does not support the regime. `http://www.w3.org/ns/entailment/Simple` asks for nothing more than the triples as given and is accepted |
 | `owl:imports`, `sh:shapesGraph`, `sh:suggestedShapesGraph` | no: only the given files are read | not listed |
 | `sh:message`, `sh:severity`, `sh:name`, `sh:description`, `sh:order`, `sh:group`, `sh:defaultValue` | annotations | no verdict depends on them |
 | JavaScript validators, `$shapesGraph` in a query, an ill-formed constraint | no | the whole validation fails: `shapes.error` |
 
-A property outside the SHACL namespace that no component in the shapes graph declares as a parameter is an annotation and is not reported: nothing tells it from a misspelled one.
+**This is a check on the SHACL namespace, not a spelling checker.** A property of a shape is known when SHACL 1.0 or its
+Advanced Features define it, or when the shapes graph declares it as a parameter: the `sh:path` of a `sh:parameter` of a
+`sh:ConstraintComponent`. A component that lives in another file has to be in the shapes graph given, because
+`owl:imports` is not followed. An unknown property in the SHACL namespace withholds the verdict, so a term that a later
+SHACL version adds does so until the profiler knows it. An unknown property in any other namespace is taken for an
+annotation and is not reported: nothing tells it from a misspelled parameter of your own.
 
 ## When two choices are the same
 

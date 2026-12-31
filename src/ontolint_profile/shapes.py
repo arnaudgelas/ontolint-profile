@@ -41,7 +41,8 @@ Semantics:
 * At graph level a node conforms only if every shape that targets it was checked in full. A node with a finding does
   not conform, however it was checked. The other nodes targeted by a shape that was not checked in full have no verdict:
   they are left out of the node counts and rates, and counted in ``unevaluated_node_count``.
-* When validation yields no report (pyshacl raises, or returns no report graph), everything read from the report is
+* When validation yields no report (pyshacl raises, or returns no report graph, or the shapes graph asks for an
+  entailment regime with ``sh:entailment``, which is not supported), everything read from the report is
   ``None``: counts, rates, distributions, ``violations`` and ``violations_truncated`` (never 0, ``[]`` or ``False``,
   which would say that a report was read), and ``unevaluated_node_count`` with it. Excluded shapes keep their zeros.
   Target and shape counts are discovered here, without pyshacl, and stay: they are not a count of validated nodes.
@@ -115,6 +116,8 @@ from ._pyshacl_values import every_value_bound
 from ._quiet import quiet_loggers
 
 MAX_VIOLATIONS = 100
+# Asks for nothing beyond the triples as given, which is how a SPARQL engine without inference reads any graph.
+_SIMPLE_ENTAILMENT = "http://www.w3.org/ns/entailment/Simple"
 _RECURSION_PASSES = 6  # pyshacl backs out of a recursive shape before this many levels
 _SEVERITIES = ("Info", "Violation", "Warning")
 _TARGET_PREDS = (SH.targetClass, SH.targetNode, SH.targetSubjectsOf, SH.targetObjectsOf)
@@ -298,6 +301,21 @@ def _failure(exc: Exception) -> str:
     first = str(exc).splitlines()[0] if str(exc) else ""
     first = re.sub(r"'n[0-9a-f]{16,}'", "'<blank node>'", first)
     return f"shacl_validation_failed: {type(exc).__name__}: {first}"
+
+
+def _unsupported_entailment(shapes: Graph) -> str | None:
+    """Why validation must fail when the shapes graph asks for inferred triples (SHACL 1.0, section 1.5).
+
+    A processor that does not support a requested regime "MUST signal a failure": results on the triples as given would
+    pass for results under that regime. pyshacl ignores the request.
+    """
+    regimes = sorted({str(regime) for regime in shapes.objects(None, SH.entailment)} - {_SIMPLE_ENTAILMENT})
+    if not regimes:
+        return None
+    return (
+        f"shacl_validation_failed: sh:entailment {', '.join(f'<{regime}>' for regime in regimes)} is not supported; "
+        "to validate the triples as given, remove sh:entailment from the shapes graph"
+    )
 
 
 def _validated_graph(data: Graph, ontology: Graph) -> tuple[Graph, str | None]:
@@ -1238,7 +1256,8 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     selected = own if validated is data else {s: _own_targets(shapes, validated, Graph(), s) for s in shape_nodes}
     values = _ValueNodes(shapes, validated)
     targets = _all_targets(shapes, own, states, excluded | broken, values)
-    report, error = (None, mix_error) if mix_error else _run_pyshacl(validated, shapes)
+    refused = mix_error or _unsupported_entailment(shapes)
+    report, error = (None, refused) if refused else _run_pyshacl(validated, shapes)
 
     results: list[dict[str, Any]] = []
     if report is not None:
@@ -1257,8 +1276,6 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     unchecked = targeted - checked
 
     skipped = _skipped(shapes, shape_nodes - excluded, states, coverage, label)
-    # The shapes graph asks for inferred triples (SHACL 1.0, section 3.2), and validation reads the asserted ones.
-    skipped += [{"shape": label(s), "construct": "entailment"} for s in set(shapes.subjects(SH.entailment, None))]
     skipped += [{"shape": label(s), "construct": "negated_unevaluated_shape"} for s in coverage.negating - excluded]
     custom = {s for s in shape_nodes - excluded for p in _UNEVALUABLE_TARGETS if (s, p, None) in shapes}
     unevaluable = coverage.partial | broken | custom | _handed_on(shapes, coverage.recursive | custom, run)
