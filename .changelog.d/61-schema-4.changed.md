@@ -1,1 +1,0 @@
-- **Breaking: the output schema version is now `4`.** Keys or their meaning changed since 0.3.0 (see the other entries). `diff` refuses to compare a schema `3` profile with a new one, so re-profile the baseline.

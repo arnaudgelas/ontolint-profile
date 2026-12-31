@@ -9,6 +9,186 @@ output schema; the schema version is recorded in every profile as `context.schem
 
 Pending entries are in [`.changelog.d/`](.changelog.d/). Do not add them here.
 
+## [0.4.0] - 2026-12-31
+
+### Added
+
+- **Edge type signatures** (#22): `graph.edge_signatures` counts assertions per (source class, predicate, target
+  class), so the pairing that `subject_types` and `object_types` lose is visible. A target may also be a literal (with
+  its datatype), an untyped blank node or untyped. The list is capped by `--distribution-limit`;
+  `distinct_signature_count`, `other` and `truncated` say what is left out. `diff` does not compare it.
+- **Degree per class** (`graph.degree_by_class`, #23): out- and in-degree summaries for the nodes of each class, of the untyped nodes and of the other classes, so a hub type no longer hides in the graph-wide percentiles. The classes with the most nodes are listed, up to `--distribution-limit`; a smaller class beyond it, hubs included, is in `other`.
+- **Class by property coverage and predicates per entity** (#24):
+  - `graph.predicates_per_entity` summarizes how many distinct predicates each subject uses, overall and per class.
+  - `graph.class_property_coverage` says, for the largest classes and their most common properties, how many
+    instances have each property, and whether an `rdfs:domain` or a `--shapes` shape declares it. A listed pair with no
+    entry is 0 instances and not known to be declared. `zero_value_rate` is unchanged.
+  - Both are capped by `--distribution-limit`; the coverage matrix also never lists more than 100 classes or 100
+    properties, and says the limit it applied in `axis_limit`. Only the main profile has the matrix, not the
+    profiles of named graphs in `provenance.graphs`. `diff` does not compare them.
+  - Library callers: `profile_population` accepts a parsed `shapes` graph.
+- **`--distribution-limit N`** (`ProfileOptions.distribution_limit`, default 10, #25) sets how many entries `terms.[].subject_types`, `object_types`, `object_namespaces`, `identity.links.external_authorities` and `manifest.summary.**.top_rejection_reasons` keep. **The rejection reasons were cut at 5 before, so by default up to 10 are now listed**, with new `top_rejection_reasons_other` and `top_rejection_reasons_truncated` keys. Each says whether it was cut (`truncated`, `object_namespaces_truncated`, `external_authorities_truncated`, `top_rejection_reasons_truncated`), and `context.distribution_limit` records the value. `diff` warns when two profiles used different limits; a 0.3.0 profile counts as 10. Keys are only added.
+- **`diff` knows which named graph it compares** (#35): it warns when two per-graph profiles, or two live profiles,
+  describe different named graphs, and reports the dataset as `unchanged` for the same graph of byte-identical
+  input, read with the same format and base IRI. A per-graph profile now refers to that input's digest as `context.dataset.container_digest`. Profiles saved
+  without the key are never reported `unchanged`; two that describe different named graphs now get the warning.
+- **Triples repeated between graphs are counted** (#45): each source under `provenance.sources` and each
+  `manifest.reconciliation` row now has `cross_graph_duplicate_triple_count`, the further copies of a triple that
+  the union of the source's graphs removed. Reconciliation still compares distinct triples; a statement repeated
+  inside one graph is not seen.
+- **Term eligibility in comparisons** (#76). Profiles record `--abstract-term` and `--include-deprecated` under `context.term_selection`. Different known policies or a policy missing from exactly one profile block ordinary comparisons. Two older profiles retain the previous behaviour with both policies unknown, not verified equal. Use `--force` to override, with a risk of eligibility-driven differences; regenerate historical profiles for eligibility-sensitive comparisons. The field is additive.
+- **Declared datatype conformance drift** (#93): `diff` now reports before, after and delta for `drift.literals.declared_range_conformance.conformance_rate` and `drift.literals.declared_range_conformance.omission_rate`. These compare graph-wide rates over literals of properties with exactly one declared XSD datatype, not per-property rates. Missing rates (including a missing block in an older profile) remain `null`, as does the delta when either side is unavailable. Existing invalid-lexical-form drift is unchanged, and no profile key is added or changed. Changes in profiler semantics may also affect the rates; the diff cannot attribute a change to semantics rather than data.
+
+### Changed
+
+- **Breaking: datatype ranges are tested by value beyond the decimal family (#38).** `semantic.domain_range` `compatible`, `incompatible`, `not_evaluable`, their rates and the violation samples change. Re-profile the baseline before comparing.
+  - `"abc"` now satisfies a range of `xsd:token`, `normalizedString`, `language`, `NMTOKEN`, `Name`, `NCName`, `ID`, `IDREF` or `ENTITY` when the value fits that type; an `xsd:dateTime` with a time zone satisfies `xsd:dateTimeStamp`; `"P1Y"^^xsd:duration` satisfies `xsd:yearMonthDuration`.
+  - `owl:real`, `owl:rational` and `rdf:PlainLiteral` ranges are read as datatypes. Every literal used to be incompatible with them.
+  - Well-formed `owl:rational` and `rdf:PlainLiteral` literals are compared by value with XSD ranges: `"3/1"^^owl:rational` now satisfies `xsd:integer` and `"abc@"^^rdf:PlainLiteral` satisfies `xsd:string`.
+  - A datatype defined only with `owl:datatypeComplementOf` is now read as a datatype.
+  - An IRI or blank node is now `incompatible`, not `unknown` or `compatible` by its types, against those three and against a named datatype that the ontology types `owl:DataRange`, or defines with `owl:onDatatype`, `owl:datatypeComplementOf` or an equivalence, without declaring it `a rdfs:Datatype`.
+  - A datatype the ontology defines (`owl:onDatatype` with facets, `owl:equivalentClass`, `owl:oneOf` and the like) is still not interpreted. A literal of another datatype is now `not_evaluable` instead of `incompatible`, unless it falls outside a built-in datatype that the definition is restricted from or equivalent to, which stays `incompatible`. A literal typed with such a datatype is `not_evaluable` against other datatype ranges, not `incompatible`.
+  - `owl:rational`, `owl:real` and `rdf:PlainLiteral` literals are now checked, so literal-quality counts change too: they move from `unevaluable_datatype_count` to `evaluable_literal_count`, and ill-formed ones (`"1/0"^^owl:rational`, `"abc"^^rdf:PlainLiteral`, any `owl:real` literal) count in `invalid_lexical_form_count`.
+- **Breaking: date, time, duration and binary literals are checked against their XSD 1.1 lexical spaces (#46).** This changes what `semantic.literals.invalid_lexical_form_count`, its rate and samples, `evaluable_literal_count`, `unevaluable_datatype_count`, `declared_range_conformance` and the range side of `semantic.domain_range` mean for `xsd:date`, `time`, `dateTime`, `dateTimeStamp`, `gYear`, `gYearMonth`, `gMonth`, `gDay`, `gMonthDay`, `duration`, `yearMonthDuration`, `dayTimeDuration`, `hexBinary` and `base64Binary`. Re-profile the baseline before comparing.
+  - Newly invalid, for example: `"2020-01-01 00:00:00"` or `"12:00"` (no seconds), `"2020-13"^^xsd:gYearMonth`, `"PT"^^xsd:duration`, `"P1Y"^^xsd:dayTimeDuration`, a `dateTimeStamp` without a time zone.
+  - No longer invalid: `24:00:00`, negative years, years of more than four digits, year `0000`, and values with surrounding XML whitespace (#88).
+  - `gYear`, `gYearMonth`, `gMonth`, `gDay`, `gMonthDay` and `dateTimeStamp` literals move from `unevaluable_datatype_count` to `evaluable_literal_count`.
+- **Breaking: two `diff` keys are renamed** (#47): `drift.sources.undeclared_class_delta` is now `drift.sources.undeclared_class_count`, and `drift.sources.domain_violation_rate_delta` is now `drift.sources.domain_violation_rate`. Each still holds `{before, after, delta}` per common source; read `.delta` for the difference. Update the key names in code that reads `diff` or `regression` output.
+- **Breaking: the output schema version is now `4`.** Keys or their meaning changed since 0.3.0 (see the other entries). `diff` refuses to compare a schema `3` profile with a new one, so re-profile the baseline.
+- **Breaking for JSON consumers: a failed SHACL validation now reports `null`, not zero findings (#68).** When `shapes.error` is present, these were `0`, zero-filled, `{}`, `[]` or `false` and are now `null`:
+  - `shapes.violations` and `shapes.violations_truncated`;
+  - `violation_result_count`, `severity_distribution`, `missing_property_node_count`, `invalid_value_node_count` and `excess_value_node_count`, in `shapes.graph` and in each of `shapes.shapes.*`;
+  - `shapes.graph.constraint_component_distribution`, `missing_property_count`, `invalid_value_count` and `excess_value_count`.
+
+  Migration: code that adds, compares or iterates these values (`len(violations)`, `for v in violations`) must handle `null`, and `if not violations_truncated` no longer means the list is complete. Excluded shapes keep their zeros. `target_node_count` and the shape counts stay: they are targets the profiler discovered, not nodes that were validated, so do not divide by them after a failure. A profile written by 0.3.0 has the old values, so check `shapes.error` before reading it. No key is added or removed, and `diff` does not read `shapes`. The text report prints `n/a results` and says that validation failed.
+- **Breaking: `xsd:language` and XML name literals are now checked, and `anyURI`, `normalizedString` and `token` literals are no longer counted as evaluated (#69).** Re-profile the baseline before comparing.
+  - `"!!"^^xsd:language`, or `"a b"` typed `xsd:NCName`, now counts in `semantic.literals.invalid_lexical_form_count`, its rate and samples, and `declared_range_conformance.ill_formed`, and satisfies no datatype range other than `rdfs:Literal`. `NMTOKEN`, `Name`, `NCName`, `ID`, `IDREF` and `ENTITY` literals move from `unevaluable_datatype_count` to `evaluable_literal_count`.
+  - `xsd:anyURI`, `normalizedString` and `token` literals move from `evaluable_literal_count` to `unevaluable_datatype_count`, because every string is acceptable there. `invalid_lexical_form_rate` rises where such literals diluted it.
+- **Term selection in comparisons** (#119). When `diff` refuses a comparison because the options differ,
+  the reasons now name each changed field. For `--abstract-term`, they give the numbers of terms added
+  and removed without listing the IRIs.
+- **Breaking: a literal of an unknown datatype is no longer called a violation where nothing is known about its value (#150).** `semantic.domain_range` (graph, `by_property`, per source and `reasoning_sensitivity`) `compatible`, `incompatible`, `not_evaluable`, their rates and the violation samples change, and so do the drift rates computed from them. Re-profile the baseline before comparing.
+  - A datatype is unknown when it is neither an XSD built-in nor an RDF or OWL datatype; a mistyped `xsd:Integer` is unknown too, as is `rdfs:Literal` written as the datatype of a literal (`"x"^^rdfs:Literal`). Its literals move from `incompatible` to `not_evaluable` against a datatype range other than their own, `rdfs:Literal` or `rdf:langString`, unless the ontology puts the datatype in a built-in whose value space the range does not share (a subset of `xsd:string` against `xsd:integer`), which stays `incompatible`. A datatype put in a built-in that holds tagged strings (a subset of `rdf:langString`), or leading to one through `rdfs:subClassOf` or equivalence, also over undeclared IRIs, is `not_evaluable` against `rdf:langString` too; a way there through a restriction, union or enumeration is not followed (#195). `violation_rate` falls; `applicable` is unchanged. Against a class range they stay `incompatible`. Mistyped datatypes still show in `semantic.literals.datatype_distribution` and `declared_range_conformance.other_datatype`, which do not change.
+  - A datatype range declared `rdfs:subClassOf` a built-in (also through other datatypes) now counts a literal inside that built-in as `not_evaluable` instead of `incompatible`: a plain `"abc"` against a subclass of `xsd:string`.
+  - `"abc"^^e:D`, where `e:D` restricts or is equivalent to `xsd:integer`, is `incompatible` with `e:D` (was `compatible`) and with other datatype ranges (was `not_evaluable`), for any XSD base whose lexical space excludes the text.
+  - A literal typed with the range's own IRI, where the ontology declares that IRI neither a datatype nor a class (`"POINT(1 2)"^^ex:wkt` with `rdfs:range ex:wkt`), is `not_evaluable` instead of `incompatible`. Declare the IRI `a owl:Class` to keep the violation, or `a rdfs:Datatype` to have the literal count as `compatible`.
+  - Violations can also appear. Verdicts move from `not_evaluable` to `incompatible` where a datatype's base now proves the value outside: a restriction of `xsd:integer` against `xsd:string`, text outside the base's lexical space, or a literal outside the built-in supertype of an enumeration or union.
+
+### Removed
+
+- **Breaking: `semantic.mode` is removed** (#61): it repeated `context.reasoning` under another spelling. Read `context.reasoning` instead, where the mode formerly written `asserted` is `none` (`rdfs` is unchanged). `diff` no longer emits `semantic.mode.before` and `.after`; a forced diff across reasoning modes names both values in `reasons`.
+
+### Fixed
+
+- **Profiling in several threads no longer leaves the `rdflib` or `pyshacl` logger silenced.** When two profiles
+  overlapped in one process, the logger could stay at the silenced level afterwards, hiding the host's own messages.
+- **No named graph is dropped from `provenance`** (#35): a TriX file whose graph names are spelled alike (an IRI and a
+  blank node, or a graph called `default` next to the default graph) kept only one of them, not always the same one.
+  **Some keys change** (mostly in TriX and for library callers, but also unusual N-Quads and TriG names such as
+  `<_:x>` or, in N-Quads, `<<a:b>`): an IRI without `:` (a relative IRI), or one starting with `<` or `_:`, is now
+  written `<iri>`, and a blank node label that contains `:`, starts with `<` or is `default` is written `_:label`, even
+  when nothing collides. So update `--source-map default=...` that meant a graph *called* `default` to `<default>=...`;
+  likewise `g=crm` for a graph named by the relative IRI `g` becomes `<g>=crm`. Left as it is, such a graph is
+  reported as `unattributed`, with no message. Absolute IRIs and the default graph keep their keys.
+- **`xsd:long` and `xsd:unsignedLong` values outside their bounds are invalid** (#38): `"9223372036854775808"^^xsd:long` was accepted. It is now `incompatible` with every datatype range except `rdfs:Literal` and `rdfs:Resource`, and counts in `semantic.literals.invalid_lexical_form_count` and `declared_range_conformance.ill_formed`. `numeric_range` already reported it. The same now holds for an out-of-bounds value of another integer type that code built from a Python value (`Literal(5000, datatype=XSD.byte)`), which rdflib does not flag.
+- **An `xsd:boolean` with surrounding XML whitespace (space, tab, line feed, carriage return) is no longer reported as invalid (#56).** `" true "^^xsd:boolean` is left out of `semantic.literals.invalid_lexical_form_count`, its rate and samples, and of `declared_range_conformance.ill_formed`, and it now satisfies a range of `xsd:boolean` in `semantic.domain_range`. This holds where the text is read as written (files, the command line, the bundled SPARQL adapter). A graph the caller parsed with rdflib's default normalization holds `"false"` for it, so it is still counted. Only the validity check changes: rdflib still gives a padded `true` the value false. `diff` does not flag this change itself, so in a forced comparison with a 0.3.0 baseline a fall in the invalid rate on such data comes from this fix, not from the data.
+- **An excluded predicate is no longer reported as absent from the data** (`--exclude-predicate`, `--exclude-namespace`; issue #65). The record of an excluded property read `zero_value_rate` 1.0, `usage_rate` 0.0, with named graphs `sources: []`, and, when the IRI was also mentioned elsewhere, `observed_only_in_metadata: true`; a property whose inverse was excluded read `reciprocal_rate` 0.0. Now the excluded property has `usage_rate: null`, `zero_value_applicability: not_applicable` with `null` counts and rate, `observed_only_in_metadata: false`, and `null` `sources` and `source_assertion_counts`. When a property or any of its inverses is excluded, `inverse` keeps `inverse_of` and reports `null` for its counts and rate. Profiles without exclusions are unchanged.
+- **`graph.named_graph_count` excludes the default graph in TriG, N-Quads and TriX files (#66).** Its triples still contribute to the union and to provenance. When the default graph holds triples, this count is one lower than in a 0.3.0 profile of the same file. `diff` does not track this count or flag the correction. Rebuild historical baselines before comparing this field in a dashboard.
+- **`declared_range_conformance` no longer depends on how a string is spelled (#67).** `"x"` and `"x"^^xsd:string` are one RDF 1.1 term, but against a range other than `xsd:string` the first was counted `omitted` and the second `other_datatype`. Both are now `omitted`. **Numbers can move against a 0.3.0 profile of the same data, and a forced `diff` does not show it, because `diff` does not compare these counts.** Only literals that reach the profiler with an explicit `^^xsd:string` (written in a file, or returned that way by a SPARQL endpoint) are affected: `other_datatype` falls by their number and `omitted` rises by it, and `omission_rate` rises to match. `conforming`, `nonconforming` and `conformance_rate` do not change.
+- **Breaking: SHACL results now count only for the shapes whose nodes caused them (#71).**
+  - A node shape sharing a `sh:property` shape with another one was `observed_invalid` when only the other shape's nodes failed.
+  - A target whose value failed a property shape nested under another property shape counted as conforming: `violating_node_count` was 0 and `violation_rate` 0.0 although a result existed. It now counts as violating, per shape and in `shapes.graph`.
+  - A property shape nested under another property shape reported its grandparent's targets in `target_node_count`. It now counts its real focus nodes, the values of the parent's path. With no values it is `not_observed`, which lowers `shapes_with_targets` and `shape_coverage_rate`. `PYSHACL_USE_FULL_MIXIN` no longer changes how the ontology is mixed in.
+
+  Migration: compare SHACL numbers only between profiles of schema 4. Expect lower `violation_result_count` on shapes that share property shapes, and a higher `violating_node_count` and `violation_rate` for shapes with nested paths.
+- **Breaking: what was not checked no longer reads as conforming in SHACL profiles (#75, #86, #177, #191).** No key is removed; counts, rates and statuses move for shapes graphs that use what pyshacl does not fully run.
+  - A node now counts as conforming only if every shape targeting it through a declared target (not a custom `sh:target`) was checked in full. Nodes of shapes using `sh:js` or `sh:rule`, or depending on one, were counted as conforming. Unless a finding shows that they fail, they now leave `shapes.graph.target_node_count` and the node counts and rates, and are counted in the new `shapes.graph.unevaluated_node_count`. For one node under one `sh:js` shape, target/conforming/violating/`violation_rate` go from 1/1/0/0.0 to 0/0/0/`null`, with 1 unevaluated.
+  - `sh:sparql` constraints were always run, but their shapes were reported `not_evaluable`. They are now reported like any other shape, with status and rates. They are no longer in `skipped_constraints`.
+  - These are now `not_evaluable`: `sh:expression`; `sh:qualifiedValueShape` on a node shape; recursive shapes and the shapes they hand nodes to; the shapes handed nodes by a shape with a custom `sh:target`; and a shape that depends on an unrun one.
+  - A `sh:sparql` constraint or custom constraint component whose query calls a function rdflib cannot call (a declared SHACL function, an extension function, a cast such as `xsd:date`) read as conforming, or as a violation the missing function made up. Its shape is now `not_evaluable`, and the results of that constraint are dropped; other constraints keep theirs.
+  - Under `sh:not`, `sh:xone` or `sh:qualifiedMaxCount` over an unrun constraint, all results of that component of that shape are removed, because some could be artefacts; this also removes any that were real, so `violation_result_count` can fall. The same holds for `sh:node` and the other references to a shape that has such a query.
+  - A custom constraint component that leaves pyshacl a choice on a shape (validators of the selected role that differ in more than their messages, or several values for one parameter) gave verdicts that changed from run to run, or checked one value and took the others to hold (#191). The shape is now `not_evaluable`, listed with `sparql_choice`, and the results of that component on it are dropped.
+  - The text report adds "N nodes not evaluated" and "shapes not fully checked: N", the latter also saying how many shapes have a custom `sh:target`, whose nodes are in no count.
+  - For a `not_evaluable` shape, the per-shape `*_node_count` keys are `null`, and so are `violation_result_count` and `severity_distribution` when it has no results. Deactivated shapes keep their zeros.
+  - A `sh:qualifiedValueShapesDisjoint` value other than the boolean `true` (for example the string `"false"`) no longer makes sibling value shapes count as used, matching what pyshacl validates.
+
+  What holds in `shapes.graph` after a successful validation: `conforming_node_count` + `violating_node_count` = `target_node_count`, and `target_node_count` + `unevaluated_node_count` is every node targeted by a declared target of a shape that was not deactivated. After a failed one, `target_node_count` is all of them and `unevaluated_node_count` is `null`.
+
+  Migration: handle `null` in these keys. A node or shape without a verdict is not a conforming one: do not compute `target_node_count - violating_node_count` to get passes where either is `null`, and do not read a fall in violations, or a rise in `violation_rate`, between a report made before this change and one made after it as a change in the data (`diff` and `regression` do not compare `shapes`, so compare them yourself only after re-profiling both sides). Read `unevaluated_node_count` and `unevaluable_shapes` beside the rates: a rate over few nodes, or `null`, can mean that little was checked.
+  For example, with a `sh:js` shape and a fully checked shape targeting one node each, `shapes.graph` goes from
+  `{"target_node_count": 2, "violating_node_count": 0, "violation_rate": 0.0}` to
+  `{"target_node_count": 1, "unevaluated_node_count": 1, "violating_node_count": 0, "violation_rate": 0.0}`: compute the rate as before, over nodes with a verdict, and alert when `unevaluated_node_count` is above 0 or `violation_rate` is `null`.
+  - `rdflib` is now required below 7.7 (`pyshacl` was already below 0.41), because the profiler relies on private behaviour of both.
+- **Valid date, time, duration and hex literals with surrounding XML whitespace no longer count as malformed (#88).** This covers `xsd:date`, `xsd:time`, `xsd:dateTime`, `xsd:duration`, `xsd:dayTimeDuration`, `xsd:yearMonthDuration` and `xsd:hexBinary`. Surrounding XML whitespace (space, tab, line feed, carriage return) is removed before the text is judged; the source spelling is kept. This can reduce `semantic.literals.invalid_lexical_form_count`, its rate and samples, including per property and source, move entries from `declared_range_conformance.ill_formed` to `conforming` (reducing `nonconforming` and raising `conformance_rate`), and move range results in `semantic.domain_range` from incompatible to compatible, including rates and violation samples. Both lexical modes benefit when the spelling is retained, but the profiler cannot reconstruct original text already normalized by a caller and does not change rdflib's stored value. No key or metric definition changes; re-profile older baselines before attributing a rate change to the data.
+- **The source distribution now holds what its tests read** (#106): `scripts/`, `.github/` and `.changelog.d/`. Running the
+  tests from an unpacked sdist no longer fails at collection. The wheel is unchanged.
+- **Long integer literals** (#141) no longer stop profiling when their digit count exceeds Python's string-to-integer limit. Numeric range checks still use the declared datatype's bounds.
+- **`--sparql` no longer cuts a read short and calls it complete (#158).** A triple held by several graphs, or a
+  store that caps results below the page size, ended the read early.
+  - Pages are read with `SELECT DISTINCT`, the read goes on until an empty page, and what was read is compared with
+    the store's count of distinct triples. This costs more queries, and `pagination.pages_fetched` counts the empty
+    page, so it is one higher than before in most runs.
+  - `completeness` has a new value, `unverified`, for a read that nothing shows to be whole, for example when the
+    store does not answer the count. `diff` refuses to compare it with a `complete` profile.
+  - A read that now reaches all the data gives larger numbers than before.
+  - A request that fails right after a page that may have been the last (short) keeps the triples read and warns, instead of raising.
+  - `--sparql-max-pages` may be followed by one request for a single row, to see whether anything is left.
+- **`--sparql` says what it did with named graphs (#160).** When named graphs hold triples that the default graph
+  does not (Fuseki by default), `completeness` is now `partial` instead of `complete`, also when the default graph was
+  left out on purpose; use `--sparql-graph` to read one graph. When the default graph holds them all (RDF4J,
+  GraphDB), a warning says that graph names are not kept. `--format text` now prints the fetch warnings.
+- **A `--sparql` read with blank nodes on several pages is no longer `complete` (#161).** Their labels differ
+  between responses, so their structure may be split and counts such as components or untyped entities wrong. Such a
+  read is `unverified`; a `--sparql-page-size` of at least the number of triples avoids it, if the store returns that
+  much at once. A read with all its blank nodes in one page no longer carries the blank-node warning.
+- **The user name and password in a `--sparql` URL are percent-decoded before they are sent (#170).** `p%40ss` is
+  now sent as `p@ss`. **This can break a setup that works today:** a password that holds a literal `%` followed by
+  two hexadecimal digits, or one the store was given in its encoded form, is now sent differently. Write each literal
+  `%` as `%25`.
+
+### Security
+
+- **Breaking: a JSON-LD document can no longer load its `@context` from elsewhere.** Parsing an ontology, data or
+  shapes file fetched any URL the document named, `http:` or `file:`, so a file from someone else could make the
+  profiler contact a host or read a local file. Such a reference now ends the run with an error. To migrate, write the
+  context inside the document, for example by expanding it with a JSON-LD processor before profiling.
+- **A shapes file can no longer send data to another host through SPARQL `SERVICE`.** pyshacl refuses `SERVICE` by
+  matching the query text, which an escaped spelling such as `SERVIC\u0045` passed; rdflib then posted data values to
+  the endpoint the shapes file named. Some other spellings sent nothing but reported no violations. Every `SERVICE`
+  clause is now refused where it would run, and the shapes section reports `shacl_validation_failed`.
+- **Error messages no longer repeat endpoint secrets.** With `--sparql` or `SparqlAdapter`, a password holding an
+  unencoded `/`, `?` or `#`, a header value ending in a newline, a query string with a space, a refused redirect, a
+  response that is not RDF and echoes the request, and a mistyped option could put a password, token or API key, or part of one, on
+  stderr, in an exception or in `context.snapshot.warnings`; a password starting with digits could also be written to
+  the report as part of `context.snapshot.endpoint`. Check saved reports and logs of such runs, and change any secret
+  found in them.
+  - **Breaking for some URLs:** a literal `@` after the host name is now refused when the URL also has a port or
+    credentials before it, or no path, unless the host is `localhost` or an IP address. For example
+    `http://host:8080/a@b` and `http://host:8080/sparql?email=a@b.com` are refused: write `a%40b` and
+    `?email=a%40b.com`.
+  - While a response is parsed, rdflib no longer logs or warns about its terms, which quoted the response. This also
+    silences those messages for data that is only malformed.
+  - A redirect error still shows the path of the target.
+  - When a proxy refuses an `https` connection, only its status code is shown: its text can echo the proxy password.
+  - `AdapterError` raised for a failed page no longer carries the underlying exception as `__cause__` or
+    `__context__`, which quoted the request. Its message names the exception type, and the HTTP status.
+  - Errors about an unreadable response give its content type and, for Turtle, the line, not the parser's excerpt.
+  - Surrounding spaces, tabs and newlines of header values, `ONTOLINT_SPARQL_AUTHORIZATION` included, are trimmed.
+
+### Documentation
+
+- **A security policy** (`SECURITY.md`): how to report a vulnerability privately, which versions receive fixes,
+  and how to use the profiler safely. Only profile input you trust.
+- **More real-data examples** (#8): DCAT catalogues checked against DCAT-AP shapes, six releases of a thesaurus, a
+  1.2 million quad dump, and live RDF4J and Fuseki endpoints, in `docs/examples/`. They document open problems; before
+  relying on a `--sparql` profile, read `docs/examples/live-endpoint.md`.
+- **A benchmark and a performance budget** (#20): `scripts/benchmark.py` measures CPU time and peak memory on
+  synthetic graphs of several shapes, a CI job reports it without gating, and the limitations section of the metrics
+  documentation states the budget.
+- **The status model documents `evaluated`** (#50): `semantic.reasoning_sensitivity.status` and `drift.sources.status` use it to say that a comparison ran and holds numbers. It is not a verdict about any term, assertion or check. No output changes.
+- **Safe use** (#190). `SECURITY.md` explains how to limit resource use, isolate local and SPARQL runs and
+  supply the full `Authorization` header value.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added
@@ -176,6 +356,7 @@ First release.
 - Disjointness co-occurrence is a lower bound without reasoning.
 - Entity churn, update and deletion rates and freshness are reported as `not_evaluable`.
 
+[0.4.0]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.4.0
 [0.3.0]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.3.0
 [0.2.0]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.2.0
 [0.1.1]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.1.1
