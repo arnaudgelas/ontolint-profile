@@ -10,7 +10,7 @@ rule is that a construct known not to be checked never reads as conforming: the 
 | Construct | Evaluated | Otherwise |
 | --- | --- | --- |
 | SHACL Core constraints and property paths (SHACL 1.0, sections 2 to 4) | yes, except `sh:qualifiedValueShape` on a node shape and recursive shapes | `not_evaluable`, listed as `qualifiedValueShape` or `recursion` |
-| `sh:targetClass`, `sh:targetNode`, `sh:targetSubjectsOf`, `sh:targetObjectsOf`, implicit class targets | yes | |
+| `sh:targetClass`, `sh:targetNode`, `sh:targetSubjectsOf`, `sh:targetObjectsOf`, implicit class targets | yes. Being an instance of `rdfs:Class`, `sh:NodeShape`, `sh:PropertyShape` or `sh:ConstraintComponent` follows `rdfs:subClassOf` in the shapes graph over any number of steps | |
 | `sh:sparql` constraints, custom components with `sh:ask` or `sh:select` validators | yes, under the conditions below | `not_evaluable`, listed as `sparql_function` or `sparql_choice`, and their results dropped |
 | `sh:target` | no | the shape is `not_evaluable`, listed as `target`; the nodes are unknown |
 | `sh:rule`, `sh:expression`, `sh:values`, `sh:js` | no | `not_evaluable`, listed under that name; results found on the asserted values stay |
@@ -27,6 +27,9 @@ Advanced Features define it, or when the shapes graph declares it as a parameter
 `owl:imports` is not followed. An unknown property in the SHACL namespace withholds the verdict, so a term that a later
 SHACL version adds does so until the profiler knows it. An unknown property in any other namespace is taken for an
 annotation and is not reported: nothing tells it from a misspelled parameter of your own.
+
+The value of `sh:parameter` describes a parameter of a component or function. It is not counted as a shape, and neither
+are the anonymous shapes in it, unless it has a target or another shape refers to it.
 
 A SHACL property in the wrong place is not reported either: `sh:select` directly on a shape, without `sh:sparql` around
 it, means nothing in SHACL and is passed over.
