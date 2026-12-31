@@ -11,6 +11,7 @@ import json
 import logging
 import threading
 import traceback
+import urllib.error
 import warnings
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -23,7 +24,7 @@ from rdflib import Literal, URIRef
 from rdflib.namespace import XSD
 
 from ontolint_profile.adapters import AdapterError, SparqlAdapter
-from ontolint_profile.adapters._secrets import quiet_response_parsing
+from ontolint_profile.adapters._secrets import describe_request_failure, quiet_response_parsing
 from ontolint_profile.cli import main
 from tests.conftest import Fake
 
@@ -436,3 +437,16 @@ def test_usage_error_does_not_quote_an_endpoint(capsys: pytest.CaptureFixture[st
     error = capsys.readouterr().err
     assert "FA" not in error.split("error:")[1]
     assert "not shown" in error
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_what_a_proxy_answers_is_not_repeated(wrapped: bool) -> None:
+    """A proxy that refuses the tunnel can echo the request, its own password included."""
+
+    def said(text: str) -> str:
+        error = OSError(text)
+        return describe_request_failure(urllib.error.URLError(error) if wrapped else error)
+
+    refusal = "Tunnel connection failed: 407 CONNECT h:443 Proxy-Authorization: Basic cHU6czNjcmV0"
+    assert said(refusal).endswith("Tunnel connection failed: 407")
+    assert said("Connection refused").endswith("Connection refused")

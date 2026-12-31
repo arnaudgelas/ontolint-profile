@@ -201,7 +201,7 @@ Invalid lexical forms are judged on the text the author wrote, which only holds 
 | Entry point | Lexical forms |
 |---|---|
 | `profile_files`, `profile_files_as_profile`, the `population` command (`--data`, `--ontology`, `--shapes`) | Exact: parsed with the text kept. Lower-case `inf`/`nan` on `xsd:float`/`xsd:double` are invalid. |
-| `profile_snapshot` with the bundled SPARQL adapter (`--sparql`) | Exact, as above. |
+| `profile_snapshot` with the bundled SPARQL adapter (`--sparql`) | Exact, as above, for the text the store sends. Some stores rewrite or merge numbers of equal value (`7`, `07`); the read is then `partial`. |
 | `profile_snapshot` with another adapter | Exact only if the adapter sets `exact_lexical_forms = True`; otherwise as below. |
 | `profile_population`, `profile_named_graphs` on a graph you parsed | Not exact: the original text may be gone, so `inf`/`nan` (what rdflib writes for `INF`, `NaN`, `1e400`) are accepted. Pass `exact_lexical_forms=True` only for a graph parsed inside `ontolint_profile.xsd.exact_lexical_forms()`. |
 
@@ -456,7 +456,7 @@ Snapshot description and semantic profiling, as in the phase list above. `contex
 - `--sparql ENDPOINT` fetches a SPARQL 1.1 endpoint into a local snapshot that the same profiler reads. GraphDB and RDF4J repositories are plain SPARQL endpoints. Neo4j and other non-SPARQL stores are intentionally not bundled and plug in by implementing `SnapshotAdapter.fetch()`.
 - The fetch is declared in `context.snapshot`: pagination, consistency (`none_guaranteed` for paged reads of a mutable store), inference as declared by the caller (`unknown` by default), timeout, sampling, completeness (`complete`, `partial`, `sampled`, `truncated` or `unverified`), named graph, and start and end time. A live source has no byte digest.
 - A failed page raises an error; the triples fetched before it are returned only with `--sparql-allow-partial` and are labelled `partial`. There is one exception: when the last page may have ended the data (the first page, or one shorter than an earlier page, holding less than was asked for), a failure of the next request keeps what was read, without the option, and the warnings say the end was not confirmed (`partial` if the count shows triples missing, else `unverified`).
-- Known limit: a fetch does not end by itself if the store ignores `OFFSET`, returns blank nodes, does not answer the count, and also fails or returns nothing for the request far past the data. Its pages cannot be told from new data. `--sparql-max-pages` or `--sparql-limit` bounds such a fetch.
+- Known limit: a fetch does not end by itself if the store ignores `OFFSET`, returns blank nodes, does not answer the count, and either returns nothing for the request far past the data, or fails it while its pages are as long as asked for. Its pages cannot be told from new data. `--sparql-max-pages` or `--sparql-limit` bounds such a fetch.
 - `--sparql-max-pages` bounds the pages of data. When the data may all have fitted in them, one more request for a single row is sent to see whether anything is left, and `pages_fetched` counts it.
 - A live profile is `complete` only when the fetch can show it read the whole source. Otherwise `context.snapshot.warnings` says why (`--format text` prints them):
 
