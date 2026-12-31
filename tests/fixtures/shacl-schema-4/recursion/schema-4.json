@@ -1,0 +1,87 @@
+{
+  "graph": {
+    "conforming_node_count": 0,
+    "constraint_component_distribution": {},
+    "excess_value_count": 0,
+    "excess_value_node_count": 0,
+    "excess_value_rate": null,
+    "excluded_shapes": [],
+    "invalid_value_count": 0,
+    "invalid_value_node_count": 0,
+    "invalid_value_rate": null,
+    "missing_property_count": 0,
+    "missing_property_node_count": 0,
+    "missing_property_rate": null,
+    "nested_shapes": [],
+    "node_shape_count": 1,
+    "property_shape_count": 1,
+    "severity_distribution": {
+      "Info": 0,
+      "Violation": 0,
+      "Warning": 0
+    },
+    "shape_count": 2,
+    "shape_coverage_rate": 1.0,
+    "shapes_with_targets": 2,
+    "shapes_without_targets": [],
+    "skipped_constraints": [
+      {
+        "construct": "recursion",
+        "shape": "_:a198f5b3146c"
+      },
+      {
+        "construct": "recursion",
+        "shape": "https://example.test/Node"
+      }
+    ],
+    "target_node_count": 0,
+    "unevaluable_shapes": [
+      "_:a198f5b3146c",
+      "https://example.test/Node"
+    ],
+    "unevaluated_node_count": 2,
+    "violating_node_count": 0,
+    "violation_rate": null,
+    "violation_result_count": 0
+  },
+  "shapes": {
+    "_:a198f5b3146c": {
+      "conforming_node_count": null,
+      "deactivated": false,
+      "excess_value_node_count": null,
+      "excess_value_rate": null,
+      "invalid_value_node_count": null,
+      "invalid_value_rate": null,
+      "kind": "property",
+      "missing_property_node_count": null,
+      "missing_property_rate": null,
+      "nested": false,
+      "severity_distribution": null,
+      "status": "not_evaluable",
+      "target_node_count": 2,
+      "violating_node_count": null,
+      "violation_rate": null,
+      "violation_result_count": null
+    },
+    "https://example.test/Node": {
+      "conforming_node_count": null,
+      "deactivated": false,
+      "excess_value_node_count": null,
+      "excess_value_rate": null,
+      "invalid_value_node_count": null,
+      "invalid_value_rate": null,
+      "kind": "node",
+      "missing_property_node_count": null,
+      "missing_property_rate": null,
+      "nested": false,
+      "severity_distribution": null,
+      "status": "not_evaluable",
+      "target_node_count": 2,
+      "violating_node_count": null,
+      "violation_rate": null,
+      "violation_result_count": null
+    }
+  },
+  "violations": [],
+  "violations_truncated": false
+}

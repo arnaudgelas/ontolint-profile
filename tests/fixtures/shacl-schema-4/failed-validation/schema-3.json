@@ -1,0 +1,86 @@
+{
+  "error": "shacl_validation_failed: ConstraintLoadError: MinCountConstraintComponent must have at most one sh:minCount predicate.",
+  "graph": {
+    "conforming_node_count": null,
+    "constraint_component_distribution": {},
+    "excess_value_count": 0,
+    "excess_value_node_count": 0,
+    "excess_value_rate": null,
+    "excluded_shapes": [],
+    "invalid_value_count": 0,
+    "invalid_value_node_count": 0,
+    "invalid_value_rate": null,
+    "missing_property_count": 0,
+    "missing_property_node_count": 0,
+    "missing_property_rate": null,
+    "nested_shapes": [],
+    "node_shape_count": 1,
+    "property_shape_count": 1,
+    "severity_distribution": {
+      "Info": 0,
+      "Violation": 0,
+      "Warning": 0
+    },
+    "shape_count": 2,
+    "shape_coverage_rate": 1.0,
+    "shapes_with_targets": 2,
+    "shapes_without_targets": [],
+    "skipped_constraints": [],
+    "target_node_count": 2,
+    "unevaluable_shapes": [
+      "_:4039354ac78e",
+      "https://example.test/Broken"
+    ],
+    "violating_node_count": null,
+    "violation_rate": null,
+    "violation_result_count": 0
+  },
+  "shapes": {
+    "_:4039354ac78e": {
+      "conforming_node_count": null,
+      "deactivated": false,
+      "excess_value_node_count": 0,
+      "excess_value_rate": null,
+      "invalid_value_node_count": 0,
+      "invalid_value_rate": null,
+      "kind": "property",
+      "missing_property_node_count": 0,
+      "missing_property_rate": null,
+      "nested": false,
+      "severity_distribution": {
+        "Info": 0,
+        "Violation": 0,
+        "Warning": 0
+      },
+      "status": "not_evaluable",
+      "target_node_count": 2,
+      "violating_node_count": null,
+      "violation_rate": null,
+      "violation_result_count": 0
+    },
+    "https://example.test/Broken": {
+      "conforming_node_count": null,
+      "deactivated": false,
+      "excess_value_node_count": 0,
+      "excess_value_rate": null,
+      "invalid_value_node_count": 0,
+      "invalid_value_rate": null,
+      "kind": "node",
+      "missing_property_node_count": 0,
+      "missing_property_rate": null,
+      "nested": false,
+      "severity_distribution": {
+        "Info": 0,
+        "Violation": 0,
+        "Warning": 0
+      },
+      "status": "not_evaluable",
+      "target_node_count": 2,
+      "violating_node_count": null,
+      "violation_rate": null,
+      "violation_result_count": 0
+    }
+  },
+  "violations": [],
+  "violations_truncated": false
+}

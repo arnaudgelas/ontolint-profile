@@ -1,0 +1,7 @@
+@prefix ex: <https://example.test/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+
+ex:Checked sh:targetClass ex:P ;
+    sh:property [ sh:path ex:name ; sh:minCount 1 ] .
+ex:Scripted sh:targetClass ex:Q ;
+    sh:js [ sh:jsFunctionName "check" ] .

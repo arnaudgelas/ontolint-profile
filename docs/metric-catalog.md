@@ -407,7 +407,7 @@ and now has
 {"target_node_count": 1, "unevaluated_node_count": 1, "conforming_node_count": 1, "violating_node_count": 0, "violation_rate": 0.0}
 ```
 
-The rate is still `violating_node_count` / `target_node_count`, over the nodes with a verdict only: here it is 0.0 although half of the targeted nodes were not judged. The share that was judged is `target_node_count` / (`target_node_count` + `unevaluated_node_count`). Alert when `unevaluated_node_count` is above 0 or `violation_rate` is `null` (nothing has a verdict, or validation failed, which also makes `unevaluated_node_count` `null`), and look at `unevaluable_shapes` too: nodes that only a custom `sh:target` selects are in neither count.
+The rate is still `violating_node_count` / `target_node_count`, over the nodes with a verdict only: here it is 0.0 although half of the targeted nodes were not judged. The share that was judged is `target_node_count` / (`target_node_count` + `unevaluated_node_count`). Alert when `unevaluated_node_count` is above 0 or `violation_rate` is `null` (nothing has a verdict, or validation failed, which also makes `unevaluated_node_count` `null`), and look at `unevaluable_shapes` too: nodes that only a custom `sh:target` selects are in neither count. [Migrating to output schema 4](migrating-to-schema-4.md) has more cases, before and after, and says what to change in dashboards.
 
 ## Identity and linkage
 

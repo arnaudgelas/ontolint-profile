@@ -1,0 +1,93 @@
+{
+  "graph": {
+    "conforming_node_count": 2,
+    "constraint_component_distribution": {
+      "MinCountConstraintComponent": 1
+    },
+    "excess_value_count": 0,
+    "excess_value_node_count": 0,
+    "excess_value_rate": 0.0,
+    "excluded_shapes": [],
+    "invalid_value_count": 0,
+    "invalid_value_node_count": 0,
+    "invalid_value_rate": 0.0,
+    "missing_property_count": 1,
+    "missing_property_node_count": 1,
+    "missing_property_rate": 0.3333333333333333,
+    "nested_shapes": [],
+    "node_shape_count": 1,
+    "property_shape_count": 1,
+    "severity_distribution": {
+      "Info": 0,
+      "Violation": 1,
+      "Warning": 0
+    },
+    "shape_count": 2,
+    "shape_coverage_rate": 1.0,
+    "shapes_with_targets": 2,
+    "shapes_without_targets": [],
+    "skipped_constraints": [],
+    "target_node_count": 3,
+    "unevaluable_shapes": [],
+    "violating_node_count": 1,
+    "violation_rate": 0.3333333333333333,
+    "violation_result_count": 1
+  },
+  "shapes": {
+    "_:25e89c81ce03": {
+      "conforming_node_count": 2,
+      "deactivated": false,
+      "excess_value_node_count": 0,
+      "excess_value_rate": 0.0,
+      "invalid_value_node_count": 0,
+      "invalid_value_rate": 0.0,
+      "kind": "property",
+      "missing_property_node_count": 1,
+      "missing_property_rate": 0.3333333333333333,
+      "nested": false,
+      "severity_distribution": {
+        "Info": 0,
+        "Violation": 1,
+        "Warning": 0
+      },
+      "status": "observed_invalid",
+      "target_node_count": 3,
+      "violating_node_count": 1,
+      "violation_rate": 0.3333333333333333,
+      "violation_result_count": 1
+    },
+    "https://example.test/Person": {
+      "conforming_node_count": 2,
+      "deactivated": false,
+      "excess_value_node_count": 0,
+      "excess_value_rate": 0.0,
+      "invalid_value_node_count": 0,
+      "invalid_value_rate": 0.0,
+      "kind": "node",
+      "missing_property_node_count": 1,
+      "missing_property_rate": 0.3333333333333333,
+      "nested": false,
+      "severity_distribution": {
+        "Info": 0,
+        "Violation": 1,
+        "Warning": 0
+      },
+      "status": "observed_invalid",
+      "target_node_count": 3,
+      "violating_node_count": 1,
+      "violation_rate": 0.3333333333333333,
+      "violation_result_count": 1
+    }
+  },
+  "violations": [
+    {
+      "component": "MinCountConstraintComponent",
+      "focus_node": "https://example.test/c",
+      "message": "Less than 1 values on <https://example.test/c>-><https://example.test/name>",
+      "path": "https://example.test/name",
+      "severity": "Violation",
+      "shape": "_:25e89c81ce03"
+    }
+  ],
+  "violations_truncated": false
+}

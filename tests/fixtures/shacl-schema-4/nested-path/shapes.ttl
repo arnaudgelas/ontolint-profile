@@ -1,0 +1,6 @@
+@prefix ex: <https://example.test/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+
+ex:Order sh:targetClass ex:O ;
+    sh:property [ sh:path ex:line ;
+        sh:property [ sh:path ex:price ; sh:minCount 1 ] ] .
