@@ -5,17 +5,27 @@ was. These tests observe the libraries themselves: one that fails after an upgra
 read again, not that the test should be adjusted to pass.
 """
 
+import tomllib
 import warnings
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from pyshacl import validate  # pyright: ignore[reportUnknownVariableType]  # pyshacl is partly untyped
+from pyshacl.constraints import ALL_CONSTRAINT_PARAMETERS
 from pyshacl.errors import ShapeRecursionWarning
 from rdflib import RDF, XSD, Graph, URIRef
 from rdflib.namespace import SH
 from rdflib.plugins.sparql.operators import _CUSTOM_FUNCTIONS  # pyright: ignore[reportPrivateUsage]
 
-from ontolint_profile.shapes import _called_functions, _detects_calls  # pyright: ignore[reportPrivateUsage]
+from ontolint_profile.shapes import (
+    _PARAMETERS,  # pyright: ignore[reportPrivateUsage]
+    _called_functions,  # pyright: ignore[reportPrivateUsage]
+    _detects_calls,  # pyright: ignore[reportPrivateUsage]
+    profile_shapes,
+)
+
+ROOT = Path(__file__).resolve().parent.parent
 
 _PREFIXES = """
 @prefix ex: <https://example.test/> .
@@ -147,3 +157,76 @@ def test_the_parse_finds_a_call_wherever_it_stands(query: str) -> None:
 
 def test_the_parse_takes_neither_text_nor_a_bare_iri_for_a_call() -> None:
     assert _called_functions(f'SELECT * {{ ?s {_F} "{_F}(1)" }} # {_F}(1)', {}) == set()
+
+
+def test_the_documented_range_is_the_one_the_package_requires() -> None:
+    required = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
+    documented = (ROOT / "docs" / "population-metrics.md").read_text(encoding="utf-8")
+    ours = [d for d in required if d.startswith(("pyshacl", "rdflib"))]
+    assert len(ours) == 2
+    for requirement in ours:
+        assert "<" in requirement  # a new minor release of either is not trusted before the tests ran on it
+        assert f"`{requirement}`" in documented
+
+
+def test_pyshacl_checks_the_parameters_the_profiler_takes_for_constraints_and_no_other() -> None:
+    # "flags" belongs to sh:pattern, and pyshacl does not list it
+    assert {str(p) for p in ALL_CONSTRAINT_PARAMETERS} == {str(p) for p in _PARAMETERS} - {str(SH.flags)}
+
+
+_DECLARED = """
+ex: sh:declare [ sh:prefix "d" ; sh:namespace "https://example.test/" ] .
+"""
+
+
+def _sparql(select: str, prefixes: str = "") -> str:
+    constraint = f'[ {prefixes} sh:select "SELECT $this WHERE {{ {select} }}" ]'
+    return f"ex:S sh:targetClass ex:C ; sh:property [ sh:path ex:p ; sh:sparql {constraint} ] ."
+
+
+def test_pyshacl_still_binds_the_declared_prefixes_of_a_query() -> None:
+    assert len(results(report(ttl(_DECLARED + _sparql("$this a d:C", "sh:prefixes ex: ;"))))) == 1
+
+
+def test_a_prefix_that_is_not_declared_is_still_unknown_to_a_query() -> None:
+    # neither the prefixes of the shapes file nor sh:declare without sh:prefixes reach it: the profiler parses alike
+    with pytest.raises(Exception, match="Unknown namespace prefix"):
+        report(ttl(_DECLARED + _sparql("$this a d:C")))
+
+
+@pytest.mark.parametrize(("path", "found"), [("ex:p", 1), ("ex:absent", 0), ("[ sh:inversePath ex:p ]", 0)])
+def test_pyshacl_still_writes_the_path_of_the_shape_into_a_query(path: str, found: int) -> None:
+    shapes = _sparql("$this $PATH ?v").replace("sh:path ex:p", f"sh:path {path}")
+    assert len(results(report(ttl(shapes)))) == found
+
+
+def test_a_function_the_shapes_graph_declares_is_still_not_registered() -> None:
+    function = """ex:f a sh:SPARQLFunction ; sh:parameter [ sh:path ex:v ] ; sh:returnType ex:T ;
+        sh:select "SELECT ?v WHERE { }" . """
+    before = set(_CUSTOM_FUNCTIONS)
+    assert results(report(ttl(function + _sparql("FILTER(<https://example.test/f>(1))")))) == []
+    assert set(_CUSTOM_FUNCTIONS) == before
+
+
+def test_what_was_and_was_not_evaluated_adds_up_over_every_mechanism() -> None:
+    """One target per mechanism: a library change that turns an unrun check into a pass moves these numbers."""
+    data = " ".join(f"ex:n{i} a ex:C{i} ; ex:p ex:n{i} ." for i in range(9))
+    shapes = f"""
+        ex:S0 sh:targetClass ex:C0 ; sh:class ex:C0 .
+        ex:S1 sh:targetClass ex:C1 ; sh:class ex:Absent .
+        ex:S2 sh:targetClass ex:C2 ; sh:js [ sh:jsFunctionName "f" ] .
+        ex:S3 sh:targetClass ex:C3 ; sh:property [ sh:path ex:p ; sh:node ex:S3 ] .
+        ex:S4 sh:targetClass ex:C4 ; sh:not [ sh:rule [ a sh:TripleRule ] ] .
+        ex:S5 sh:targetClass ex:C5 ; sh:sparql [ sh:select "SELECT $this WHERE {{ FILTER(<urn:f>(1)) }}" ] .
+        ex:S6 sh:targetClass ex:C6 ; ex:flag 1, 2 .
+        ex:S7 sh:targetClass ex:C7 ; sh:sparql [ sh:select "SELECT $this WHERE {{ $this a <urn:absent> }}" ] .
+        ex:S8 sh:targetClass ex:C8 ; sh:js [ sh:jsFunctionName "f" ] ; sh:class ex:Absent .
+        {_component(f"sh:validator {_FAILING_ASK}")}
+    """
+    graph = profile_shapes(ttl(data), ttl(shapes))["graph"]
+    counts = {k: graph[k] for k in ("conforming_node_count", "violating_node_count", "unevaluated_node_count")}
+    assert counts == {"conforming_node_count": 2, "violating_node_count": 2, "unevaluated_node_count": 5}
+    assert graph["target_node_count"] == 4
+    assert {c["construct"] for c in graph["skipped_constraints"]} == {
+        "js", "recursion", "rule", "sparql_function", "sparql_choice", "negated_unevaluated_shape",
+    }  # fmt: skip

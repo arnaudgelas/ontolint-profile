@@ -30,6 +30,26 @@ uv run --locked mypy --platform win32
 uv run --locked pytest -n auto -W error
 ```
 
+CI also runs the tests with the lowest and with the highest `pyshacl` and `rdflib` that `pyproject.toml` allows, on
+every pull request, before a release, and every Monday. Run this too if you change either bound. The last command puts
+your environment back.
+
+```bash
+uv pip install --resolution lowest-direct --upgrade-package pyshacl --upgrade-package rdflib -r pyproject.toml
+uv pip show pyshacl rdflib
+uv run --no-sync pytest -n auto -W error
+```
+
+```bash
+uv pip install --resolution highest --upgrade-package pyshacl --upgrade-package rdflib -r pyproject.toml
+uv pip show pyshacl rdflib
+uv run --no-sync pytest -n auto -W error
+```
+
+```bash
+uv sync --locked
+```
+
 `uv run ruff format` and `uv run ruff check --fix` fix most style findings. Pyright runs in strict mode; mypy checks
 `src/`. A `noqa`, `type: ignore` or `pyright: ignore` names the rule it silences, and says why where that is not
 obvious.
@@ -67,7 +87,8 @@ uv pip install --python "$RUNNER_TEMP/sdist-venv/bin/python" --no-deps .
 - **Dependencies.** Keep the runtime set small. A database-specific adapter belongs in its own package.
   `pyshacl` and `rdflib` have upper bounds, because the profiler relies on private behaviour of both. Raise a bound
   only when `tests/test_shapes_dependency_contract.py` and the rest of the tests pass on the new version. A failure in
-  that file means the code in `shapes.py` that mirrors the library has to be read again.
+  that file means the code in `shapes.py` that mirrors the library has to be read again. When you change a bound,
+  update "Supported versions" in [`docs/population-metrics.md`](docs/population-metrics.md) too; a test compares them.
 - **Output keys.** Every key in a profile, a diff or a regression report has a row in
   [`docs/metric-catalog.md`](docs/metric-catalog.md); a test fails when one it produces has none.
 - **Schema version.** Adding a key is compatible. Removing or renaming a key, or changing what it means, needs a new

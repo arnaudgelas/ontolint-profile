@@ -520,6 +520,15 @@ Every input is parsed against an explicit base. rdflib would otherwise resolve a
 - `zero_value_rate` and coverage are both kept. `zero_value_rate` exists only for a property with exactly one IRI domain, for every such property, about that domain, with no cap. Coverage covers every listed class and property, declared or not, within the cap. Where both exist they share the denominator, and the coverage `rate` is `1 - zero_value_rate`; a test holds them to that.
 - Capped distributions (the classes of `degree_by_class` and of `predicates_per_entity`, the signatures of `edge_signatures`, `subject_types`, `object_types`, `object_namespaces`, identity's `external_authorities` and the manifest's `top_rejection_reasons`) keep `--distribution-limit` entries (default 10), count the rest in `other` and say `truncated`. The limit is in the context; for these it changes what is listed, never a total or a rate. `class_property_coverage` uses it, up to 100, for its rows and its columns but has no `other`: it says `class_count`, `property_count`, `classes_truncated` and `properties_truncated`, gives the limit it applied as `axis_limit`, and `property_count` depends on the limit, because columns are candidates of the listed classes only. The values of a listed pair do not depend on it. Samples of findings (identity samples, violations, co-occurrences) keep their own fixed caps.
 
+### Supported versions
+
+- `pyshacl>=0.40.2,<0.41` and `rdflib>=7.6.0,<7.7`, on Python 3.13 or newer. Installing the package enforces both.
+- The bounds are narrow because the SHACL section reconstructs what pyshacl did not run, and for that relies on private
+  behaviour of both libraries: how a query gets its prefixes and its path, which validator and which value are taken,
+  where recursion stops, and which functions a query can call. Outside the range a shape could read as conforming
+  without having been checked.
+- CI runs all tests on the lowest and the highest versions of the range, and no release is published unless they pass.
+
 ### Known limitations
 
 - Disjointness co-occurrence is a lower bound under `asserted`, because inferred types are not visible.
