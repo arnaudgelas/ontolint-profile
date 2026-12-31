@@ -12,13 +12,14 @@ rule is that a construct known not to be checked never reads as conforming: the 
 | SHACL Core constraints and property paths (SHACL 1.0, sections 2 to 4) | yes, except `sh:qualifiedValueShape` on a node shape and recursive shapes | `not_evaluable`, listed as `qualifiedValueShape` or `recursion` |
 | `sh:targetClass`, `sh:targetNode`, `sh:targetSubjectsOf`, `sh:targetObjectsOf`, implicit class targets | yes | |
 | `sh:sparql` constraints, custom components with `sh:ask` or `sh:select` validators | yes, under the conditions below | `not_evaluable`, listed as `sparql_function` or `sparql_choice`, and their results dropped |
+| A query that contains `$shapesGraph` | no: SHACL 1.0 (section 5.3.2) leaves it to the processor | `not_evaluable`, listed as `sparql_shapes_graph`, and the results of that constraint on the shape dropped |
 | `sh:target` | no | the shape is `not_evaluable`, listed as `target`; the nodes are unknown |
 | `sh:rule`, `sh:expression`, `sh:values`, `sh:js` | no | `not_evaluable`, listed under that name; results found on the asserted values stay |
 | Any other property of a shape in the namespace `http://www.w3.org/ns/shacl#`: a misspelling such as `sh:minCout`, or a constraint of a later SHACL version such as `sh:memberShape` | no | `not_evaluable`, listed as `unknown_parameter` with the name in `parameter` |
 | `sh:entailment` | no | the whole validation fails: `shapes.error`, as SHACL 1.0 (section 1.5) requires of a processor that does not support the regime. `http://www.w3.org/ns/entailment/Simple` asks for nothing more than the triples as given and is accepted |
 | `owl:imports`, `sh:shapesGraph`, `sh:suggestedShapesGraph` | no: only the given files are read | not listed |
 | `sh:message`, `sh:severity`, `sh:name`, `sh:description`, `sh:order`, `sh:group`, `sh:defaultValue` | annotations | no verdict depends on them |
-| JavaScript validators, `$shapesGraph` in a query | no | the whole validation fails: `shapes.error` |
+| JavaScript validators | no | the whole validation fails: `shapes.error` |
 | An ill-formed constraint | as pyshacl reads it | often `shapes.error`, for example for two `sh:minCount`; but `sh:in 5` or `sh:nodeKind ex:Foo` fails every value, and `sh:flags` without `sh:pattern` is ignored. Validate the shapes graph with SHACL for SHACL to find these |
 
 **This is a check on the SHACL namespace, not a spelling checker.** A property of a shape is known when SHACL 1.0 or its

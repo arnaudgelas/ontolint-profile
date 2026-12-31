@@ -21,22 +21,22 @@ Semantics:
   with zero targets is ``not_observed`` (never "conforming").
 * ``sh:sparql`` constraints (SHACL-SPARQL, section 5) are run by pyshacl, so their shapes are evaluated like any other.
   The SPARQL in a shapes graph is executed on the data.
-* ``not_evaluable``: the shape was not fully checked. pyshacl is run without the Advanced Features and JavaScript, so
-  it ignores ``sh:js``, ``sh:rule``, ``sh:expression``, ``sh:values``, a ``sh:qualifiedValueShape`` on a node shape and
-  any ``sh:`` property it does not know (a misspelling, or a constraint of a later SHACL version); a SPARQL
-  query (of ``sh:sparql`` or of the validator a custom constraint component uses on that shape) cannot call a function
-  rdflib has no implementation for, such as one the shapes graph declares, so the results of that constraint on that
-  shape are all dropped, being possibly made up; it backs out of recursive shapes after a few levels, so shapes they
-  hand nodes to through ``sh:property`` are not fully checked either; and it skips a shape with an ill-formed
-  ``sh:deactivated``. It treats all of these as conforming. Where a custom constraint component leaves pyshacl a
-  choice (validators of one role that differ, or several values for one parameter), it takes any one, so what it
-  reports can differ from run to run: the results of that component on that shape are dropped too. A shape that
+* ``not_evaluable``: the shape was not fully checked. pyshacl is run without the Advanced Features and JavaScript, so it
+  ignores ``sh:js``, ``sh:rule``, ``sh:expression``, ``sh:values``, a ``sh:qualifiedValueShape`` on a node shape and any
+  ``sh:`` property it does not know (a misspelling, or a constraint of a later SHACL version); a SPARQL query (of
+  ``sh:sparql`` or of the validator a custom constraint component uses on that shape) cannot read ``$shapesGraph``, nor
+  call a function rdflib has no implementation for, such as one the shapes graph declares, so the results of that
+  constraint on that shape are all dropped, being possibly made up; it backs out of recursive shapes after a few levels,
+  so shapes they hand nodes to through ``sh:property`` are not fully checked either; and it skips a shape with an
+  ill-formed ``sh:deactivated``. It treats all of these as conforming. Where a custom constraint component leaves
+  pyshacl a choice (validators of one role that differ, or several values for one parameter), it takes any one, so what
+  it reports can differ from run to run: the results of that component on that shape are dropped too. A shape that
   depends on such a shape (``sh:property``, ``sh:node``, ``sh:not``, ...) is not fully checked either. Where the
-  dependency is negated (``sh:not``, ``sh:xone``, ``sh:qualifiedMaxCount``), that pass can turn into a failure that
-  was never established. All results of that component of that shape are then dropped, also any that would have held
-  anyway (the report does not tell them apart), and the shape is listed in ``skipped_constraints`` as
-  ``negated_unevaluated_shape``, whether or not there was a result to drop. A shape with a custom ``sh:target`` is
-  also ``not_evaluable``, because which nodes it selects is unknown, and so are the shapes it hands nodes to through
+  dependency is negated (``sh:not``, ``sh:xone``, ``sh:qualifiedMaxCount``), that pass can turn into a failure that was
+  never established. All results of that component of that shape are then dropped, also any that would have held anyway
+  (the report does not tell them apart), and the shape is listed in ``skipped_constraints`` as
+  ``negated_unevaluated_shape``, whether or not there was a result to drop. A shape with a custom ``sh:target`` is also
+  ``not_evaluable``, because which nodes it selects is unknown, and so are the shapes it hands nodes to through
   ``sh:property``; the nodes its other targets select are checked.
 * At graph level a node conforms only if every shape that targets it was checked in full. A node with a finding does
   not conform, however it was checked. The other nodes targeted by a shape that was not checked in full have no verdict:
@@ -622,21 +622,61 @@ def _runs(shapes: Graph, holder: Node, query: str, *, property_shape: bool) -> b
         return False
 
 
+# In place of a query that reads $shapesGraph: nothing to report. The verdict is withheld whatever it answers.
+_EMPTY_QUERIES = {SH.select: "SELECT $this WHERE { FILTER(false) }", SH.ask: "ASK { }"}
+
+
+_SHAPES_GRAPH = re.compile(r"[$?]shapesGraph(?!\w)")
+
+
+def _reads_shapes_graph(query: Node) -> bool:
+    """Whether ``query`` has the variable ``$shapesGraph``, or one that pyshacl takes for it (``$shapesGraphs``).
+
+    pyshacl refuses it, and the whole validation, only after a space, a brace or a parenthesis. Elsewhere, as in
+    ``FILTER(?g!=$shapesGraph)``, it runs the query with the variable unbound, which can hide a result or make one up.
+    """
+    text = str(query)
+    return any(p.search(text) for p in (_SHAPES_GRAPH, SPARQLQueryHelper.bind_sg_regex))
+
+
+def _without_shapes_graph(shapes: Graph) -> Graph:
+    """``shapes`` for pyshacl, which has no value for ``$shapesGraph`` (SHACL 1.0, section 5.3.2, makes it optional)."""
+    out = _copy(shapes)
+    for predicate, empty in _EMPTY_QUERIES.items():
+        for holder, query in shapes.subject_objects(predicate):
+            if _reads_shapes_graph(query):
+                out.remove((holder, predicate, query))
+                out.add((holder, predicate, Literal(empty)))
+    return out
+
+
 # (shape, constraint component, sh:sparql constraint or None): what identifies the results of one query on one shape
 _Query = tuple[Node, Node, Node | None]
 
 
-def _unrun_queries(shapes: Graph, shape_nodes: Iterable[Node]) -> dict[_Query, str]:
-    """The queries whose results cannot be trusted, each with the reason listed in ``skipped_constraints``.
-
-    ``sparql_function``: it calls a function pyshacl cannot call. ``sparql_choice``: which query runs, or with what
-    value, is left to chance.
-    """
+def _query_check(shapes: Graph) -> Callable[[list[tuple[Node, Node]], bool], str | None]:
+    """A function that says why pyshacl cannot run some (holder, query) pairs on a kind of shape, if it cannot."""
 
     @cache
     def runs(holder: Node, query: Node, property_shape: bool) -> bool:  # noqa: FBT001 - a cache key
         return _runs(shapes, holder, str(query), property_shape=property_shape)
 
+    def unrun(queries: list[tuple[Node, Node]], property_shape: bool) -> str | None:  # noqa: FBT001
+        if any(_reads_shapes_graph(query) for _, query in queries):
+            return "sparql_shapes_graph"
+        return None if all(runs(holder, query, property_shape) for holder, query in queries) else "sparql_function"
+
+    return unrun
+
+
+def _unrun_queries(shapes: Graph, shape_nodes: Iterable[Node]) -> dict[_Query, str]:
+    """The queries whose results cannot be trusted, each with the reason listed in ``skipped_constraints``.
+
+    ``sparql_shapes_graph``: it reads ``$shapesGraph``, which pyshacl has no value for. ``sparql_function``: it calls a
+    function pyshacl cannot call. ``sparql_choice``: which query runs, or with what value, is left to chance.
+    """
+
+    unrun = _query_check(shapes)
     components = _custom_components(shapes)
     out: dict[_Query, str] = {}
     for shape in shape_nodes:
@@ -645,16 +685,17 @@ def _unrun_queries(shapes: Graph, shape_nodes: Iterable[Node]) -> dict[_Query, s
             off = set(shapes.objects(constraint, SH.deactivated))
             if off and all(isinstance(v, Literal) and v.value is True for v in off):
                 continue
-            if not all(runs(constraint, q, property_shape) for q in shapes.objects(constraint, SH.select)):
-                out[shape, SH.SPARQLConstraintComponent, constraint] = "sparql_function"
+            queries = [(constraint, query) for query in shapes.objects(constraint, SH.select)]
+            if reason := unrun(queries, property_shape):
+                out[shape, SH.SPARQLConstraintComponent, constraint] = reason
         for component, mandatory, paths in components:
             if not all((shape, path, None) in shapes for path in mandatory):
                 continue
             validators = _validators(shapes, component, property_shape=property_shape)
             if _left_to_chance(shapes, shape, paths, validators):
                 out[shape, component, None] = "sparql_choice"
-            elif not all(runs(v, q, property_shape) for v, q in _validator_queries(shapes, validators)):
-                out[shape, component, None] = "sparql_function"
+            elif reason := unrun(_validator_queries(shapes, validators), property_shape):
+                out[shape, component, None] = reason
     return out
 
 
@@ -1119,7 +1160,7 @@ def _run_pyshacl(data: Graph, shapes: Graph) -> tuple[Graph | None, str | None]:
             warnings.simplefilter("ignore", ShapeRecursionWarning)
             report = validate(
                 _with_values(data),
-                shacl_graph=_copy(shapes),  # as written: the profiler reads these terms too
+                shacl_graph=_without_shapes_graph(shapes),  # the rest as written: the profiler reads these terms too
                 inference="none",
                 inplace=False,
                 advanced=False,

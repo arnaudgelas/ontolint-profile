@@ -51,7 +51,7 @@ _ADAPTER_INFERENCE: dict[str, InputInference] = {
 
 
 # ``skipped_constraints`` entries under which findings that pyshacl reported are dropped
-_WITHHOLDS_RESULTS = ("sparql_function", "sparql_choice", "negated_unevaluated_shape")
+_WITHHOLDS_RESULTS = ("sparql_function", "sparql_shapes_graph", "sparql_choice", "negated_unevaluated_shape")
 
 
 def _adapter_inference(declared: str) -> InputInference:
