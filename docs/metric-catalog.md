@@ -636,8 +636,9 @@ Decided for issue #35:
 | `term_history.*.first_seen_index` | no | Index of the first profile where the term has assertions. | Series | When a term appeared. | Introduction date. | Ontology owner: which release introduced a term. |
 | `term_history.*.last_seen_index` | no | Index of the last profile where the term has assertions. | Series | When a term was last used. | That the term was retired from the model. | Pipeline owner: which release dropped a term. |
 | `term_history.*.observed_in` | no | Number of profiles in which the term has assertions. | Series | How many profiles the term appears in. | How often the term is used. | None directly; persistence of a term. Listed below. |
-| `term_history.*.gaps.**` | no | Profile indices between first and last sighting where the term had no assertions. | Series | Flapping terms. | An error: it may be legitimate. | Pipeline owner: which terms intermittently disappear. |
-| `terms_became_unused.**` | yes | Terms whose last sighting is before the final profile. Read over every profile of the series, across non-comparable pairs too. | Series | Terms absent from the latest profile. | Removed from the model. | Pipeline owner: which terms to check for a mapping regression. |
+| `term_history.*.gaps.**` | no | Profile indices between first and last sighting where the term had no assertions. A profile that excluded the property is not one (`excluded_in`). | Series | Flapping terms. | An error: it may be legitimate. | Pipeline owner: which terms intermittently disappear. |
+| `term_history.*.excluded_in.**` | no | Indices of the profiles that left the property out with `--exclude-predicate` or `--exclude-namespace`. Always empty for a class. | Series | Where nothing is known about the use of the term. | That the data lacked it. | None directly; says which profiles the history does not cover. Listed below. |
+| `terms_became_unused.**` | yes | Terms with no assertions in some profile after their last sighting. A profile that excluded the property does not count, so its use there is unknown. Read over every profile of the series, across non-comparable pairs too. | Series | Terms that a later profile looked for and did not find. | Removed from the model. | Pipeline owner: which terms to check for a mapping regression. |
 | `terms_reappeared.**` | yes | Terms with at least one gap. | Series | Terms that returned. | That the use is stable. | Pipeline owner: which terms are intermittent. |
 | `*.status` | no | `not_evaluable` marker for `term_history`, `terms_became_unused`, `terms_reappeared` (and `semantic` in a diff) when a profile lacks the data they need (for example an omitted `terms` list). | Series or pair | The section could not be computed. | Nothing changed. | Operator: whether to re-profile with the data the section needs. |
 | `*.reason` | no | Sentence explaining a `not_evaluable` section. | Series or pair | The reason the section could not be computed. | An error in the data. | Operator: what to supply. |
@@ -664,7 +665,7 @@ These metrics have no decision that could be named honestly. They are kept becau
 - `manifest.summary.extra.**`, `manifest.summary.sources.*.extra.**`: pass-through context.
 - `churn.terms.union`: the denominator of `churn_rate`.
 - `churn.*.status`, `churn.*.reason`: `not_evaluable` markers for what cannot be computed from profiles. Kept on purpose, for the same reason as `identity.links.broken_external_links`.
-- `segments.**`, `term_history.*.kind`, `term_history.*.observed_in`: bookkeeping.
+- `segments.**`, `term_history.*.kind`, `term_history.*.excluded_in.**`, `term_history.*.observed_in`: bookkeeping.
 
 ### Removed in schema 3
 
