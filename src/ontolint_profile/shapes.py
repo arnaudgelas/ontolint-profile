@@ -84,6 +84,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import sys
 import warnings
 from collections import Counter, defaultdict
 from collections.abc import Callable, Generator, Iterable, Mapping
@@ -114,6 +115,7 @@ from rdflib.term import BNode, Node
 from ._isolation import no_external_access
 from ._pyshacl_values import every_value_counts
 from ._quiet import quiet_loggers
+from .xsd import INT_BOUNDS, is_ill_typed
 
 MAX_VIOLATIONS = 100
 # Asks for nothing beyond the triples as given, which is how a SPARQL engine without inference reads any graph.
@@ -1056,14 +1058,68 @@ def _marked(rows: list[dict[str, Any]], nodes: set[Node]) -> list[dict[str, Any]
     return [{**r, "_nodes": nodes if n == 0 else set()} for n, r in enumerate(rows)]
 
 
+class _Integer(int):
+    """An integer literal's value, printed as its lexical form: pyshacl prints values, and ``str()`` of an ``int`` of
+    more than 4,300 digits raises."""
+
+    lexical: str
+
+    def __str__(self) -> str:
+        return self.lexical
+
+    __repr__ = __str__
+
+
+def _to_int(digits: str) -> int:
+    """``int(digits)`` for any length, without touching Python's digit limit and without its quadratic cost."""
+    if len(digits) <= sys.int_info.str_digits_check_threshold:  # never limited
+        return int(digits)
+    low = len(digits) // 2
+    return _to_int(digits[:-low]) * 10**low + _to_int(digits[-low:])
+
+
+def _with_value(lit: Literal) -> Literal:
+    """For an integer literal rdflib has no value for: ``lit``, or, if it is valid, an equal term that has a value.
+
+    rdflib converts with ``int()``, which refuses more than 4,300 digits, and then calls the literal ill-typed. pyshacl
+    reads that value and that flag, so it would report a valid literal.
+    """
+    if is_ill_typed(lit, exact=True):  # ``exact`` does not matter for an integer
+        return lit
+    text = str(lit).strip(" \t\n\r")
+    magnitude = _to_int(text.lstrip("+-").lstrip("0") or "0")
+    value = _Integer(-magnitude if text.startswith("-") else magnitude)
+    value.lexical = str(lit)
+    out = Literal(str(lit), datatype=lit.datatype, normalize=False)
+    # rdflib has no public way to give a term a value or a flag.
+    out._value = value  # pyright: ignore[reportPrivateUsage]
+    out._ill_typed = False  # pyright: ignore[reportPrivateUsage]
+    return out
+
+
+def _with_values(g: Graph) -> Graph:
+    """A copy of ``g`` for pyshacl, with :func:`_with_value` applied to the integer literals that have no value."""
+    out = Graph()
+    done: dict[Literal, Literal] = {}  # equal integer terms have the same datatype and text
+    with _quiet_logging():  # rdflib logs each value it cannot convert
+        for s, p, o in g:
+            if isinstance(o, Literal) and o.value is None and str(o.datatype) in INT_BOUNDS:
+                if o not in done:
+                    done[o] = _with_value(o)
+                out.add((s, p, done[o]))
+            else:
+                out.add((s, p, o))
+    return out
+
+
 def _run_pyshacl(data: Graph, shapes: Graph) -> tuple[Graph | None, str | None]:
     try:
         with _quiet_logging(), no_external_access(), every_value_counts(), warnings.catch_warnings():
             # recursion is reported as not_evaluable; the caller's warning filters must not decide the result
             warnings.simplefilter("ignore", ShapeRecursionWarning)
             report = validate(
-                _copy(data),
-                shacl_graph=_copy(shapes),
+                _with_values(data),
+                shacl_graph=_copy(shapes),  # as written: the profiler reads these terms too
                 inference="none",
                 inplace=False,
                 advanced=False,
