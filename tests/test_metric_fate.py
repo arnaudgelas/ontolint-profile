@@ -6,8 +6,6 @@ rich samples of the metric catalog test), and the information it carried is stil
 
 import copy
 import random
-import threading
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +19,7 @@ from ontolint_profile.domain_range import evaluate_domain_range
 from ontolint_profile.pipeline import text_report
 from ontolint_profile.reasoning import type_index
 from tests.catalog_support import paths_by_output, rich_outputs, rich_profile
-from tests.conftest import EX, FakeState, graph, make_handler
+from tests.conftest import EX, FakeState, graph, serve
 from tests.test_diff import make, term_record
 from tests.test_metric_catalog import catalog_rows, path_matches
 
@@ -86,16 +84,8 @@ KEPT_DIFF = (
 def observed(tmp_path_factory: pytest.TempPathFactory) -> dict[str, set[tuple[str, ...]]]:
     state = FakeState()
     state.triples = [(EX[f"s{i:02d}"], EX.p, EX[f"o{i:02d}"]) for i in range(10)]
-    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
-    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
-    thread.start()
-    try:
-        endpoint = f"http://127.0.0.1:{server.server_port}/repositories/fate"
-        return paths_by_output(rich_outputs(tmp_path_factory.mktemp("fate"), endpoint))
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
+    with serve(state) as fake:
+        return paths_by_output(rich_outputs(tmp_path_factory.mktemp("fate"), fake.url))
 
 
 def _pattern(text: str) -> tuple[str, ...]:

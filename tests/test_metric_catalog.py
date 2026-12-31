@@ -5,15 +5,13 @@ covers: ``*`` is one key (a data name such as an IRI or a source), ``**`` is any
 """
 
 import re
-import threading
 from collections.abc import Iterator
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
 from tests.catalog_support import paths_by_output, rich_outputs
-from tests.conftest import EX, FakeState, make_handler
+from tests.conftest import EX, FakeState, serve
 
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG = ROOT / "docs" / "metric-catalog.md"
@@ -204,16 +202,8 @@ def path_matches(pattern: tuple[str, ...], path: tuple[str, ...]) -> bool:
 def observed(tmp_path_factory: pytest.TempPathFactory) -> dict[str, set[tuple[str, ...]]]:
     state = FakeState()
     state.triples = [(EX[f"s{i:02d}"], EX.p, EX[f"o{i:02d}"]) for i in range(10)]
-    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
-    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
-    thread.start()
-    try:
-        endpoint = f"http://127.0.0.1:{server.server_port}/repositories/catalog"
-        return paths_by_output(rich_outputs(tmp_path_factory.mktemp("catalog"), endpoint))
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
+    with serve(state) as fake:
+        return paths_by_output(rich_outputs(tmp_path_factory.mktemp("catalog"), fake.url))
 
 
 @pytest.fixture(scope="module")

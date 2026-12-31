@@ -2,7 +2,8 @@ import re
 import threading
 import time
 import warnings
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs
@@ -18,6 +19,10 @@ def graph(*triples: tuple[object, object, object]) -> Graph:
     for triple in triples:
         g.add(triple)  # type: ignore[arg-type]
     return g
+
+
+# Warning filters belong to the whole process and rdflib's SPARQL parser is shared, so queries are answered one by one.
+_EVALUATING = threading.Lock()
 
 
 class FakeState:
@@ -48,7 +53,7 @@ class FakeState:
             graph = dataset.graph(name)
             for triple in triples:
                 graph.add(triple)
-        with warnings.catch_warnings():
+        with _EVALUATING, warnings.catch_warnings():
             # rdflib's own query evaluation uses names that rdflib has deprecated.
             warnings.filterwarnings("ignore", r"Dataset\.\w+ is deprecated", DeprecationWarning)
             result = dataset.query(query).graph
@@ -111,11 +116,14 @@ def make_handler(state: FakeState) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-@pytest.fixture
-def fake() -> Iterator[Fake]:
-    state = FakeState()
-    state.triples = [(EX[f"s{i:02d}"], EX.p, EX[f"o{i:02d}"]) for i in range(10)]
-    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
+class _Server(ThreadingHTTPServer):
+    daemon_threads = False  # so that closing waits for a request whose client gave up: it would run into the next test
+
+
+@contextmanager
+def serve(state: FakeState) -> Generator[Fake]:
+    """Run a SPARQL endpoint that answers from ``state``."""
+    server = _Server(("127.0.0.1", 0), make_handler(state))
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
@@ -124,3 +132,11 @@ def fake() -> Iterator[Fake]:
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+@pytest.fixture
+def fake() -> Iterator[Fake]:
+    state = FakeState()
+    state.triples = [(EX[f"s{i:02d}"], EX.p, EX[f"o{i:02d}"]) for i in range(10)]
+    with serve(state) as running:
+        yield running
