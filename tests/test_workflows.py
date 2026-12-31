@@ -310,6 +310,8 @@ def test_the_documented_required_checks_are_the_job_names_ci_reports() -> None:
     rule = next(r for r in main["rules"] if r["type"] == "required_status_checks")
     required = {c["context"] for c in rule["parameters"]["required_status_checks"]}
     assert required == reported
+    # a count in the prose goes stale when a check is added
+    assert not re.search(r"\b(one|two|three|four|five|six|seven|eight|nine|\d+) (required )?checks\b", DOC)
 
 
 def test_the_documented_environments_are_the_ones_the_workflow_uses() -> None:

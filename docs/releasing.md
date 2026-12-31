@@ -136,7 +136,7 @@ gh api -X PUT "repos/$R/rulesets/<id>" --input - <<'EOF'
 EOF
 ```
 
-What changes in daily work: nothing reaches `main` without those five checks, `main` cannot be force-pushed or deleted,
+What changes in daily work: nothing reaches `main` without the required checks, `main` cannot be force-pushed or deleted,
 and history stays linear, so merge with *squash* or *rebase*, never a merge commit (the repository still allows merge
 commits; the ruleset rejects them). With no bypass actor, the owner cannot push to `main` directly either, release
 commits included. The context names are the job names in `ci.yml` (a test in `tests/test_workflows.py` keeps them in
@@ -144,7 +144,7 @@ step); a name that no job reports blocks every merge until the ruleset is correc
 `disabled`. Required pull request approvals are deliberately not listed: with one maintainer nobody could approve.
 
 Verify: `gh api "repos/$R/rules/branches/main" --jq '.[].type'` lists the four rule types, and a pull request shows the
-six checks as *Required*.
+checks above as *Required*.
 
 ### Done when
 

@@ -528,6 +528,8 @@ Every input is parsed against an explicit base. rdflib would otherwise resolve a
   where recursion stops, and which functions a query can call. Outside the range a shape could read as conforming
   without having been checked.
 - CI runs all tests on the lowest and the highest versions of the range, and no release is published unless they pass.
+  It also does so every Monday. That run is an early warning: it resolves what is on PyPI that day, so it says nothing
+  about the environment of a release, which is the one in `uv.lock`.
 
 ### Known limitations
 
