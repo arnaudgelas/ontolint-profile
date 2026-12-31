@@ -78,6 +78,50 @@ def test_ignored_offset_ends_although_blank_nodes_look_new_each_time(fake: Fake,
     assert "OFFSET" in _said(declaration)
 
 
+@pytest.mark.parametrize(
+    ("how", "probes"), [("answer_empty", rf"OFFSET {2**31 - 1}"), ("refuse", rf"COUNT|OFFSET {2**31 - 1}")]
+)
+def test_ignored_offset_ends_although_the_store_says_otherwise_or_nothing(fake: Fake, how: str, probes: str) -> None:
+    """Empty far past the data although OFFSET is ignored, with a count; or neither question answered."""
+    fake.state.triples = VALUES
+    fake.state.ignore_offset = True
+    setattr(fake.state, how, probes)
+    _, declaration = _fetch(fake, page_size=10, max_pages=50)
+    assert len(fake.state.pages) < 30
+    assert declaration.completeness == "unverified"
+    assert "OFFSET" in _said(declaration)
+
+
+def test_pages_that_add_nothing_end_the_read_although_offset_is_said_to_work(fake: Fake) -> None:
+    fake.state.ignore_offset = True
+    fake.state.answer_empty = rf"COUNT|OFFSET {2**31 - 1}"
+    _, declaration = _fetch(fake, page_size=4, max_pages=50)
+    assert len(fake.state.pages) < 10
+    assert declaration.completeness == "unverified"
+
+
+def test_the_offset_check_is_asked_again_after_a_failure(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake.state.triples = VALUES
+    fake.state.ignore_offset = True
+    fake.state.refuse = "COUNT"
+    answers: list[bool | None] = [None, False]
+
+    def answer(_self: SparqlAdapter) -> bool | None:
+        return answers.pop(0)
+
+    monkeypatch.setattr(SparqlAdapter, "_honours_offset", answer)
+    _, declaration = _fetch(fake, page_size=10, max_pages=50)
+    assert len(fake.state.pages) == 3
+    assert declaration.completeness == "unverified"
+
+
+def test_a_page_counts_distinct_triples(fake: Fake) -> None:
+    """The fake store cannot show it: its union graph holds a repeated triple once, where RDF4J returns it twice."""
+    _fetch(fake, page_size=4)
+    assert fake.state.pages
+    assert all("SELECT DISTINCT ?s ?p ?o" in query for query in fake.state.pages)
+
+
 def test_rows_the_store_will_not_page_to_are_reported_missing(fake: Fake) -> None:
     fake.state.max_offset = 8
     triples, declaration = _fetch(fake, page_size=4)

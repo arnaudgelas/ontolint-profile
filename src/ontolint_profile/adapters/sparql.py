@@ -223,13 +223,14 @@ class SparqlAdapter:
         """Page until an empty page, the sample limit, ``max_pages``, a failure or a lack of progress."""
         read = _Read()
         graph = read.graph
-        honours_offset = functools.cache(self._honours_offset)
+        honoured: bool | None = None  # asked again while unanswered: one failed request says nothing about the store
         total: int | None = None  # the store's count of distinct triples, asked for only when it matters
         offset = 0  # solutions received, which is not len(graph) when the reader merged or repeated some
         previous: Counter[tuple[object, ...]] | None = None
         was_short = False  # the last page may have ended the data: less than asked for, and no later page as long
         longest = 0
         stalls = 0  # pages in a row that added nothing
+        repeats = 0  # pages in a row that looked like the one before
         while True:
             if self._limit is not None and len(graph) >= self._limit:
                 read.stopped = "sampled"
@@ -281,11 +282,17 @@ class SparqlAdapter:
             past_count = blank and total is not None and offset > total
             previous = shape
             stalls = stalls + 1 if nothing_new else 0
+            repeats = repeats + 1 if repeated else 0
             # None of these proves that OFFSET is ignored (a store grows, blank-node pages look alike), so ask.
             if nothing_new or past_count or (repeated and total is None):
-                honoured = honours_offset()
-                unanswered_stop = honoured is None and (nothing_new or (past_count and repeated))
-                if honoured is False or unanswered_stop or stalls >= _MAX_STALLS:
+                if honoured is None:
+                    honoured = self._honours_offset()
+                # Short pages that keep repeating, from a store that answers neither question, are the same page.
+                same_page = len(page) < size and repeats >= _MAX_STALLS
+                unanswered_stop = honoured is None and (nothing_new or (past_count and repeated) or same_page)
+                # Whatever the store says of OFFSET: this much more than it counts is not new data.
+                far_past = total is not None and offset > 2 * total + _MAX_STALLS * self._page_size
+                if honoured is False or unanswered_stop or stalls >= _MAX_STALLS or far_past:
                     read.warnings.append(
                         f"page {read.pages} added nothing new or repeated an earlier one, so paging stopped: the "
                         "endpoint may ignore OFFSET, or distinct triples were merged on reading"

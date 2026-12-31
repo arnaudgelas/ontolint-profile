@@ -32,6 +32,7 @@ _SPACE_OR_CONTROL = re.compile(r"[\x00-\x20\x7f]")
 _SENDABLE_HEADER_NAME = re.compile(r"[^:\s][^:\r\n]*")  # the rule of http.client
 _HEADER_TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 _MEDIA_TYPE = re.compile(r"[a-z0-9.+-]{1,40}/[a-z0-9.+-]{1,60}")
+_TUNNEL_REFUSED = re.compile(r"Tunnel connection failed:(?: \d{3}\b)?")
 _LATIN_1_END = 0xFF
 
 
@@ -228,6 +229,12 @@ def redirect_target(requested: str, location: str | None) -> str:
     return urlunsplit((parts.scheme, _netloc(host, port), path, "", ""))
 
 
+def _without_proxy_text(detail: str) -> str:
+    """``http.client`` ends this message with the proxy's own text, which can echo the proxy password it was sent."""
+    refused = _TUNNEL_REFUSED.match(detail)
+    return refused.group() if refused else detail
+
+
 def describe_request_failure(exc: Exception) -> str:
     """``<type>: <detail>`` for a request that failed, quoting nothing that was sent."""
     kind = type(exc).__name__
@@ -237,9 +244,9 @@ def describe_request_failure(exc: Exception) -> str:
         return f"{kind}: HTTP Error {exc.code}: {phrase}"
     if isinstance(exc, urllib.error.URLError):
         # A socket or TLS error, or a sentence of urllib's or of our redirect handler.
-        return f"{kind}: {exc.reason}"
+        return f"{kind}: {_without_proxy_text(str(exc.reason))}"
     if isinstance(exc, (OSError, http.client.IncompleteRead)):
-        return f"{kind}: {exc}"
+        return f"{kind}: {_without_proxy_text(str(exc))}"
     return f"{kind}: details are not shown; check the endpoint URL, the headers, the timeout and the proxy settings"
 
 

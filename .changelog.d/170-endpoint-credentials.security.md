@@ -11,6 +11,7 @@
   - While a response is parsed, rdflib no longer logs or warns about its terms, which quoted the response. This also
     silences those messages for data that is only malformed.
   - A redirect error still shows the path of the target.
+  - When a proxy refuses an `https` connection, only its status code is shown: its text can echo the proxy password.
   - `AdapterError` raised for a failed page no longer carries the underlying exception as `__cause__` or
     `__context__`, which quoted the request. Its message names the exception type, and the HTTP status.
   - Errors about an unreadable response give its content type and, for Turtle, the line, not the parser's excerpt.
