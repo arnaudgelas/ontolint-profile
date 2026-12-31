@@ -36,13 +36,13 @@ your environment back.
 
 ```bash
 uv pip install --resolution lowest-direct --upgrade-package pyshacl --upgrade-package rdflib -r pyproject.toml
-uv pip show pyshacl rdflib
+uv run --no-sync python scripts/check_dependency_range.py lowest
 uv run --no-sync pytest -n auto -W error
 ```
 
 ```bash
 uv pip install --resolution highest --upgrade-package pyshacl --upgrade-package rdflib -r pyproject.toml
-uv pip show pyshacl rdflib
+uv run --no-sync python scripts/check_dependency_range.py highest
 uv run --no-sync pytest -n auto -W error
 ```
 
