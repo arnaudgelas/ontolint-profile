@@ -146,7 +146,6 @@ def _assemble(
             dataset,
             context=scoped,
             options=options,
-            shapes=shapes_graph,
         )
         if dataset is not None
         else None

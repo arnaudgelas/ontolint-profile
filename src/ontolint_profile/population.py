@@ -669,8 +669,7 @@ def declared_model(
 ) -> extras.DeclaredProperties:
     """What the model declares per class, for ``graph.class_property_coverage``.
 
-    It depends on the ontology, the shapes and the scope options, never on the data, so one serves every profile of
-    the parts of a dataset.
+    It depends on the ontology, the shapes and the scope options, never on the data.
     """
     classes, properties = _declared_terms(ontology)
     named = {} if shapes is None else properties_by_target_class(shapes)
@@ -712,7 +711,7 @@ def profile_population(  # noqa: PLR0913
     ``graph.class_property_coverage``. The ``shapes`` section is not computed here, and ``options.shapes_path`` is not
     read.
     """
-    return profile_with_model(
+    return build_profile(
         ontology,
         data,
         context=context,
@@ -720,24 +719,28 @@ def profile_population(  # noqa: PLR0913
         include_terms=include_terms,
         reasoning=reasoning,
         options=options,
-        model=None,
+        coverage=True,
         shapes=shapes,
     )
 
 
-def profile_with_model(  # noqa: PLR0913
+def build_profile(  # noqa: PLR0913
     ontology: Graph,
     data: Graph,
     *,
     context: ObservationContext | None,
     options: ProfileOptions | None,
-    model: extras.DeclaredProperties | None,
+    coverage: bool,
     shapes: Graph | None = None,
     include_deprecated: bool = False,
     include_terms: bool = True,
     reasoning: Mode = "asserted",
 ) -> PopulationProfile:
-    """:func:`profile_population`, reusing a :func:`declared_model`; ``shapes`` is read only without one."""
+    """:func:`profile_population`; without ``coverage`` there is no ``graph.class_property_coverage``.
+
+    The profiles of the parts of a dataset go without: the matrix lists declared pairs that no instance has, so each
+    named graph would repeat much of the model.
+    """
     opts = _resolve_options(
         options, include_deprecated=include_deprecated, include_terms=include_terms, reasoning=reasoning
     )
@@ -772,8 +775,10 @@ def profile_with_model(  # noqa: PLR0913
     )
     inventory = _term_inventory(env)
     used = extras.predicates_by_subject(data)
-    if model is None:
+    matrix: dict[str, Any] = {}
+    if coverage:
         model = declared_model(ontology, opts, ctx.exclusions, shapes)
+        matrix["class_property_coverage"] = extras.class_property_coverage(used, types, model, opts.distribution_limit)
     limit = opts.terms_limit
     page = inventory[opts.terms_offset : None if limit is None else opts.terms_offset + limit]
 
@@ -795,7 +800,7 @@ def profile_with_model(  # noqa: PLR0913
             ),
             "edge_signatures": extras.edge_signatures(data, types, opts.distribution_limit),
             "predicates_per_entity": extras.predicates_per_entity(used, types, opts.distribution_limit),
-            "class_property_coverage": extras.class_property_coverage(used, types, model, opts.distribution_limit),
+            **matrix,
             **_graph_extras(data, ctx, inferred, excluded_triples),
         },
         terms=page if opts.include_terms else (),
