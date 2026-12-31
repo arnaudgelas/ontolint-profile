@@ -38,8 +38,9 @@ reports. Numbers are those of `shapes.graph`: conforming / violating / unevaluat
 
 ## What to change
 
-- **Passes.** Read `conforming_node_count`. `target_node_count - violating_node_count` is wrong after a failed
-  validation, and never was the number of nodes that pass.
+- **Passes.** Read `conforming_node_count`. In schema 3, `target_node_count - violating_node_count` also counts the
+  nodes that were not checked. In schema 4 it equals `conforming_node_count`, except after a failed validation, where
+  both `violating_node_count` and `conforming_node_count` are `null`.
 - **Alerts on the rate.** A rate over few nodes, or `null`, is not good news. Alert on `shapes.error`, on
   `unevaluated_node_count` above 0, and on `unevaluable_shapes` as well.
 - **Trends.** Start a new series at schema 4 and profile the old data again if you need the history. A change
