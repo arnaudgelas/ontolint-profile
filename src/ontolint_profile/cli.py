@@ -10,7 +10,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NoReturn, cast
@@ -29,6 +29,7 @@ from .stats import DEFAULT_DISTRIBUTION_LIMIT
 EXIT_USAGE = 2
 EXIT_NOT_COMPARABLE = 3
 _AUTH_ENV = "ONTOLINT_SPARQL_AUTHORIZATION"
+_SHOWN = 5  # names listed in a warning
 
 
 class _Parser(argparse.ArgumentParser):
@@ -253,6 +254,24 @@ def _options(args: argparse.Namespace) -> ProfileOptions:
     )
 
 
+def _some(names: Sequence[str]) -> str:
+    more = f" and {len(names) - _SHOWN} more" if len(names) > _SHOWN else ""
+    return ", ".join(names[:_SHOWN]) + more
+
+
+def _source_map_warning(source_map: Mapping[str, str] | None, provenance: Mapping[str, Any] | None) -> str | None:
+    """What is wrong with ``--source-map``: an entry that names no graph leaves the graph it was meant for alone."""
+    if not source_map:
+        return None
+    if provenance is None:
+        return "--source-map has no effect: this input has no named graphs (TriG, N-Quads and TriX files can have them)"
+    unmatched: list[str] = provenance["unmatched_source_map_graphs"]
+    if not unmatched:
+        return None
+    graphs = sorted(provenance["graphs"])
+    return f"--source-map names no graph of the data: {_some(unmatched)}. The {len(graphs)} graphs are: {_some(graphs)}"
+
+
 def _run_population(args: argparse.Namespace) -> str:
     if (args.data is None) == (args.sparql is None):
         raise ValueError("exactly one of --data or --sparql is required")
@@ -265,6 +284,8 @@ def _run_population(args: argparse.Namespace) -> str:
         profile = profile_files_as_profile(args.ontology, args.data, options=options)
     else:
         profile = profile_snapshot(args.ontology, _sparql_adapter(args), options=options)
+    if warning := _source_map_warning(options.source_map, profile.provenance):
+        print(f"warning: {warning}", file=sys.stderr)
     return json.dumps(profile.as_dict(), indent=2, sort_keys=True) if args.format == "json" else text_report(profile)
 
 

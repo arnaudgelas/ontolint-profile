@@ -349,6 +349,7 @@ def profile_named_graphs(  # noqa: PLR0913
     }
     return {
         "graph_count": len(entries),
+        "unmatched_source_map_graphs": sorted(mapping.keys() - entries.keys()),
         "graphs": graphs,
         "sources": sources,
         "datatype_by_source": dict(sorted(datatypes.items())),
