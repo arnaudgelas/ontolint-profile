@@ -1,1 +1,0 @@
-- **Degree per class** (`graph.degree_by_class`, #23): out- and in-degree summaries for the nodes of each class, of the untyped nodes and of the other classes, so a hub type no longer hides in the graph-wide percentiles. The classes with the most nodes are listed, up to `--distribution-limit`; a smaller class beyond it, hubs included, is in `other`.

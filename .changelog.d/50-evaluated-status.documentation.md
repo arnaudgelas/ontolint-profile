@@ -1,1 +1,0 @@
-- **The status model documents `evaluated`** (#50): `semantic.reasoning_sensitivity.status` and `drift.sources.status` use it to say that a comparison ran and holds numbers. It is not a verdict about any term, assertion or check. No output changes.
