@@ -121,3 +121,10 @@ def test_readme_links_resolve_outside_the_repository() -> None:
     targets = re.findall(r'\]\(([^)]+)\)|(?:src|href)="([^"]+)"', readme)
     assert targets
     assert [a or b for a, b in targets if not (a or b).startswith(("https://", "#"))] == []
+
+
+def test_the_readme_names_the_current_output_schema() -> None:
+    # PyPI shows the README of a release for good: that of 0.4.0 still called schema 4 unreleased
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"The current output schema is `{ontolint_profile.SCHEMA_VERSION}`" in readme
+    assert "not yet released" not in readme
