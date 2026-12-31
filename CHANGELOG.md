@@ -9,6 +9,49 @@ output schema; the schema version is recorded in every profile as `context.schem
 
 Pending entries are in [`.changelog.d/`](.changelog.d/). Do not add them here.
 
+## [0.4.1] - 2026-12-31
+
+### Added
+
+- **What a SHACL report leaves without a verdict is broken down by cause** (#207):
+  `shapes.graph.unevaluated_by_construct` counts the unevaluated nodes per construct that withholds the verdict, also
+  through the shapes that depend on it. `docs/shacl-coverage-loss.md` measures the loss on public shapes. It is none for
+  the SHACL Core shapes measured, and 85% of the nodes for the Brick examples, all through `sh:rule`; `violation_rate`
+  rises with the loss, because failing nodes keep their verdict. The key is additive.
+
+### Fixed
+
+- **Breaking: a shapes graph that asks for inferred triples with `sh:entailment` now fails validation** (#205). SHACL 1.0
+  requires it of a processor that does not support the regime. The request was ignored, so results on the triples as
+  given passed for results with inference. `shapes.error` names the regime, and what is read from the report is `null`.
+  To validate the triples as given, remove `sh:entailment`; if you materialized the inferred triples yourself, that is
+  correct as well.
+- **A valid integer of more than 4,300 digits is no longer called ill-typed** (#187), leading zeros included. Python
+  refuses to convert it, and rdflib and pyshacl took that for an error in the data. **Numbers move** on data that holds
+  such integers: `rdfs:range` violations, `invalid_lexical_form_count`, `ill_formed` in `declared_range_conformance` and
+  SHACL results that were due to the length alone disappear.
+- **A file that cannot be parsed is a usage error that names the file** (#202). Malformed RDF/XML, and some malformed
+  Turtle, TriG and JSON-LD, ended in a Python traceback and exit code 1, for `--ontology`, `--data` and `--shapes`. The
+  command now prints one `error:` line with the file and the reason, and exits with 2. In the library such a failure is
+  a `ValueError`; the parse errors that rdflib raises on purpose keep their type.
+- **A custom SHACL constraint component is now right about the values `0`, `false` and `""` (#203).** pyshacl ran the
+  validator without a `$value` for them, and dropped a failure that a `sh:select` validator reports for such a focus
+  node. The value could pass when it should fail, or be reported as a violation it is not. SHACL counts can change for
+  shapes graphs with custom components.
+- **A misspelled or unsupported SHACL parameter no longer reads as conforming (#205).** pyshacl silently passes over a
+  property in the SHACL namespace that it does not know, such as `sh:minCout` or `sh:memberShape` of SHACL 1.2, and
+  every node of the shape counted as conforming. Such a shape is now `not_evaluable`, like one with `sh:js`, and so is
+  one with `sh:values`. **Numbers move for these shapes graphs:** their nodes go from `conforming_node_count` to
+  `unevaluated_node_count`, unless a finding shows that they fail. `shapes.graph.skipped_constraints` lists the shape as
+  `unknown_parameter` with the name in the new key `parameter`, or as `values`. `docs/shacl-support.md` says which
+  constructs are evaluated, and when two validators or values count as the same.
+
+### Documentation
+
+- **A migration guide for SHACL reports of output schema 4** (#206), `docs/migrating-to-schema-4.md`: what the counts and
+  rates mean, the same inputs as reported by 0.3.0 and since 0.4.0, and what to change in dashboards and alerts. No
+  output changes.
+
 ## [0.4.0] - 2026-12-31
 
 ### Added
@@ -356,6 +399,7 @@ First release.
 - Disjointness co-occurrence is a lower bound without reasoning.
 - Entity churn, update and deletion rates and freshness are reported as `not_evaluable`.
 
+[0.4.1]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.4.1
 [0.4.0]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.4.0
 [0.3.0]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.3.0
 [0.2.0]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.2.0
