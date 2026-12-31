@@ -286,6 +286,12 @@ def _run_regression(args: argparse.Namespace) -> tuple[str, int]:
     return json.dumps(report, indent=2, sort_keys=True), 0
 
 
+def _message(error: Exception) -> str:
+    """The error text, or for a file that cannot be parsed one line that starts with its name (its note)."""
+    notes: list[str] = getattr(error, "__notes__", [])
+    return ": ".join((*notes, " ".join(str(error).split()))) if notes else str(error)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -298,7 +304,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             return EXIT_USAGE
     except (OSError, ValueError, SyntaxError, ParserError, AdapterError) as error:
-        print(f"error: {error}", file=sys.stderr)
+        print(f"error: {_message(error)}", file=sys.stderr)
         return EXIT_USAGE
     print(output)
     return code
