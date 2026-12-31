@@ -22,7 +22,8 @@ Semantics:
 * ``sh:sparql`` constraints (SHACL-SPARQL, section 5) are run by pyshacl, so their shapes are evaluated like any other.
   The SPARQL in a shapes graph is executed on the data.
 * ``not_evaluable``: the shape was not fully checked. pyshacl is run without the Advanced Features and JavaScript, so
-  it ignores ``sh:js``, ``sh:rule``, ``sh:expression`` and a ``sh:qualifiedValueShape`` on a node shape; a SPARQL
+  it ignores ``sh:js``, ``sh:rule``, ``sh:expression``, ``sh:values``, a ``sh:qualifiedValueShape`` on a node shape and
+  any ``sh:`` property it does not know (a misspelling, or a constraint of a later SHACL version); a SPARQL
   query (of ``sh:sparql`` or of the validator a custom constraint component uses on that shape) cannot call a function
   rdflib has no implementation for, such as one the shapes graph declares, so the results of that constraint on that
   shape are all dropped, being possibly made up; it backs out of recursive shapes after a few levels, so shapes they
@@ -110,13 +111,14 @@ from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.term import BNode, Node
 
 from ._isolation import no_external_access
+from ._pyshacl_values import every_value_bound
 from ._quiet import quiet_loggers
 
 MAX_VIOLATIONS = 100
 _RECURSION_PASSES = 6  # pyshacl backs out of a recursive shape before this many levels
 _SEVERITIES = ("Info", "Violation", "Warning")
 _TARGET_PREDS = (SH.targetClass, SH.targetNode, SH.targetSubjectsOf, SH.targetObjectsOf)
-_UNRUN_PREDS = (SH.js, SH.rule, SH.expression)  # constraints pyshacl ignores as it is run here
+_UNRUN_PREDS = (SH.js, SH.rule, SH.expression, URIRef(f"{SH}values"))  # constraints pyshacl ignores as it is run here
 _UNEVALUABLE_TARGETS = (SH.target,)
 _MISSING = frozenset({"MinCountConstraintComponent", "QualifiedMinCountConstraintComponent"})
 _EXCESS = frozenset({"MaxCountConstraintComponent", "QualifiedMaxCountConstraintComponent"})
@@ -151,6 +153,22 @@ _PARAMETERS = tuple(
         "qualifiedMinCount", "qualifiedMaxCount", "qualifiedValueShapesDisjoint", "closed", "ignoredProperties",
         "hasValue", "in", "sparql",
     )
+)  # fmt: skip
+# The other terms of SHACL 1.0 and the SHACL Advanced Features that are properties. On a shape they add no check of
+# their own, or are looked at elsewhere in this module (_UNRUN_PREDS, _UNEVALUABLE_TARGETS).
+_OTHER_TERMS = frozenset(
+    {
+        "alternativePath", "annotationProperty", "annotationValue", "annotationVarName", "ask", "condition", "conforms",
+        "construct", "deactivated", "declare", "defaultValue", "description", "detail", "entailment", "expression",
+        "filterShape", "focusNode", "group", "intersection", "inversePath", "js", "jsFunctionName", "jsLibrary",
+        "jsLibraryURL", "labelTemplate", "message", "name", "namespace", "nodeValidator", "nodes", "object",
+        "oneOrMorePath", "optional", "order", "parameter", "path", "predicate", "prefix", "prefixes",
+        "propertyValidator", "result", "resultAnnotation", "resultMessage", "resultPath", "resultSeverity",
+        "returnType", "rule", "select", "severity", "shapesGraph", "shapesGraphWellFormed", "sourceConstraint",
+        "sourceConstraintComponent", "sourceShape", "subject", "suggestedShapesGraph", "target", "targetClass",
+        "targetNode", "targetObjectsOf", "targetSubjectsOf", "union", "update", "validator", "value", "values",
+        "zeroOrMorePath", "zeroOrOnePath",
+    }
 )  # fmt: skip
 
 
@@ -449,6 +467,22 @@ def _qualifies_a_node_shape(shapes: Graph, shape: Node) -> bool:
     return (shape, SH.qualifiedValueShape, None) in shapes and (shape, SH.path, None) not in shapes
 
 
+def _unknown_parameters(shapes: Graph, shape_nodes: Iterable[Node]) -> dict[Node, set[str]]:
+    """Properties of a shape in the SHACL namespace that neither SHACL 1.0 nor its Advanced Features define.
+
+    A misspelling (``sh:minCout``) or a constraint of a later SHACL version (``sh:memberShape``). pyshacl passes over
+    it without a word, so the check its author meant was never made.
+    """
+    known = {str(p) for p in _PARAMETERS} | {f"{SH}{name}" for name in _OTHER_TERMS}
+    known |= {str(path) for _, _, paths in _custom_components(shapes) for path in paths}
+    out: dict[Node, set[str]] = {}
+    for shape in shape_nodes:
+        names = {str(p) for p in shapes.predicates(shape) if str(p).startswith(str(SH))} - known
+        if names:
+            out[shape] = {name.removeprefix(str(SH)) for name in names}
+    return out
+
+
 def _custom_components(shapes: Graph) -> list[tuple[Node, list[Node], list[Node]]]:
     """SPARQL-based constraint components (SHACL 1.0, section 6), with their mandatory and all parameter paths."""
     found = set(shapes.subjects(RDF.type, SH.ConstraintComponent))
@@ -651,6 +685,7 @@ class _Coverage:
         on = {s for s, state in states.items() if state == "on"}
         self.recursive = _cyclic({s: refs[s] & on for s in on})
         self.queries = _unrun_queries(shapes, active)
+        self.unknown = _unknown_parameters(shapes, active)
         self.reasons: dict[Node, set[str]] = defaultdict(set)
         for (shape, _, _), reason in self.queries.items():
             self.reasons[shape].add(reason)
@@ -659,6 +694,7 @@ class _Coverage:
         self.may_pass = {s for s in active if states[s] == "invalid" or s in self.recursive or s in self.calls}
         self.may_pass |= {s for s in active for p in _UNRUN_PREDS if (s, p, None) in shapes}
         self.may_pass |= {s for s in active if _qualifies_a_node_shape(shapes, s)}
+        self.may_pass |= set(self.unknown)
         self.may_fail = set(self.calls)
         # with nothing unrun there is nothing to hand on, and a large sibling family costs its square to list
         beside = _value_shapes_beside(shapes)
@@ -731,6 +767,10 @@ def _skipped(
         if s in coverage.recursive:
             found.append("recursion")
         out.extend({"shape": label(s), "construct": construct} for construct in found)
+        out.extend(
+            {"shape": label(s), "construct": "unknown_parameter", "parameter": name}
+            for name in coverage.unknown.get(s, ())
+        )
     return out
 
 
@@ -968,7 +1008,7 @@ def _marked(rows: list[dict[str, Any]], nodes: set[Node]) -> list[dict[str, Any]
 
 def _run_pyshacl(data: Graph, shapes: Graph) -> tuple[Graph | None, str | None]:
     try:
-        with _quiet_logging(), no_external_access(), warnings.catch_warnings():
+        with _quiet_logging(), no_external_access(), every_value_bound(), warnings.catch_warnings():
             # recursion is reported as not_evaluable; the caller's warning filters must not decide the result
             warnings.simplefilter("ignore", ShapeRecursionWarning)
             report = validate(
@@ -1217,6 +1257,8 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     unchecked = targeted - checked
 
     skipped = _skipped(shapes, shape_nodes - excluded, states, coverage, label)
+    # The shapes graph asks for inferred triples (SHACL 1.0, section 3.2), and validation reads the asserted ones.
+    skipped += [{"shape": label(s), "construct": "entailment"} for s in set(shapes.subjects(SH.entailment, None))]
     skipped += [{"shape": label(s), "construct": "negated_unevaluated_shape"} for s in coverage.negating - excluded]
     custom = {s for s in shape_nodes - excluded for p in _UNEVALUABLE_TARGETS if (s, p, None) in shapes}
     unevaluable = coverage.partial | broken | custom | _handed_on(shapes, coverage.recursive | custom, run)
@@ -1239,7 +1281,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     graph_summary = {
         **_graph_summary(ordered, at_graph, checked, failed=error is not None),
         "unevaluated_node_count": None if error is not None else len(unchecked),
-        "skipped_constraints": sorted(skipped, key=lambda d: (d["shape"], d["construct"])),
+        "skipped_constraints": sorted(skipped, key=lambda d: (d["shape"], d["construct"], d.get("parameter", ""))),
     }
 
     samples = sorted(({k: v for k, v in r.items() if not k.startswith("_")} for r in results), key=_sort_key)
