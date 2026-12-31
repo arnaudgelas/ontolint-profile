@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, overload
 
 from rdflib import RDF, Dataset, Graph
+from rdflib.exceptions import ParserError
 from rdflib.util import guess_format
 
 from ._isolation import no_external_access
@@ -80,6 +81,29 @@ def _parsing() -> Generator[None]:
         yield
 
 
+@contextmanager
+def _parsing_file(info: InputInfo) -> Generator[None]:
+    """:func:`_parsing` for one file: whatever stops it is an input error with a note that names the file.
+
+    rdflib's parsers let their own failures out on malformed text (``IndexError``, ``AssertionError``, ``KeyError``,
+    ``SAXParseException``, a bare ``Exception``), and no list of them would be complete. Those become a ``ValueError``;
+    the errors rdflib means to raise keep their type, for callers who catch it.
+    """
+    try:
+        with _parsing():
+            yield
+    except MemoryError:
+        raise
+    except Exception as exc:
+        note = f"{info.identifier}: cannot be read as {info.format}"
+        if isinstance(exc, (ValueError, SyntaxError, ParserError)):
+            exc.add_note(note)
+            raise
+        error = ValueError(f"{type(exc).__name__}: {exc}")
+        error.add_note(note)
+        raise error from exc
+
+
 def _adapter_is_exact(adapter: SnapshotAdapter) -> bool:
     """Whether the adapter parsed what it fetched inside :func:`exact_lexical_forms`: it says so with a class attribute.
 
@@ -103,7 +127,7 @@ def _read(path: Path, base: str | None) -> tuple[bytes, str, InputInfo]:
 
 def _load(path: Path, base: str | None = None) -> tuple[Graph, InputInfo]:
     raw, rdf_format, info = _read(path, base)
-    with _parsing():
+    with _parsing_file(info):
         graph = Graph().parse(data=raw, format=rdf_format, publicID=info.base_iri)
     return graph, info
 
@@ -115,10 +139,10 @@ def _load_data(path: Path, base: str | None = None) -> tuple[Graph, Dataset | No
     """
     raw, rdf_format, info = _read(path, base)
     if rdf_format not in _QUAD_FORMATS:
-        with _parsing():
+        with _parsing_file(info):
             return Graph().parse(data=raw, format=rdf_format, publicID=info.base_iri), None, info
     dataset = Dataset()
-    with _parsing():
+    with _parsing_file(info):
         dataset.parse(data=raw, format=rdf_format, publicID=info.base_iri)
     union = Graph()
     for named in dataset.graphs():
