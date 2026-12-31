@@ -327,6 +327,7 @@ _GRAPH_UNKNOWN = _ENTRY_UNKNOWN | {
     "invalid_value_count",
     "excess_value_count",
     "unevaluated_node_count",
+    "unevaluated_by_construct",
 }
 
 
