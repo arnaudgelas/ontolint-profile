@@ -123,6 +123,41 @@ def test_readme_links_resolve_outside_the_repository() -> None:
     assert [a or b for a, b in targets if not (a or b).startswith(("https://", "#"))] == []
 
 
+_GITHUB_DOCS_LINK = re.compile(r"https://github\.com/arnaudgelas/ontolint-profile/(?:blob|tree)/main/([^)#?]+)")
+
+
+def _readme_repository_paths(readme: str) -> list[str]:
+    return _GITHUB_DOCS_LINK.findall(readme)
+
+
+def _missing_readme_repository_paths(readme: str, root: Path) -> list[str]:
+    return [path for path in _readme_repository_paths(readme) if not (root / path).exists()]
+
+
+def test_readme_github_links_resolve_in_the_repository() -> None:
+    # Absolute GitHub links are shown on PyPI too, so their repository paths must exist.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    paths = _readme_repository_paths(readme)
+    assert paths
+    for doc in (
+        "docs/shacl-support.md",
+        "docs/shacl-coverage-loss.md",
+        "docs/migrating-to-schema-4.md",
+    ):
+        assert doc in paths
+    assert _missing_readme_repository_paths(readme, ROOT) == []
+
+
+def test_readme_github_link_check_rejects_missing_file() -> None:
+    readme = (
+        "[SHACL support](https://github.com/arnaudgelas/ontolint-profile"
+        "/blob/main/docs/shacl-support.md) and "
+        "[gone](https://github.com/arnaudgelas/ontolint-profile"
+        "/blob/main/docs/removed-doc.md)"
+    )
+    assert _missing_readme_repository_paths(readme, ROOT) == ["docs/removed-doc.md"]
+
+
 def test_the_readme_names_the_current_output_schema() -> None:
     # PyPI shows the README of a release for good: that of 0.4.0 still called schema 4 unreleased
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
