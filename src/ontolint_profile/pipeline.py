@@ -78,6 +78,8 @@ def _parsing() -> Generator[None]:
         warnings.filterwarnings(
             "ignore", message=r"(Dataset\..*|ConjunctiveGraph) is deprecated", category=DeprecationWarning
         )
+        # The profile judges the lexical form itself: rdflib warns about " true ", which is valid.
+        warnings.filterwarnings("ignore", message="Parsing weird boolean", category=UserWarning)
         yield
 
 

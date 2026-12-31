@@ -108,6 +108,7 @@ without rdflib, and agree. `owl:sameAs` was recounted with rdflib.
 2. **Some well-formed `rdf:HTML` literals are counted as invalid**
    ([#162](https://github.com/arnaudgelas/ontolint-profile/issues/162)). RDF 1.1 allows any string as `rdf:HTML`, but
    `"a & b (<) c"^^rdf:HTML` is reported in `invalid_lexical_form_samples`. rdflib judges it with a strict HTML parser.
+   Fixed in 0.4.2; the numbers above are of the version used here.
    Three of the 6 invalid forms above are of this kind (all in QUDT); the other three are real, such as
    `"2015-3-1"^^xsd:date`.
 3. The error for a bad line gives no line number ([#165](https://github.com/arnaudgelas/ontolint-profile/issues/165)).
