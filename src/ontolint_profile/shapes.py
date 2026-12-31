@@ -12,8 +12,9 @@ Semantics:
   and members of ``sh:and`` / ``sh:or`` / ``sh:xone`` lists. An untyped node with only ``sh:class`` is a shape.
 * Targets are resolved here (not taken from pyshacl) so shapes with zero targets can be
   reported: ``sh:targetClass`` (closed under ``rdfs:subClassOf`` from data plus the
-  optional ontology), implicit class targets (shape that is also ``rdfs:Class`` /
-  ``owl:Class``), ``sh:targetNode``, ``sh:targetSubjectsOf``, ``sh:targetObjectsOf``.
+  optional ontology), implicit class targets (shape that is also an ``rdfs:Class`` or
+  ``owl:Class``, or an instance of any subclass of these in the shapes graph), ``sh:targetNode``,
+  ``sh:targetSubjectsOf``, ``sh:targetObjectsOf``.
 * A property shape reached through ``sh:property`` also has the focus nodes its parents hand it (SHACL 1.0, section
   4.7.2): the parent's focus nodes when the parent is a node shape, its value nodes (the values of its ``sh:path``)
   when the parent is a property shape. A shape's ``target_node_count`` counts all of these.
@@ -191,6 +192,41 @@ def _copy(g: Graph | None) -> Graph:
     return out
 
 
+# What the instances of these are for decides what is checked. pyshacl reads the type itself, and for the first and the
+# last also its direct subclasses.
+_FOLLOWED_CLASSES = (RDFS.Class, OWL.Class, SH.ConstraintComponent, SH.NodeShape, SH.PropertyShape)
+
+
+def _can_be_stated(shapes: Graph, node: Node, cls: Node) -> bool:
+    """Whether pyshacl accepts ``node`` as an instance of ``cls``. It refuses the whole shapes graph for one that is not
+    well-formed, also when nothing uses it, so such a node is left as it is."""
+    if cls == SH.ConstraintComponent:
+        return (node, SH.parameter, None) in shapes
+    paths = len(set(shapes.objects(node, SH.path)))
+    if cls == SH.NodeShape:
+        return not paths
+    return cls != SH.PropertyShape or paths == 1
+
+
+def _with_inherited_types(shapes: Graph) -> Graph:
+    """``shapes``, or a copy that states the types of :data:`_FOLLOWED_CLASSES` which follow from ``rdfs:subClassOf``.
+
+    An instance in SHACL is one of any subclass, however many steps down (SHACL 1.0, section 1.1). Stated, the type is
+    seen alike by this module and by pyshacl.
+    """
+    inherited: set[tuple[Node, Node, Node]] = set()
+    for cls in _FOLLOWED_CLASSES:
+        for subclass in _subclass_closure([shapes], cls) - {cls}:
+            instances = set(shapes.subjects(RDF.type, subclass))
+            inherited.update((node, RDF.type, cls) for node in instances if _can_be_stated(shapes, node, cls))
+    if all(triple in shapes for triple in inherited):
+        return shapes
+    out = _copy(shapes)
+    for triple in inherited:
+        out.add(triple)
+    return out
+
+
 def _canon(g: Graph, node: Node, seen: frozenset[Node] = frozenset()) -> str:
     """Blank-node-independent description of ``node`` (cycle-guarded)."""
     if not isinstance(node, BNode):
@@ -233,6 +269,8 @@ def _find_shapes(shapes: Graph) -> set[Node]:
     parameter (``sh:property``, ``sh:node``, ``sh:not``, ``sh:qualifiedValueShape``) or a member of the list value of
     ``sh:and``, ``sh:or`` or ``sh:xone``. The last two clauses matter for a shape used only through another shape and
     carrying only a direct constraint (``ex:Inner sh:class ex:Employee``): no type, no target, no ``sh:path``.
+
+    What a constraint component or a function declares with ``sh:parameter`` is left out (see ``_declarations``).
     """
     found: set[Node] = set()
     for t in (SH.NodeShape, SH.PropertyShape):
@@ -241,7 +279,29 @@ def _find_shapes(shapes: Graph) -> set[Node]:
         found.update(shapes.subjects(p, None))
     found.update(shapes.objects(None, SH.property))
     found |= _referenced(shapes)
-    return {s for s in found if _is_shape_node(s)}
+    found = {s for s in found if _is_shape_node(s)}
+    return found - _declarations(shapes, found)
+
+
+def _declarations(shapes: Graph, found: set[Node]) -> set[Node]:
+    """The members of ``found`` that only describe the parameters of a constraint component or function.
+
+    A ``sh:parameter`` value has a ``sh:path`` and can have constraints, but they are about the values a shape gives the
+    parameter: no data is validated against it (SHACL 1.0, section 6.2.1). The same goes for the anonymous or untyped
+    shapes it refers to. One that has a target, or that another shape uses, is a shape as well.
+    """
+    parameters = {p for p in shapes.objects(None, SH.parameter) if p in found and not _declares_target(shapes, p)}
+    if not parameters:
+        return set()
+    refs = _references(shapes, found)
+    described = _reach(refs, parameters, lambda _: True)
+    in_their_own_right = {
+        s
+        for s in described - parameters
+        if _declares_target(shapes, s)
+        or (isinstance(s, URIRef) and any((s, RDF.type, t) in shapes for t in (SH.NodeShape, SH.PropertyShape)))
+    }
+    return described - _reach(refs, (found - described) | in_their_own_right, lambda _: True)
 
 
 def _subclass_closure(graphs: list[Graph], cls: Node) -> set[Node]:
@@ -1300,6 +1360,7 @@ def properties_by_target_class(shapes: Graph) -> dict[URIRef, set[URIRef]]:
     Only a plain IRI ``sh:path`` names a property of the focus node; one with ``sh:maxCount 0`` forbids it instead.
     What a property shape says about its values is not followed. Other target kinds name no class.
     """
+    shapes = _with_inherited_types(shapes)
     roots: defaultdict[URIRef, list[Node]] = defaultdict(list)
     for shape in _find_shapes(shapes):
         classes = set(shapes.objects(shape, SH.targetClass))
@@ -1329,12 +1390,13 @@ def properties_by_target_class(shapes: Graph) -> dict[URIRef, set[URIRef]]:
 
 def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None) -> dict[str, Any]:
     """Profile SHACL ``shapes`` against ``data``; inputs are never mutated."""
+    given, shapes = shapes, _with_inherited_types(shapes)
     shape_nodes = _find_shapes(shapes)
     refused = _unsupported_entailment(shapes)
     if not shape_nodes and not refused:
         return {"shapes": {}, "graph": _empty_graph_summary(), "violations": [], "violations_truncated": False}
 
-    label = _Labels(shapes)
+    label = _Labels(given)  # an id is a hash of what the author wrote
     ont = ontology if ontology is not None else Graph()
     states = {s: _deactivation(shapes, s) for s in shape_nodes}
     deactivated = {s for s, state in states.items() if state == "off"}
