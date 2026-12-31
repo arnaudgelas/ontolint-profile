@@ -373,7 +373,7 @@ def test_blank_node_instances_count() -> None:
     assert _cells(_coverage(data))["Person", "name"][:2] == (1, 2)
 
 
-def test_the_command_line_shapes_reach_the_main_and_the_per_graph_profiles(
+def test_the_command_line_shapes_reach_the_main_profile_and_no_named_graph_has_the_matrix(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / "o.ttl").write_text(PREFIXES, encoding="utf-8")
@@ -385,8 +385,8 @@ def test_the_command_line_shapes_reach_the_main_and_the_per_graph_profiles(
     result = json.loads(capsys.readouterr().out)
     expected = {("Person", "p"): (1, 1, 1.0, True), ("Person", "q"): (0, 1, 0.0, True)}
     assert _cells(result["graph"]["class_property_coverage"]) == expected
-    per_graph = result["provenance"]["graphs"][str(EX.g)]["profile"]["graph"]["class_property_coverage"]
-    assert _cells(per_graph) == expected
+    per_graph = result["provenance"]["graphs"][str(EX.g)]["profile"]["graph"]
+    assert set(result["graph"]) - set(per_graph) == {"class_property_coverage"}
 
 
 def test_a_thing_and_a_resource_domain_reach_every_class() -> None:
@@ -407,26 +407,16 @@ def test_a_deprecated_property_known_only_from_a_shape_gets_no_column() -> None:
     assert _cells(_coverage(used, ontology, shapes))["Person", "old"] == (1, 1, 1.0, True)
 
 
-@pytest.mark.parametrize("graphs", [1, 7])
-def test_the_shapes_are_read_once_however_many_named_graphs_there_are(
-    graphs: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    reads: list[Graph] = []
-    real = population.properties_by_target_class
+def test_named_graphs_are_profiled_without_reading_the_model_for_the_matrix(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_: object) -> None:
+        raise AssertionError("the declared-property model was built")
 
-    def counting(shapes: Graph) -> dict[URIRef, set[URIRef]]:
-        reads.append(shapes)
-        return real(shapes)
-
-    monkeypatch.setattr(population, "properties_by_target_class", counting)
+    monkeypatch.setattr(population, "declared_model", refuse)
     dataset = Dataset()
-    for index in range(graphs):
-        dataset.graph(EX[f"g{index}"]).add((EX[f"a{index}"], RDF.type, EX.Person))
-    shapes = _ttl("ex:S sh:targetClass ex:Person ; sh:property [ sh:path ex:p ] .")
-    result = profile_named_graphs(Graph(), dataset, shapes=shapes)
-    assert len(reads) == 1
-    for entry in result["graphs"].values():
-        assert _cells(entry["profile"]["graph"]["class_property_coverage"]) == {("Person", "p"): (0, 1, 0.0, True)}
+    dataset.graph(EX.g).add((EX.a, RDF.type, EX.Person))
+    (entry,) = profile_named_graphs(Graph(), dataset)["graphs"].values()
+    assert "class_property_coverage" not in entry["profile"]["graph"]
+    assert "predicates_per_entity" in entry["profile"]["graph"]
 
 
 def test_only_the_pairs_listed_are_visited(monkeypatch: pytest.MonkeyPatch) -> None:

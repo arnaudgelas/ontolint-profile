@@ -33,16 +33,14 @@ from typing import Any, cast
 from rdflib import RDF, BNode, Dataset, Graph, URIRef
 from rdflib.term import Node
 
-from ._population_extras import DeclaredProperties
 from .datatypes import profile_literals
 from .domain_range import evaluate_domain_range
 from .population import (
     InputInfo,
     ObservationContext,
     ProfileOptions,
-    declared_model,
+    build_profile,
     effective_exclusions,
-    profile_with_model,
 )
 from .reasoning import Mode, type_index, unresolved_imports
 from .stats import DEFAULT_DISTRIBUTION_LIMIT
@@ -120,9 +118,9 @@ def _graph_entries(data: Dataset) -> dict[str, Graph]:
 
 
 def _public_profile(
-    ontology: Graph, data: Graph, options: ProfileOptions, context: ObservationContext, model: DeclaredProperties
+    ontology: Graph, data: Graph, options: ProfileOptions, context: ObservationContext
 ) -> dict[str, Any]:
-    profile = profile_with_model(ontology, data, context=context, options=options, model=model).as_dict()
+    profile = build_profile(ontology, data, context=context, options=options, coverage=False).as_dict()
     profile.pop("terms", None)
     return profile
 
@@ -259,7 +257,6 @@ def profile_named_graphs(  # noqa: PLR0913
     context: ObservationContext | None = None,
     exact_lexical_forms: bool = False,
     options: ProfileOptions | None = None,
-    shapes: Graph | None = None,
 ) -> dict[str, Any]:
     """Profile every graph of ``data`` and compare the sources that produced them.
 
@@ -293,7 +290,7 @@ def profile_named_graphs(  # noqa: PLR0913
     them (abstract and deprecated terms, ``top_k``, ...; see :func:`_scoped_options`). As in ``profile_population``,
     ``options`` takes precedence over the ``reasoning`` and ``exact_lexical_forms`` keywords. ``source_of``, when
     given, takes precedence over ``options.source_map``, and the options' exclusions are added to the context's.
-    ``shapes`` is read once and applies to each per-graph profile, as in :func:`profile_population`.
+    The per-graph profiles have no ``graph.class_property_coverage``.
     """
     options_source_map = options.source_map if options else None
     options = _scoped_options(options or ProfileOptions(reasoning=reasoning, exact_lexical_forms=exact_lexical_forms))
@@ -307,14 +304,13 @@ def profile_named_graphs(  # noqa: PLR0913
     excluded = effective_exclusions(parent, options)
     parent = dataclasses.replace(parent, exclusions=excluded)
     scoped = ObservationContext(exclusions=excluded)
-    model = declared_model(ontology, options, excluded, shapes)  # the same for every part of the dataset
     for graph_id, graph in entries.items():
         source = mapping.get(graph_id, UNATTRIBUTED)
         by_source.setdefault(source, []).append(graph_id)
         graphs[graph_id] = {
             "source": source,
             "triples": len(graph),
-            "profile": _public_profile(ontology, _copy(graph), options, _graph_context(parent, graph_id), model),
+            "profile": _public_profile(ontology, _copy(graph), options, _graph_context(parent, graph_id)),
         }
 
     sources: dict[str, Any] = {}
@@ -329,7 +325,7 @@ def profile_named_graphs(  # noqa: PLR0913
             for triple in entries[graph_id]:
                 union.add(triple)
                 pooled.add(triple)
-        sources[source] = _source_summary(_public_profile(ontology, union, options, scoped, model), ids)
+        sources[source] = _source_summary(_public_profile(ontology, union, options, scoped), ids)
         # Counted before the exclusions, like the graphs' own ``triples``: they never change a reconciliation.
         sources[source]["cross_graph_duplicate_triple_count"] = sum(len(entries[g]) for g in ids) - len(union)
         profiled, _ = excluded.apply(union)
@@ -341,9 +337,7 @@ def profile_named_graphs(  # noqa: PLR0913
         class_counts[source], predicate_counts[source] = _assertion_counts(profiled)
 
     names = sorted(sources)
-    pooled_rate = (
-        _public_profile(ontology, pooled, options, scoped, model)["graph"]["typed_entity_rate"] if entries else None
-    )
+    pooled_rate = _public_profile(ontology, pooled, options, scoped)["graph"]["typed_entity_rate"] if entries else None
     rates = {
         name: {
             "rate": sources[name]["typed_entity_rate"],
