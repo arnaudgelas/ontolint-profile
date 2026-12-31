@@ -131,6 +131,7 @@ gh api -X PUT "repos/$R/rulesets/<id>" --input - <<'EOF'
                      {"context": "Tests (ubuntu-latest)"},
                      {"context": "Tests (macos-26-intel)"},
                      {"context": "Tests (windows-latest)"},
+                     {"context": "Supported pyshacl and rdflib range"},
                      {"context": "Build and check distributions"}]}}]}
 EOF
 ```
@@ -143,7 +144,7 @@ step); a name that no job reports blocks every merge until the ruleset is correc
 `disabled`. Required pull request approvals are deliberately not listed: with one maintainer nobody could approve.
 
 Verify: `gh api "repos/$R/rules/branches/main" --jq '.[].type'` lists the four rule types, and a pull request shows the
-five checks as *Required*.
+six checks as *Required*.
 
 ### Done when
 
