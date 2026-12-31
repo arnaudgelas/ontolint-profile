@@ -172,13 +172,20 @@ def main() -> None:
         print(row(profile_shapes(data, Graph().parse(args.files[0]))))
         return
     tally: Counter[str] = Counter()
+    without = 0
     for path, data, shapes, conforms in w3c_cases(args.w3c):
         report = profile_shapes(data, shapes)
         outcome = verdict(report, conforms)
         tally[outcome] += 1
+        # a test can agree through one node while another has no verdict
+        missing = report["graph"]["unevaluated_node_count"] or 0
+        without += missing
+        if missing and outcome != "withheld":
+            print(f"{path.relative_to(args.w3c)}: {outcome}, but {missing} nodes without a verdict")
         if outcome not in {"agrees", "failure, as expected"}:
             constructs = sorted({c["construct"] for c in report["graph"]["skipped_constraints"]})
             print(f"{path.relative_to(args.w3c)}: {outcome} {report.get('error') or constructs}")
+    print(f"nodes without a verdict: {without}")
     print(dict(tally))
 
 
