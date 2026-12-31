@@ -757,6 +757,23 @@ class _Coverage:
                     self.may_fail.add(shape)
                     todo.append(shape)
 
+    def causes(self, direct: Mapping[Node, set[str]]) -> dict[Node, set[str]]:
+        """The constructs because of which each partly checked shape is so: its own and those of what it depends on."""
+        out = {s: set(direct.get(s, ())) for s in self.partial}
+        referrers: dict[Node, list[Node]] = defaultdict(list)
+        for shape, deps in self._deps.items():
+            for _, ref, polarity in deps:
+                if self._unsound_pass(ref, polarity) or self._unsound_failure(ref, polarity):
+                    referrers[ref].append(shape)
+        todo = [s for s, found in out.items() if found]
+        while todo:
+            ref = todo.pop()
+            for shape in referrers.get(ref, ()):
+                if not out[ref] <= out[shape]:
+                    out[shape] |= out[ref]
+                    todo.append(shape)
+        return out
+
     def _unsound_pass(self, ref: Node, polarity: str) -> bool:
         return (polarity != _FLIP and ref in self.may_pass) or (polarity != _SAME and ref in self.may_fail)
 
@@ -792,6 +809,20 @@ def _skipped(
             for name in coverage.unknown.get(s, ())
         )
     return out
+
+
+def _unevaluated_by_construct(
+    unchecked: set[Node],
+    own: Mapping[Node, set[Node]],
+    causes: Mapping[Node, set[str]],
+    broken: set[Node],
+) -> dict[str, int]:
+    """Nodes without a verdict per construct that withholds it. A node is counted under each of its constructs."""
+    nodes: dict[str, set[Node]] = defaultdict(set)
+    for shape, constructs in (*causes.items(), *((s, {_component(SH.deactivated)}) for s in broken)):
+        for construct in constructs:
+            nodes[construct] |= own[shape] & unchecked
+    return {construct: len(found) for construct, found in sorted(nodes.items()) if found}
 
 
 def _handed_on(shapes: Graph, starts: set[Node], run: set[Node]) -> set[Node]:
@@ -1059,6 +1090,7 @@ def _empty_graph_summary() -> dict[str, Any]:
         "shape_coverage_rate": None,
         "target_node_count": 0,
         "unevaluated_node_count": 0,
+        "unevaluated_by_construct": {},
         "conforming_node_count": 0,
         "violation_result_count": 0,
         "violating_node_count": 0,
@@ -1279,6 +1311,11 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     unchecked = targeted - checked
 
     skipped = _skipped(shapes, shape_nodes - excluded, states, coverage, label)
+    direct: dict[Node, set[str]] = {
+        s: {entry["construct"] for entry in _skipped(shapes, {s}, states, coverage, label)} - {_component(SH.target)}
+        for s in coverage.partial
+    }
+    causes = {s: found for s, found in coverage.causes(direct).items() if s in run}
     skipped += [{"shape": label(s), "construct": "negated_unevaluated_shape"} for s in coverage.negating - excluded]
     custom = {s for s in shape_nodes - excluded for p in _UNEVALUABLE_TARGETS if (s, p, None) in shapes}
     # sh:targetClas, or sh:targetWhere of SHACL 1.2: which nodes it selects is as unknown
@@ -1304,6 +1341,9 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     graph_summary = {
         **_graph_summary(ordered, at_graph, checked, failed=error is not None),
         "unevaluated_node_count": None if error is not None else len(unchecked),
+        "unevaluated_by_construct": None
+        if error is not None
+        else _unevaluated_by_construct(unchecked, own, causes, broken),
         "skipped_constraints": sorted(skipped, key=lambda d: (d["shape"], d["construct"], d.get("parameter", ""))),
     }
 
