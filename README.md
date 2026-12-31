@@ -90,7 +90,9 @@ in a status model that separates `observed_valid`, `observed_unknown`, `not_obse
 `not_evaluable` and `excluded_by_scope`; unknown is never reported as invalid, unused is never reported as defective,
 and inferred is never reported as asserted. The full definitions, semantic choices and limitations are in
 [`docs/population-metrics.md`](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/population-metrics.md); every output key is described in
-[`docs/metric-catalog.md`](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/metric-catalog.md).
+[`docs/metric-catalog.md`](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/metric-catalog.md). If you
+read SHACL reports of 0.3.0, see
+[Migrating to output schema 4](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/migrating-to-schema-4.md).
 
 ## Status
 

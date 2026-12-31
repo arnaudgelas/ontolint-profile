@@ -1,0 +1,82 @@
+{
+  "graph": {
+    "conforming_node_count": 2,
+    "constraint_component_distribution": {},
+    "excess_value_count": 0,
+    "excess_value_node_count": 0,
+    "excess_value_rate": 0.0,
+    "excluded_shapes": [],
+    "invalid_value_count": 0,
+    "invalid_value_node_count": 0,
+    "invalid_value_rate": 0.0,
+    "missing_property_count": 0,
+    "missing_property_node_count": 0,
+    "missing_property_rate": 0.0,
+    "nested_shapes": [],
+    "node_shape_count": 1,
+    "property_shape_count": 1,
+    "severity_distribution": {
+      "Info": 0,
+      "Violation": 0,
+      "Warning": 0
+    },
+    "shape_count": 2,
+    "shape_coverage_rate": 1.0,
+    "shapes_with_targets": 2,
+    "shapes_without_targets": [],
+    "skipped_constraints": [],
+    "target_node_count": 2,
+    "unevaluable_shapes": [],
+    "violating_node_count": 0,
+    "violation_rate": 0.0,
+    "violation_result_count": 0
+  },
+  "shapes": {
+    "_:a198f5b3146c": {
+      "conforming_node_count": 2,
+      "deactivated": false,
+      "excess_value_node_count": 0,
+      "excess_value_rate": 0.0,
+      "invalid_value_node_count": 0,
+      "invalid_value_rate": 0.0,
+      "kind": "property",
+      "missing_property_node_count": 0,
+      "missing_property_rate": 0.0,
+      "nested": false,
+      "severity_distribution": {
+        "Info": 0,
+        "Violation": 0,
+        "Warning": 0
+      },
+      "status": "observed_valid",
+      "target_node_count": 2,
+      "violating_node_count": 0,
+      "violation_rate": 0.0,
+      "violation_result_count": 0
+    },
+    "https://example.test/Node": {
+      "conforming_node_count": 2,
+      "deactivated": false,
+      "excess_value_node_count": 0,
+      "excess_value_rate": 0.0,
+      "invalid_value_node_count": 0,
+      "invalid_value_rate": 0.0,
+      "kind": "node",
+      "missing_property_node_count": 0,
+      "missing_property_rate": 0.0,
+      "nested": false,
+      "severity_distribution": {
+        "Info": 0,
+        "Violation": 0,
+        "Warning": 0
+      },
+      "status": "observed_valid",
+      "target_node_count": 2,
+      "violating_node_count": 0,
+      "violation_rate": 0.0,
+      "violation_result_count": 0
+    }
+  },
+  "violations": [],
+  "violations_truncated": false
+}

@@ -1,0 +1,4 @@
+@prefix ex: <https://example.test/> .
+
+ex:a a ex:P ; ex:name "A" .
+ex:b a ex:P .

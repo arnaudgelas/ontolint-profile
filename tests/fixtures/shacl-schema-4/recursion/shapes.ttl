@@ -1,0 +1,5 @@
+@prefix ex: <https://example.test/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+
+ex:Node sh:targetClass ex:N ;
+    sh:property [ sh:path ex:next ; sh:node ex:Node ] .

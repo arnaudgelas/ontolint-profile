@@ -1,0 +1,5 @@
+@prefix ex: <https://example.test/> .
+
+ex:a a ex:O ; ex:line ex:l1 .
+ex:l1 ex:price 5 .
+ex:b a ex:O ; ex:line ex:l2 .
