@@ -159,6 +159,8 @@ _AS_WRITTEN: dict[str, Callable[[str], bool]] = {
     str(OWL.real): lambda _: False,
     str(OWL.rational): lambda text: _RATIONAL.fullmatch(text) is not None,
     str(RDF.PlainLiteral): _plain_literal,
+    # RDF 1.1 Concepts, section 5.2: any string. rdflib wants what a strict HTML parser takes without recovering.
+    str(RDF.HTML): lambda _: True,
 }
 
 # What rdflib's normalization writes although it is outside the lexical space: any zero duration becomes "P0D", also

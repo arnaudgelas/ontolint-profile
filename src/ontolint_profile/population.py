@@ -35,6 +35,7 @@ from .materialization import materialization_evidence
 from .reasoning import INPUT_INFERENCE, InputInference, Mode, inferred_type_counts, type_index, unresolved_imports
 from .shapes import properties_by_target_class
 from .stats import DEFAULT_DISTRIBUTION_LIMIT, percentile, summarize
+from .xsd import boolean_value
 
 _PROPERTY_TYPES = frozenset(
     {
@@ -187,8 +188,8 @@ def _ratio(numerator: int, denominator: int) -> float | None:
 def _deprecated(ontology: Graph, terms: set[URIRef]) -> set[URIRef]:
     flagged: set[URIRef] = set()
     for term in terms:
-        value = ontology.value(term, OWL.deprecated)
-        if isinstance(value, Literal) and value.toPython() is True:
+        values = [v for v in ontology.objects(term, OWL.deprecated) if isinstance(v, Literal)]
+        if any(v.toPython() is True or boolean_value(v) for v in values):
             flagged.add(term)
     return flagged
 

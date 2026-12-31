@@ -255,6 +255,13 @@ def is_ill_typed(lit: Literal, *, exact: bool) -> bool:
     return False
 
 
+def boolean_value(lit: Literal) -> bool | None:
+    """The value of a well-formed ``xsd:boolean``, else ``None``. rdflib reads ``" true "`` as false and ill-typed."""
+    if literal_datatype(lit) != _BOOLEAN or is_ill_typed(lit, exact=True):  # ``exact`` does not matter for a boolean
+        return None
+    return str(lit).strip(" \t\n\r") in ("true", "1")
+
+
 def _number_pattern(datatype: str, *, exact: bool) -> re.Pattern[str] | None:
     """The lexical space of a numeric datatype; ``None`` for any other."""
     if datatype in _FLOAT_TYPES:

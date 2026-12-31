@@ -115,7 +115,7 @@ from rdflib.term import BNode, Node
 from ._isolation import no_external_access
 from ._pyshacl_values import every_value_counts
 from ._quiet import quiet_loggers
-from .xsd import INT_BOUNDS, is_ill_typed
+from .xsd import INT_BOUNDS, boolean_value, is_ill_typed
 
 MAX_VIOLATIONS = 100
 # Asks for nothing beyond the triples as given, which is how a SPARQL engine without inference reads any graph.
@@ -1079,17 +1079,22 @@ def _to_int(digits: str) -> int:
 
 
 def _with_value(lit: Literal) -> Literal:
-    """For an integer literal rdflib has no value for: ``lit``, or, if it is valid, an equal term that has a value.
+    """For a literal rdflib misjudges: ``lit``, or, if it is valid, an equal term that says so and has the value.
 
-    rdflib converts with ``int()``, which refuses more than 4,300 digits, and then calls the literal ill-typed. pyshacl
-    reads that value and that flag, so it would report a valid literal.
+    rdflib converts an integer with ``int()``, which refuses more than 4,300 digits; it does not trim a boolean, and
+    reads ``" true "`` as false; and it parses HTML strictly. It then calls the literal ill-typed. pyshacl reads that
+    value and that flag, so it would report a valid literal and misread a flag of a shape.
     """
-    if is_ill_typed(lit, exact=True):  # ``exact`` does not matter for an integer
+    if is_ill_typed(lit, exact=True):  # ``exact`` does not matter for these datatypes
         return lit
-    text = str(lit).strip(" \t\n\r")
-    magnitude = _to_int(text.lstrip("+-").lstrip("0") or "0")
-    value = _Integer(-magnitude if text.startswith("-") else magnitude)
-    value.lexical = str(lit)
+    value: object = None  # what rdflib holds for HTML it did not parse
+    if str(lit.datatype) in INT_BOUNDS:
+        text = str(lit).strip(" \t\n\r")
+        magnitude = _to_int(text.lstrip("+-").lstrip("0") or "0")
+        value = _Integer(-magnitude if text.startswith("-") else magnitude)
+        value.lexical = str(lit)
+    elif lit.datatype == XSD.boolean:
+        value = boolean_value(lit)
     out = Literal(str(lit), datatype=lit.datatype, normalize=False)
     # rdflib has no public way to give a term a value or a flag.
     out._value = value  # pyright: ignore[reportPrivateUsage]
@@ -1097,13 +1102,24 @@ def _with_value(lit: Literal) -> Literal:
     return out
 
 
-def _with_values(g: Graph) -> Graph:
-    """A copy of ``g`` for pyshacl, with :func:`_with_value` applied to the integer literals that have no value."""
+# Datatypes of which rdflib calls some valid literals ill-typed, apart from the integers.
+_MISJUDGED = (XSD.boolean, RDF.HTML)
+
+
+def _is_doubtful(lit: Literal, *, integers: bool) -> bool:
+    if lit.datatype in _MISJUDGED:
+        return lit.ill_typed is True
+    return integers and lit.value is None and str(lit.datatype) in INT_BOUNDS
+
+
+def _with_values(g: Graph, *, integers: bool = True) -> Graph:
+    """A copy of ``g`` with :func:`_with_value` applied to the literals rdflib may misjudge."""
     out = Graph()
     done: dict[Literal, Literal] = {}  # equal integer terms have the same datatype and text
-    with _quiet_logging():  # rdflib logs each value it cannot convert
+    with _quiet_logging(), warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # rdflib logs or warns about each value it cannot convert
         for s, p, o in g:
-            if isinstance(o, Literal) and o.value is None and str(o.datatype) in INT_BOUNDS:
+            if isinstance(o, Literal) and _is_doubtful(o, integers=integers):
                 if o not in done:
                     done[o] = _with_value(o)
                 out.add((s, p, done[o]))
@@ -1301,6 +1317,7 @@ def properties_by_target_class(shapes: Graph) -> dict[URIRef, set[URIRef]]:
     What a property shape says about its values is not followed. Other target kinds name no class.
     """
     roots: defaultdict[URIRef, list[Node]] = defaultdict(list)
+    shapes = _with_values(shapes, integers=False)
     for shape in _find_shapes(shapes):
         classes = set(shapes.objects(shape, SH.targetClass))
         if any((shape, RDF.type, c) in shapes for c in (RDFS.Class, OWL.Class)):
@@ -1336,6 +1353,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
 
     label = _Labels(shapes)
     ont = ontology if ontology is not None else Graph()
+    shapes = _with_values(shapes, integers=False)  # sh:deactivated and other flags, for this module and for pyshacl
     states = {s: _deactivation(shapes, s) for s in shape_nodes}
     deactivated = {s for s, state in states.items() if state == "off"}
     excluded, broken = _not_run(shapes, states)
