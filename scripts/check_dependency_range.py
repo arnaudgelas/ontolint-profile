@@ -3,9 +3,9 @@
     python scripts/check_dependency_range.py lowest
     python scripts/check_dependency_range.py highest
 
-CI installs each end over the locked environment. Without this, a resolver that kept what was there would let the tests
-pass on the wrong versions. ``highest`` accepts any version in the range that is not older than the locked one: which
-one is newest is known only to the package index.
+CI installs each end over the locked environment. ``lowest`` is exact. ``highest`` accepts any version in the range that
+is not older than the locked one: which one is newest is known only to the package index. It catches an environment that
+was left at an older lower bound, not a resolver that missed a release newer than the lock.
 """
 
 from __future__ import annotations
