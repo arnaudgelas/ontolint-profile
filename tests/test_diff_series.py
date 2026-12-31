@@ -222,13 +222,21 @@ def test_term_history_basic_shape() -> None:
     history = regression_report(series())["term_history"]
     assert list(history) == sorted(history)
     assert set(history) == {"C", "p", "only0", "late"}
-    assert history["C"] == {"kind": "class", "first_seen_index": 0, "last_seen_index": 3, "observed_in": 3, "gaps": [2]}
+    assert history["C"] == {
+        "kind": "class",
+        "first_seen_index": 0,
+        "last_seen_index": 3,
+        "observed_in": 3,
+        "gaps": [2],
+        "excluded_in": [],
+    }
     assert history["p"] == {
         "kind": "property",
         "first_seen_index": 0,
         "last_seen_index": 3,
         "observed_in": 4,
         "gaps": [],
+        "excluded_in": [],
     }
     assert history["late"]["first_seen_index"] == 3
     assert history["late"]["gaps"] == []
@@ -241,7 +249,8 @@ def test_term_absent_from_profile_counts_as_gap_only_before_last_seen() -> None:
         "first_seen_index": 0,
         "last_seen_index": 0,
         "observed_in": 1,
-        "gaps": [],  # absence after last_seen is not a gap
+        "gaps": [],
+        "excluded_in": [],  # absence after last_seen is not a gap
     }
     profiles = [make(terms=[term("t")]), make(terms=[]), make(terms=[term("t")])]
     assert regression_report(profiles)["term_history"]["t"]["gaps"] == [1]
@@ -268,6 +277,7 @@ def test_single_profile_series() -> None:
         "last_seen_index": 0,
         "observed_in": 1,
         "gaps": [],
+        "excluded_in": [],
     }
     assert report["terms_became_unused"] == []
     assert report["terms_reappeared"] == []

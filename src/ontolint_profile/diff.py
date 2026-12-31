@@ -8,7 +8,7 @@ nothing here produces a score.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from statistics import median
 from typing import Any, TypeGuard
 
@@ -543,6 +543,18 @@ def detect_change_points(
     return found
 
 
+def _texts(value: object) -> tuple[str, ...]:
+    return tuple(v for v in value if isinstance(v, str)) if _is_list(value) else ()
+
+
+def _leaves_out(profile: Mapping[str, Any]) -> Callable[[TermKey], bool]:
+    """Whether the profile left a term out of its statistics. Read from the context: an excluded predicate that the
+    ontology does not declare has no record that could say so."""
+    predicates = frozenset(_texts(_ctx(profile).get("excluded_predicates")))
+    namespaces = _texts(_ctx(profile).get("excluded_namespaces"))
+    return lambda key: key[0] == "property" and (key[1] in predicates or key[1].startswith(namespaces))
+
+
 def _term_history(profiles: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     if any(
         "terms" not in p or not isinstance(p.get("terms"), Sequence) or not _inventory_complete(p) for p in profiles
@@ -567,21 +579,29 @@ def _term_history(profiles: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     kinds_of: dict[str, set[str]] = {}
     for kind, term in seen:
         kinds_of.setdefault(term, set()).add(kind)
+    left_out = [_leaves_out(p) for p in profiles]
     history: dict[str, Any] = {}
+    unused: list[str] = []
     for key in sorted(seen, key=lambda k: (k[1], k[0])):
         kind, term = key
         name = f"{term} [{kind}]" if len(kinds_of[term]) > 1 else term
         indices = seen[key]
+        excluded = [i for i, leaves_out in enumerate(left_out) if leaves_out(key)]
+        # A profile that left the term out says nothing about it: neither that it was there nor that it was not.
+        absent = [i for i in range(len(profiles)) if i not in indices and i not in excluded]
         history[name] = {
             "kind": kind,
             "first_seen_index": indices[0],
             "last_seen_index": indices[-1],
             "observed_in": len(indices),
-            "gaps": [i for i in range(indices[0], indices[-1]) if i not in indices],
+            "gaps": [i for i in absent if indices[0] < i < indices[-1]],
+            "excluded_in": excluded,
         }
+        if any(i > indices[-1] for i in absent):
+            unused.append(name)
     return {
         "term_history": history,
-        "terms_became_unused": [t for t, h in history.items() if h["last_seen_index"] < len(profiles) - 1],
+        "terms_became_unused": unused,
         "terms_reappeared": [t for t, h in history.items() if h["gaps"]],
     }
 
