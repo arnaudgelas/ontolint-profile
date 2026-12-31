@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import re
 import typing
 import warnings
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, overload
 
-from rdflib import RDF, Dataset, Graph
+from rdflib import RDF, Dataset, Graph, Literal, URIRef
 from rdflib.exceptions import ParserError
+from rdflib.plugins.parsers.ntriples import unquote
 from rdflib.util import guess_format
 
 from ._isolation import no_external_access
@@ -41,6 +43,8 @@ from .shapes import profile_shapes
 from .xsd import exact_lexical_forms
 
 _QUAD_FORMATS = frozenset({"trig", "nquads", "trix"})
+_LINE_FORMATS = frozenset({"nt", "nquads"})
+_MAX_LOCATED = 100
 # The adapter's declaration, in the vocabulary of the context: a store that answers with its inferred triples hands
 # over materialized data.
 _ADAPTER_INFERENCE: dict[str, InputInference] = {
@@ -125,10 +129,41 @@ def _read(path: Path, base: str | None) -> tuple[bytes, str, InputInfo]:
     return raw, rdf_format, info
 
 
+def _statements(graph: Graph) -> Iterator[tuple[object, ...]]:
+    """The triples, with the name of their graph for a dataset."""
+    yield from graph.quads() if isinstance(graph, Dataset) else graph
+
+
+def _refuse_swallowed_iris(graph: Graph, raw: bytes, rdf_format: str) -> None:
+    """Raise for an IRI without a scheme in N-Triples or N-Quads, where every IRI has to be absolute (#159).
+
+    rdflib's pattern for an IRI lets anything come before the first colon. ``<www.example.org> <http://e.test/g>`` is
+    then one IRI, and the graph name is gone. No IRI that was read right has a ``>`` there.
+    """
+    if rdf_format not in _LINE_FORMATS:
+        return
+    swallowed: set[str] = set()
+    for quad in _statements(graph):
+        for term in quad:
+            iri = term.datatype if isinstance(term, Literal) else term
+            if isinstance(iri, URIRef) and ">" in iri and ">" in iri.partition(":")[0]:
+                swallowed.add(str(iri))
+    if not swallowed:
+        return
+    some = sorted(swallowed)[:_MAX_LOCATED]
+    for number, line in enumerate(re.split(r"\r\n|\r|\n", raw.decode("utf-8")), start=1):
+        text = unquote(line)
+        for iri in some:
+            if f"<{iri}>" in text:
+                raise ValueError(f"line {number}: <{iri.partition('>')[0]}> is not an absolute IRI")
+    raise ValueError(f"<{some[0].partition('>')[0]}> is not an absolute IRI")
+
+
 def _load(path: Path, base: str | None = None) -> tuple[Graph, InputInfo]:
     raw, rdf_format, info = _read(path, base)
     with _parsing_file(info):
         graph = Graph().parse(data=raw, format=rdf_format, publicID=info.base_iri)
+        _refuse_swallowed_iris(graph, raw, rdf_format)
     return graph, info
 
 
@@ -140,10 +175,13 @@ def _load_data(path: Path, base: str | None = None) -> tuple[Graph, Dataset | No
     raw, rdf_format, info = _read(path, base)
     if rdf_format not in _QUAD_FORMATS:
         with _parsing_file(info):
-            return Graph().parse(data=raw, format=rdf_format, publicID=info.base_iri), None, info
+            graph = Graph().parse(data=raw, format=rdf_format, publicID=info.base_iri)
+            _refuse_swallowed_iris(graph, raw, rdf_format)
+            return graph, None, info
     dataset = Dataset()
     with _parsing_file(info):
         dataset.parse(data=raw, format=rdf_format, publicID=info.base_iri)
+        _refuse_swallowed_iris(dataset, raw, rdf_format)
     union = Graph()
     for named in dataset.graphs():
         for triple in named:
