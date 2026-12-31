@@ -76,6 +76,20 @@ def test_overlapping_direct_and_negated_causes_are_attributed_by_hand() -> None:
     assert (graph["target_node_count"], graph["violating_node_count"], graph["conforming_node_count"]) == (2, 1, 1)
 
 
+@pytest.mark.parametrize(
+    ("shapes", "expected"),
+    [
+        (f"{_JS} ; sh:minCout 1 .", {"deactivated": 1, "js": 1, "unknown_parameter": 1}),
+        # the shape is not run, so what it refers to is not followed
+        (f"sh:node ex:B . ex:B a sh:NodeShape ; {_JS} .", {"deactivated": 1}),
+    ],
+)
+def test_an_ill_formed_deactivated_hides_no_other_cause(shapes: str, expected: dict[str, int]) -> None:
+    graph = run(f'ex:S sh:targetClass ex:C ; sh:deactivated "false" ; {shapes}', "ex:a a ex:C .")
+    assert graph["unevaluated_by_construct"] == expected
+    assert graph["unevaluated_node_count"] == 1
+
+
 def test_a_failed_validation_counts_nothing_per_construct() -> None:
     assert run(f"ex:S sh:targetClass ex:C ; {_JS} ; sh:minCount 1 .")["unevaluated_by_construct"] is None
 
@@ -134,6 +148,27 @@ def test_a_wrong_verdict_on_a_suite_is_told_from_a_withheld_one(
     monkeypatch.setattr(sys, "argv", ["measure", "--w3c", str(tmp_path)])
     measure.main()
     assert capsys.readouterr().out.splitlines()[-1] == str({verdict: 1})
+
+
+def test_a_test_that_agrees_still_shows_its_nodes_without_a_verdict(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # ex:a lacks a type and fails; ex:b is without a verdict
+    (tmp_path / "case.ttl").write_text(
+        f"""{_PREFIXES}@prefix sht: <http://www.w3.org/ns/shacl-test#> .
+        @prefix mf: <http://www.w3.org/2001/sw/DataAccess/tests/test-manifest#> .
+        ex:a a ex:C . ex:b a ex:C, ex:D . ex:S sh:targetClass ex:C ; sh:class ex:D ; {_JS} .
+        <#t> a sht:Validate ; mf:action [ sht:dataGraph <> ; sht:shapesGraph <> ] ;
+          mf:result [ sh:conforms false ] .""",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "argv", ["measure", "--w3c", str(tmp_path)])
+    measure.main()
+    assert capsys.readouterr().out.splitlines() == [
+        "case.ttl: agrees, but 1 nodes without a verdict",
+        "nodes without a verdict: 1",
+        "{'agrees': 1}",
+    ]
 
 
 def test_a_row_says_what_the_rate_hides(

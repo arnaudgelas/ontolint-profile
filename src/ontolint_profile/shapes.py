@@ -815,11 +815,10 @@ def _unevaluated_by_construct(
     unchecked: set[Node],
     own: Mapping[Node, set[Node]],
     causes: Mapping[Node, set[str]],
-    broken: set[Node],
 ) -> dict[str, int]:
     """Nodes without a verdict per construct that withholds it. A node is counted under each of its constructs."""
     nodes: dict[str, set[Node]] = defaultdict(set)
-    for shape, constructs in (*causes.items(), *((s, {_component(SH.deactivated)}) for s in broken)):
+    for shape, constructs in causes.items():
         for construct in constructs:
             nodes[construct] |= own[shape] & unchecked
     return {construct: len(found) for construct, found in sorted(nodes.items()) if found}
@@ -1315,7 +1314,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
         s: {entry["construct"] for entry in _skipped(shapes, {s}, states, coverage, label)} - {_component(SH.target)}
         for s in coverage.partial
     }
-    causes = {s: found for s, found in coverage.causes(direct).items() if s in run}
+    causes = {s: found for s, found in coverage.causes(direct).items() if s in run | broken}
     skipped += [{"shape": label(s), "construct": "negated_unevaluated_shape"} for s in coverage.negating - excluded]
     custom = {s for s in shape_nodes - excluded for p in _UNEVALUABLE_TARGETS if (s, p, None) in shapes}
     # sh:targetClas, or sh:targetWhere of SHACL 1.2: which nodes it selects is as unknown
@@ -1341,9 +1340,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     graph_summary = {
         **_graph_summary(ordered, at_graph, checked, failed=error is not None),
         "unevaluated_node_count": None if error is not None else len(unchecked),
-        "unevaluated_by_construct": None
-        if error is not None
-        else _unevaluated_by_construct(unchecked, own, causes, broken),
+        "unevaluated_by_construct": None if error is not None else _unevaluated_by_construct(unchecked, own, causes),
         "skipped_constraints": sorted(skipped, key=lambda d: (d["shape"], d["construct"], d.get("parameter", ""))),
     }
 

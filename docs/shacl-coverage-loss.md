@@ -12,7 +12,8 @@ their verdict and passing ones lose it, so `violation_rate` rises with the loss,
   `unevaluated_node_count`)**. Nodes that only a custom `sh:target` selects are unknown and in neither.
 - `unevaluated_by_construct`: for each construct, how many of the unevaluated nodes it withholds the verdict of. These
   are overlapping sets, not a partition: a node withheld by two constructs is counted under both. Do not add them up,
-  and do not divide them by `target_node_count`.
+  and do not divide them by `target_node_count`. A shape with an ill-formed `sh:deactivated` is not run, so the
+  constructs of the shapes it refers to are not among its causes.
 - `shapes.graph.skipped_constraints`: which shapes use the construct. A shape that only depends on one of them is in
   `unevaluable_shapes`.
 - The rate over all targets lies between `violating` / (`target` + `unevaluated`) and (`violating` + `unevaluated`) /
@@ -34,15 +35,17 @@ Measured with `scripts/measure_shacl_coverage.py`, pyshacl 0.40.2 and rdflib 7.6
 | SHACL for SHACL (W3C) | the DCAT-AP shapes | 342 | 0 | | 0% | 0% |
 
 The QUDT shapes themselves could not be used: pyshacl rejects one of their lists, which is reported as
-`shapes.error`. Shapes made of SHACL Core lose nothing. **Brick loses most of its coverage to `sh:rule` alone:** 1,310
+`shapes.error`. The shapes above that use only SHACL Core and no recursion lose nothing. **Brick loses most of its coverage to `sh:rule` alone:** 1,310
 of its 2,461 shapes carry one. With the rules removed from the shapes graph, the same buildings give the same 14
 results on the same 6 nodes, all 272 nodes have a verdict, and the rate is 2.2%. A rule adds triples and checks none, so
 whether it should withhold a verdict on the triples as given is an open question.
 
-On the 121 validation tests of the W3C SHACL test suite no verdict is withheld, 111 agree and 7 fail where a
+On the 121 validation tests of the W3C SHACL test suite no node is without a verdict where validation succeeds, 111
+agree and 7 fail where a
 failure is expected. Three differ: `uniqueLang-002` (pyshacl reads `"1"^^xsd:boolean` as true, which gives a violation
 the suite does not expect), and two whose validation fails, `prefixes-001` (a prefix declared by an ontology that is
 reached through `owl:imports`) and `shapesGraph-001` (`$shapesGraph`). None reads as conforming by mistake.
+"Agree" compares whether the data conforms, not each result.
 
 ## How a construct spreads
 
