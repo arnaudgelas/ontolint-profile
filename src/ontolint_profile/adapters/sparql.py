@@ -6,12 +6,12 @@ LIMIT/OFFSET paging over a mutable store has no consistency guarantee, blank nod
 labels are not stable across pages, and the store's inference setting is only what the
 caller declares.
 
-``complete`` is claimed only when the fetch can show it. ``LIMIT`` and ``OFFSET`` count solutions, so each
-solution must be one triple (``DISTINCT``). A short page is not the end of the data, because a store may cap
-its results below the page size: paging goes on until a page is empty, and what was read is compared with the
-store's own count of distinct triples. Blank nodes must have arrived in one page, and without ``named_graph``
-the default graph must lack no triple of a named graph. A check the store does not answer leaves the fetch
-``unverified``.
+``complete`` is claimed only when the fetch can show it. ``LIMIT`` and ``OFFSET`` count solutions, so each solution must
+be one triple (``DISTINCT``), and the order must tell apart literals that differ only in spelling. A short page is not
+the end of the data, because a store may cap its results below the page size: paging goes on until a page is empty, and
+what was read is compared with the store's own count of distinct triples. Blank nodes must have arrived in one page, and
+without ``named_graph`` the default graph must lack no triple of a named graph. A check the store does not answer leaves
+the fetch ``unverified``.
 """
 
 from __future__ import annotations
@@ -41,7 +41,13 @@ from ._secrets import (
 )
 from .base import AdapterError, Completeness, Consistency, Inference, SnapshotDeclaration
 
-_ACCEPT = "text/turtle, application/n-triples;q=0.9"
+# N-Triples first: it quotes every literal, while Turtle may hold a bare 07 or +7, which rdflib reads as 7.
+_ACCEPT = "application/n-triples, text/turtle;q=0.9"
+_ACCEPT_TURTLE = "text/turtle"
+# Literals of equal value ("7", "07") compare equal, and a store may merge solutions that its order cannot tell apart.
+# An IRI has no language, and a blank node no text: that error only means "no key" while sorting, but not every engine
+# survives it, hence COALESCE.
+_ORDER = '?s ?p ?o COALESCE(STR(?o), "") COALESCE(LANG(?o), "") COALESCE(STR(DATATYPE(?o)), "")'
 _IRI_FORBIDDEN = re.compile(r'[\s<>"{}|\\^`]')
 _PROBE = URIRef("urn:ontolint-profile:probe")
 _RESULT = URIRef("urn:ontolint-profile:result")
@@ -155,11 +161,15 @@ class SparqlAdapter:
 
     def _query(self, size: int, offset: int) -> str:
         # A CONSTRUCT result is a set, but LIMIT and OFFSET count solutions: DISTINCT makes the two agree.
-        solutions = f"SELECT DISTINCT ?s ?p ?o WHERE {{ {self._pattern()} }} ORDER BY ?s ?p ?o"
+        solutions = f"SELECT DISTINCT ?s ?p ?o WHERE {{ {self._pattern()} }} ORDER BY {_ORDER}"
         return f"CONSTRUCT {{ ?s ?p ?o }} WHERE {{ {solutions} LIMIT {size} OFFSET {offset} }}"
 
-    def _request(self, query: str, what: str) -> Graph:
-        """POST a CONSTRUCT query and parse the response; ``what`` names the request in the error."""
+    def _request(self, query: str, what: str, accept: str = _ACCEPT) -> Graph:
+        """POST a CONSTRUCT query and parse the response; ``what`` names the request in the error.
+
+        N-Triples that cannot be read are asked for again in Turtle: rdflib takes an IRI without a scheme, or with a
+        space, only there.
+        """
         body = urlencode({"query": query}).encode()
         request = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
             self._url,
@@ -167,7 +177,7 @@ class SparqlAdapter:
             method="POST",
             headers={
                 **self._headers,
-                "Accept": _ACCEPT,
+                "Accept": accept,
                 "Content-Type": "application/x-www-form-urlencoded",
             },
         )
@@ -188,8 +198,11 @@ class SparqlAdapter:
                     result.parse(data=payload, format=fmt)
             except Exception as exc:  # noqa: BLE001 - as above
                 failure = describe_parse_failure(exc, fmt, content_type)
+                again = fmt == "nt" and accept != _ACCEPT_TURTLE
             else:
                 return result
+            if again:
+                return self._request(query, what, _ACCEPT_TURTLE)
         # Raised outside the handlers, so that the original, which may quote a secret, is not kept on the error.
         raise AdapterError(f"{self._endpoint}: {what} failed: {failure}")
 
@@ -315,7 +328,9 @@ class SparqlAdapter:
         elif held < total:
             read.warnings.append(
                 f"the endpoint counts {total} distinct triples but only {held} were read: paging ended before the "
-                "end of the data, or distinct triples were merged on reading"
+                "end of the data, or distinct triples were merged on the way. That happens to literals of equal "
+                "value that are spelled differently, such as 7 and 07, when the store merges them or sends them as "
+                "bare Turtle numerals; another page size does not help then"
             )
             return "partial"
         elif held > total:

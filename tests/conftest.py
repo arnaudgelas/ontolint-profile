@@ -4,12 +4,13 @@ import time
 import warnings
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs
 
 import pytest
-from rdflib import Dataset, Graph, Namespace, URIRef
+from rdflib import Dataset, Graph, Literal, Namespace, URIRef
 
 EX = Namespace("https://example.test/")
 
@@ -42,6 +43,10 @@ class FakeState:
         self.refuse: str | None = None  # answer HTTP 500, with this as a regex on the query
         self.answer_empty: str | None = None  # answer an empty result, likewise
         self.sleep_s: float = 0.0
+        self.merges_equal_values = False  # as RDF4J: solutions that compare equal under ORDER BY become one
+        self.bare_numerals = False  # as Fuseki: Turtle holds 07 and +7 as they are, which rdflib reads as 7
+        self.only_turtle = False  # whatever the client prefers
+        self.relative_iri = False  # one object is an IRI without a scheme, which N-Triples does not allow
         self.raw_body: bytes | None = None  # served as the one and only page, bypassing rdflib on the server side
         self.lock = threading.Lock()
 
@@ -60,7 +65,7 @@ class FakeState:
             assert result is not None
             return result
 
-    def respond(self, query: str, headers: dict[str, str]) -> tuple[int, str, bytes]:
+    def respond(self, query: str, headers: dict[str, str]) -> tuple[int, str, bytes]:  # noqa: C901, PLR0911
         """Status, content type and body of the answer to ``query``."""
         page = re.search(r"LIMIT (\d+) OFFSET (\d+)", query)
         with self.lock:
@@ -77,7 +82,7 @@ class FakeState:
         if self.answer_empty is not None and re.search(self.answer_empty, query):
             return 200, "text/turtle", b""
         if page is None:
-            return 200, "text/turtle", self.evaluate(query).serialize(format="turtle").encode()
+            return self.answer(self.evaluate(query), headers)
         limit, offset = int(page.group(1)), int(page.group(2))
         if self.raw_body is not None:
             return 200, "application/n-triples", self.raw_body if offset == 0 else b""
@@ -87,8 +92,42 @@ class FakeState:
             limit = min(limit, self.result_cap)
         if self.ignore_offset:
             offset = 0
+        if self.merges_equal_values:
+            return self.answer(self.merged(query.replace(page.group(0), ""), limit, offset), headers)
         query = query.replace(page.group(0), f"LIMIT {limit} OFFSET {offset}")
-        return 200, "text/turtle", self.evaluate(query).serialize(format="turtle").encode()
+        return self.answer(self.evaluate(query), headers)
+
+    def merged(self, query: str, limit: int, offset: int) -> Graph:
+        """A page of the rows left when those that ``ORDER BY`` finds equal are one row."""
+        order = query.partition("ORDER BY")[2]
+        # the parts of a literal that the order looks at beside its value
+        told_apart = [
+            part for part in ("STR", "LANG", "DATATYPE") if f"{part}(?o)" in order.replace("STR(DATATYPE", "(DATATYPE")
+        ]
+
+        def compared(term: Any) -> object:
+            if not isinstance(term, Literal):
+                return term
+            value: Any = str(term) if term.language or term.value is None else term.value
+            number = isinstance(value, int | Decimal) and not isinstance(value, bool)
+            parts = {"STR": str(term), "LANG": term.language, "DATATYPE": term.datatype}
+            return number, value, *(parts[part] for part in told_apart)
+
+        rows: dict[object, tuple[Any, Any, Any]] = {}
+        for s, p, o in self.evaluate(query):
+            rows.setdefault((s, p, compared(o)), (s, p, o))
+        return graph(*sorted(rows.values(), key=lambda t: [term.n3() for term in t])[offset : offset + limit])
+
+    def answer(self, result: Graph, headers: dict[str, str]) -> tuple[int, str, bytes]:
+        """``result`` in the format that comes first in the ``Accept`` header."""
+        if self.relative_iri and headers.get("accept", "").startswith("application/n-triples"):
+            return 200, "application/n-triples", result.serialize(format="nt").replace(EX.o00, "o00").encode()
+        if headers.get("accept", "").startswith("application/n-triples") and not self.only_turtle:
+            return 200, "application/n-triples", result.serialize(format="nt").encode()
+        if self.bare_numerals:
+            lines = result.serialize(format="nt")
+            return 200, "text/turtle", re.sub(r'"([+-]?\d+)"\^\^<[^>]*#integer>', r"\1", lines).encode()
+        return 200, "text/turtle", result.serialize(format="turtle").encode()
 
 
 class Fake:
