@@ -577,6 +577,7 @@ else the first by language tag.
   - The `message` of a SHACL result that pyshacl wrote itself. It lists the values of `sh:in`, `sh:hasValue`, `sh:class` and others in no fixed order, and it cuts the text of blank nodes that are linked in a cycle or nested more than about six levels deep. A message given by `sh:message` does not vary.
   - The `error` of a shapes graph with several faults: pyshacl names the one it meets first.
   - The numbers (`-2`, `-3`) of anonymous shapes with the same content that are part of a ring of blank nodes, in some cases.
+- A violation of an anonymous SHACL shape with a very long list is slow: about 1 second for 1,000 values and 7 for 3,000, because pyshacl copies the shape into its report (#249). A shape with an IRI does not have this cost.
 - Disjointness co-occurrence is a lower bound under `asserted`, because inferred types are not visible.
 - With unresolved imports every domain and range result is provisional: it covers only the constraints in the ontology provided.
 - The language-tag check is a shape check, and rdflib rejects malformed tags at parse time, so `language_tag_invalid_count` is rarely non-zero on parsed files.
