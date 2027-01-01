@@ -113,7 +113,7 @@ from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.term import BNode, Node
 
-from ._blank_labels import BlankLabels
+from ._blank_labels import BlankLabels, whole_surroundings
 from ._isolation import no_external_access
 from ._pyshacl_state import private_state
 from ._pyshacl_values import every_value_counts
@@ -245,24 +245,23 @@ def _blank_id(g: Graph, node: BNode) -> str:
     return "_:" + hashlib.sha1(_canon(g, node).encode(), usedforsecurity=False).hexdigest()[:12]
 
 
-# Far enough to tell apart most shapes with the same content by the shapes that refer to them.
-_SHAPE_STEPS = 16
-
-
 class _Labels:
     """Stable string ids for nodes: URI string, or ``_:`` + content hash for blank nodes.
 
     Nodes with the same content are numbered: ``-2``, ``-3``. Those in ``nodes`` come first, in an order that depends on
-    what surrounds them in the graph, such as the shape that refers to them, and not on the ids the parser made up.
+    what surrounds them in the graph at any distance, such as the shape that refers to them, and not on the ids the
+    parser made up.
     """
 
     def __init__(self, g: Graph, nodes: Iterable[Node] = ()) -> None:
         self._g = g
         self._cache: dict[Node, str] = {}
         self._used: Counter[str] = Counter()
-        surroundings = BlankLabels(g, steps=_SHAPE_STEPS)
-        for node in sorted((n for n in nodes if isinstance(n, BNode)), key=surroundings.look):
-            self(node)
+        blank = [node for node in nodes if isinstance(node, BNode)]
+        if blank:
+            surroundings = whole_surroundings(g)
+            for node in sorted(blank, key=lambda n: surroundings.get(n, "")):
+                self(node)
 
     def __call__(self, node: Node) -> str:
         if not isinstance(node, BNode):
@@ -1004,7 +1003,8 @@ def _read_results(report: Graph, label: _Labels, data_label: BlankLabels) -> lis
     # sh:ValidationResult, and counting those would count one finding twice.
     for res in sorted(set(report.objects(None, SH.result)), key=str):
         path = report.value(res, SH.resultPath)
-        msg = report.value(res, SH.resultMessage)
+        # a shape can have a message in each of several languages
+        messages = sorted(report.objects(res, SH.resultMessage), key=lambda m: (getattr(m, "language", None) or "", m))
         focus = report.value(res, SH.focusNode)
         source = report.value(res, SH.sourceShape)
         value = report.value(res, SH.value)
@@ -1019,8 +1019,8 @@ def _read_results(report: Graph, label: _Labels, data_label: BlankLabels) -> lis
             "_component": report.value(res, SH.sourceConstraintComponent),
             "_constraint": report.value(res, SH.sourceConstraint),
         }
-        if msg is not None:
-            row["message"] = str(msg)
+        if messages:
+            row["message"] = str(messages[0])
         # equal keys are copies of one finding, reached by different routes (or indistinguishable to a reader)
         row["_key"] = (source, focus, value if isinstance(value, BNode) else str(value), *_sort_key(row))
         results.append(row)

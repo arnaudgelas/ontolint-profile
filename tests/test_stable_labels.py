@@ -9,7 +9,8 @@ import pytest
 from rdflib import XSD, BNode, Graph, Literal, Namespace
 
 from ontolint_profile import ProfileOptions, profile_files
-from ontolint_profile._blank_labels import BlankLabels
+from ontolint_profile._blank_labels import BlankLabels, whole_surroundings
+from ontolint_profile.domain_range import evaluate_domain_range
 from ontolint_profile.identity import IdentityConfig, profile_identity
 from ontolint_profile.shapes import profile_shapes
 
@@ -159,3 +160,94 @@ def test_every_copy_of_a_path_has_one_label_and_every_finding_counts() -> None:
     result = profile_shapes(_ttl("ex:a ex:p [ ex:q [] , [] , [] ] ."), _ttl(shapes))
     assert result["graph"]["violation_result_count"] == 3
     assert len({v["path"] for v in result["violations"]}) == 1
+
+
+@pytest.mark.parametrize("depth", [3, 18, 40])
+def test_the_numbers_do_not_change_however_far_away_the_difference_is(depth: int) -> None:
+    # Two nests of property shapes with equal content: only the shapes at the top, ``depth`` steps up, differ.
+    data = "ex:a0 a ex:A . ex:b0 a ex:B . " + "".join(
+        f"ex:a{i} ex:p ex:a{i + 1} , ex:x{i} . ex:b{i} ex:p ex:b{i + 1} . " for i in range(depth + 1)
+    )
+    nest = "sh:property [ sh:path ex:p ; " * depth + "sh:minCount 1" + " ]" * depth
+    text = "".join(f"ex:{c}S a sh:NodeShape ; sh:targetClass ex:{c} ; {nest} . " for c in "AB")
+    first = profile_shapes(_ttl(data), _ttl(text))
+    assert len(first["shapes"]) == 2 + 2 * depth
+    for _ in range(10):
+        assert profile_shapes(_ttl(data), _ttl(text)) == first
+
+
+def _surroundings(text: str) -> list[str]:
+    graph = _ttl(text)
+    found = whole_surroundings(graph)
+    assert set(found) == {n for triple in graph for n in triple if isinstance(n, BNode)}
+    return sorted(found.values())
+
+
+@pytest.mark.parametrize(
+    ("text", "kinds"),
+    [
+        ("[] ex:p ex:a . [] ex:p ex:a .", 1),
+        ("[] ex:p ex:a . [] ex:p ex:b .", 2),
+        ("ex:a ex:p [] . ex:b ex:p [] .", 2),
+        ("ex:a ex:p ( 1 2 3 ) . ex:b ex:p ( 1 2 3 ) .", 6),  # the owner is known down to the last cell
+        # the parents have equal content, and differ in who else links to the child
+        ("_:a ex:p _:c . _:b ex:p _:d . _:e ex:q _:c .", 5),
+        ("_:a ex:p _:b . _:b ex:p _:c . _:c ex:p _:a .", 1),  # a ring: each node is like the others
+        ("_:a ex:p _:b . _:b ex:p _:c . _:c ex:p _:a ; ex:q 1 .", 3),  # until one is marked
+        (" . ".join(f"_:n{i} ex:p _:n{(i + 1) % 9}" for i in range(9)) + " . _:n0 ex:q 1 .", 9),
+        ("_:a ex:p _:b . _:b ex:p _:a . _:c ex:p _:d . _:d ex:p _:c . ex:a ex:q _:a .", 3),
+    ],
+)
+def test_nodes_are_told_apart_when_they_play_different_parts(text: str, kinds: int) -> None:
+    first = _surroundings(text)
+    assert len(set(first)) == kinds
+    assert all(_surroundings(text) == first for _ in range(5))
+
+
+def test_a_list_of_any_length_is_folded() -> None:
+    graph = _ttl(f"ex:a ex:p ( {' '.join(['1'] * 20_000)} ) .")
+    assert len(set(whole_surroundings(graph).values())) == 20_000
+
+
+def test_a_cut_list_of_samples_is_the_same_although_nodes_share_labels() -> None:
+    # 300 nodes, all with one label, and only 100 samples: which are shown does not show.
+    data = "ex:a ex:p " + " , ".join("[ ex:q " * 4 + f"[ ex:n {i} ]" + " ]" * 4 for i in range(300)) + " ."
+    first, *others = (
+        evaluate_domain_range(_ttl("ex:p rdfs:range xsd:integer ."), _ttl(data), {})["violations"] for _ in range(4)
+    )
+    assert len(first) == 100
+    assert len({v["object"] for v in first}) == 1
+    assert others == [first] * 3
+
+
+def test_blank_nodes_in_a_fingerprint_are_compared_by_id_and_shown_by_label() -> None:
+    config = IdentityConfig(fingerprint_properties=frozenset({str(EX.key)}))
+    shared = _ttl('ex:a ex:key _:x . ex:b ex:key _:x . _:x ex:n "1" .')
+    result = profile_identity(shared, config=config)["fingerprint_duplicates"]
+    (sample,) = result["samples"]
+    (node,) = shared.objects(EX.a, EX.key)
+    assert sample == {"fingerprint": [BlankLabels(shared)(node)], "entities": [str(EX.a), str(EX.b)]}
+    alike = _ttl("ex:a ex:key [] . ex:b ex:key [] .")
+    assert profile_identity(alike, config=config)["fingerprint_duplicates"]["group_count"] == 0
+
+
+def test_several_blank_nodes_in_a_fingerprint_are_listed_in_one_order() -> None:
+    config = IdentityConfig(fingerprint_properties=frozenset({str(EX.key)}))
+    # The parser numbers the nodes in the order of the text, and their ids sort in that order.
+    lines = [f'_:k{i} ex:n "{i}" . ex:a ex:key _:k{i} . ex:b ex:key _:k{i} . ' for i in range(6)]
+    first, other = (
+        profile_identity(_ttl("".join(text)), config=config)["fingerprint_duplicates"] for text in (lines, lines[::-1])
+    )
+    assert first["group_count"] == 1
+    assert other == first
+
+
+@pytest.mark.parametrize(
+    ("messages", "shown"),
+    [('"zwei"@de , "two"@en , "deux"@fr , "due"@it', "zwei"), ('"zwei"@de , "plain" , "deux"@fr', "plain")],
+)
+def test_the_message_shown_is_the_one_without_a_language_or_the_first_by_tag(messages: str, shown: str) -> None:
+    constraint = f"[ sh:path ex:n ; sh:minCount 1 ; sh:message {messages} ]"
+    shapes = f"ex:S a sh:NodeShape ; sh:targetNode ex:a ; sh:property {constraint} ."
+    (violation,) = profile_shapes(_ttl("ex:a a ex:A ."), _ttl(shapes))["violations"]
+    assert violation["message"] == shown
