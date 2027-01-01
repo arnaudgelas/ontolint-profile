@@ -200,12 +200,27 @@ Invalid lexical forms are judged on the text the author wrote, which only holds 
 
 | Entry point | Lexical forms |
 |---|---|
-| `profile_files`, `profile_files_as_profile`, the `population` command (`--data`, `--ontology`, `--shapes`) | Exact: parsed with the text kept. Lower-case `inf`/`nan` on `xsd:float`/`xsd:double` are invalid. |
+| `profile_files`, `profile_files_as_profile`, the `population` command (`--data`, `--ontology`, `--shapes`) | Exact: parsed with the text kept, [except in three cases](#what-the-parsers-still-change). Lower-case `inf`/`nan` on `xsd:float`/`xsd:double` are invalid. |
 | `profile_snapshot` with the bundled SPARQL adapter (`--sparql`) | Exact, as above, for the text the store sends. Some stores rewrite or merge numbers of equal value (`7`, `07`); the read is then `partial`. |
 | `profile_snapshot` with another adapter | Exact only if the adapter sets `exact_lexical_forms = True`; otherwise as below. |
 | `profile_population`, `profile_named_graphs` on a graph you parsed | Not exact: the original text may be gone, so `inf`/`nan` (what rdflib writes for `INF`, `NaN`, `1e400`) are accepted. Pass `exact_lexical_forms=True` only for a graph parsed inside `ontolint_profile.xsd.exact_lexical_forms()`. |
 
 The switch behind this, `rdflib.NORMALIZE_LITERALS`, is process-global: this package serializes its own parses and SHACL validations, so profiles that run in several threads do not change each other, but a file is not parsed while another thread validates shapes. A host thread building literals during a parse sees them un-normalized. And because `"01"^^xsd:integer` and `"1"^^xsd:integer` are different literals, a file that spells one value several ways has more triples than it would have under rdflib's defaults.
+
+#### What the parsers still change
+
+In three cases rdflib changes the text of a literal before this package can see it, also in an exact parse. Nothing in
+the profile shows it.
+
+| In the file | What is read | Affects |
+|---|---|---|
+| Turtle, TriG: an unquoted number with a plus sign or leading zeros (`07`, `+7`, `01.5`), or without a digit before the point (`.5`) | The number without them (`7`, `7`, `1.5`, `0.5`). `07 , +7 , 7` is one triple, not three. | Triple and literal counts, lengths. Trailing zeros (`1.00`) and exponents (`1e3`) are kept. |
+| Turtle, TriG: a line break written as CRLF or CR inside a `"""` or `'''` literal | LF | Literal lengths, and samples that hold the text. |
+| Any format: an `xsd:token` that begins or ends with a no-break space (U+00A0), an ideographic space (U+3000) or another space that XML does not count as white space | The text without it, although it is part of the value. | Lengths, and the verdict against a range such as `xsd:NCName`, which allows no such character. |
+
+Where the exact text matters, write the number in quotes with its datatype (`"07"^^xsd:integer`) and the line break as
+`\r\n`, or use N-Triples or N-Quads, which have only these forms. For the `xsd:token` case, only another datatype
+helps. Two serializations of the same data can therefore have slightly different profiles.
 
 #### Long integers and input limits
 
