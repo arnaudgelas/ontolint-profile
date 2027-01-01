@@ -332,7 +332,12 @@ def profile_snapshot(
         )
     ontology = _load(ontology_path, options.ontology_base_iri)
     graph, declaration = adapter.fetch()
-    info = InputInfo(identifier=declaration.endpoint, digest=None, format=declaration.adapter)
+    info = InputInfo(
+        identifier=declaration.endpoint,
+        digest=None,
+        format=declaration.adapter,
+        base_iri=getattr(adapter, "placeholder_base", None),
+    )
     context = _context(
         ontology[1],
         info,
@@ -383,6 +388,9 @@ def _relative_iri_lines(profile: PopulationProfile) -> list[str]:
     count = profile.graph.get("relative_iri_count")
     if not count:
         return []
+    if profile.context.get("snapshot") is not None:  # --base-iri is for files
+        base = profile.context["dataset"]["base_iri"]
+        return [f"relative IRIs: {count} (sent by the store without a scheme; resolved against {base})"]
     return [f"relative IRIs: {count} (resolved against {PLACEHOLDER_BASE}; pass --base-iri to resolve them for real)"]
 
 

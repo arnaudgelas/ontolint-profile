@@ -64,6 +64,9 @@ class SnapshotAdapter(Protocol):
     :func:`ontolint_profile.xsd.exact_lexical_forms`, so the literals still hold the text the store sent and are judged
     on it (lower-case ``inf``/``nan`` on ``xsd:float`` are then invalid). Nothing detects whether that is true. Without
     it the graph is read as one the caller parsed. The reading used is recorded in ``context.lexical_validation``.
+
+    Optional: a class attribute ``placeholder_base`` names the base IRI the adapter resolved relative IRIs against. IRIs
+    that start with it are then counted in ``graph.relative_iri_count``, which is ``None`` (unknown) without it.
     """
 
     def fetch(self) -> tuple[Graph, SnapshotDeclaration]: ...

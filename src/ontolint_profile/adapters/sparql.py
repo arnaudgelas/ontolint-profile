@@ -29,6 +29,7 @@ from urllib.parse import quote, urlencode
 
 from rdflib import BNode, Graph, URIRef
 
+from ontolint_profile.population import PLACEHOLDER_BASE
 from ontolint_profile.xsd import exact_lexical_forms
 
 from ._secrets import (
@@ -111,9 +112,12 @@ class SparqlAdapter:
     Every page is parsed inside ``xsd.exact_lexical_forms``, so the literals keep the text the store
     sent and ``profile_snapshot`` judges them on it. ``exact_lexical_forms`` says so; an adapter of your own sets it the
     same way, only if it parses like this, and otherwise its graph is read as one the caller parsed.
+
+    An IRI the store sends without a scheme is resolved against ``placeholder_base``, as in a file.
     """
 
     exact_lexical_forms = True
+    placeholder_base = PLACEHOLDER_BASE
 
     def __init__(  # noqa: PLR0913
         self,
@@ -195,7 +199,7 @@ class SparqlAdapter:
             fmt = "nt" if "n-triples" in content_type else "turtle"
             try:
                 with exact_lexical_forms(), quiet_response_parsing():
-                    result.parse(data=payload, format=fmt)
+                    result.parse(data=payload, format=fmt, publicID=self.placeholder_base)
             except Exception as exc:  # noqa: BLE001 - as above
                 failure = describe_parse_failure(exc, fmt, content_type)
                 again = fmt == "nt" and accept != _ACCEPT_TURTLE
