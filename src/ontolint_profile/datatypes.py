@@ -33,9 +33,7 @@ _INT_RE = re.compile(r"^[+-]?[0-9]+$")
 _TZ_TYPES = frozenset(XSD_NS + n for n in ("dateTime", "dateTimeStamp", "time"))
 _TIME = r"(?:(?P<h>[0-9]{2}):(?P<mi>[0-9]{2}):(?P<s>[0-9]{2})(?:\.[0-9]+)?)"
 _TZ = r"(?P<tz>Z|[+-][0-9]{2}:[0-9]{2})?"
-_DATETIME_RE = re.compile(r"^-?[0-9]{4,}-(?P<mo>[0-9]{2})-(?P<d>[0-9]{2})T" + _TIME + _TZ + "$")
-_TIME_RE = re.compile("^" + _TIME + _TZ + "$")
-_MAX_MINUTE, _MAX_HOUR, _MAX_MONTH, _MAX_DAY, _MAX_TZ_HOUR = 59, 24, 12, 31, 14
+_ZONE = re.compile(r"(Z|[+-][0-9]{2}:[0-9]{2})\Z")  # a date has no colon, so it cannot be taken for a zone
 _MIN_COLLISION_FORMS = 2
 _WS = re.compile(r"\s+")
 
@@ -72,24 +70,10 @@ def _numeric_range(items: list[tuple[str, str, Literal]]) -> dict[str, Any]:
 
 
 def _timezone_state(lit: Literal) -> bool | None:
-    """True/False = well-formed with/without timezone; None = not evaluated."""
-    dt = _datatype(lit)
-    if dt not in _TZ_TYPES or lit.language:
+    """Whether a valid literal of a type in ``_TZ_TYPES`` has a timezone; ``None`` for any other literal."""
+    if _datatype(lit) not in _TZ_TYPES or is_ill_typed(lit, exact=True):  # ``exact`` does not matter here
         return None
-    text = _WS.sub(" ", str(lit).strip())
-    m = (_TIME_RE if dt.endswith("#time") else _DATETIME_RE).match(text)
-    if m is None:
-        return None
-    parts = m.groupdict()
-    h, mi, sec = int(parts["h"]), int(parts["mi"]), int(parts["s"])
-    if mi > _MAX_MINUTE or sec > _MAX_MINUTE or h > _MAX_HOUR or (h == _MAX_HOUR and (mi or sec)):
-        return None
-    if "mo" in parts and not (1 <= int(parts["mo"]) <= _MAX_MONTH and 1 <= int(parts["d"]) <= _MAX_DAY):
-        return None
-    tz = parts["tz"]
-    if tz is not None and tz != "Z" and (int(tz[1:3]) > _MAX_TZ_HOUR or int(tz[4:6]) > _MAX_MINUTE):
-        return None
-    return tz is not None
+    return _ZONE.search(str(lit).rstrip(" \t\n\r")) is not None
 
 
 def _timezone_consistency(items: list[tuple[str, str, Literal]]) -> dict[str, Any]:
@@ -243,8 +227,8 @@ def profile_literals(
     ``language_coverage_rate`` = tagged / string-like (denominator reported).
 
     Additive metrics: ``numeric_range`` (XSD integer-family value-space violations, lexical
-    form checked here, not via rdflib), ``timezone_consistency`` (lexical, dateTime /
-    dateTimeStamp / time), ``normalization_collisions`` (per property and language tag) and,
+    form checked here, not via rdflib), ``timezone_consistency`` (valid dateTime /
+    dateTimeStamp / time literals), ``normalization_collisions`` (per property and language tag) and,
     when ``ontology`` is given, ``declared_range_conformance`` for properties whose single
     ``rdfs:range`` is an XSD datatype (``None`` otherwise). Each literal of such a property is
     exactly one of: ``conforming`` (its datatype is the declared one or derived from it, and its
