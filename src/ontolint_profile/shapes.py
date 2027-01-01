@@ -114,9 +114,10 @@ from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.term import BNode, Node
 
 from ._isolation import no_external_access
+from ._pyshacl_state import private_state
 from ._pyshacl_values import every_value_counts
 from ._quiet import quiet_loggers
-from .xsd import INT_BOUNDS, boolean_value, is_ill_typed
+from .xsd import INT_BOUNDS, PROCESS_STATE_LOCK, boolean_value, is_ill_typed
 
 MAX_VIOLATIONS = 100
 # Asks for nothing beyond the triples as given, which is how a SPARQL engine without inference reads any graph.
@@ -673,7 +674,7 @@ def _runs(shapes: Graph, holder: Node, query: str, *, property_shape: bool) -> b
         helper.collect_prefixes()
         if property_shape:  # pyshacl writes the path into the text; any IRI parses the same
             query = helper.bind_path_regex.sub(r"\g<1><urn:path>", query)
-        with _quiet_logging(), warnings.catch_warnings():
+        with PROCESS_STATE_LOCK, _quiet_logging(), warnings.catch_warnings():
             warnings.simplefilter("ignore")
             text = helper.apply_prefixes(query)  # pyright: ignore[reportUnknownMemberType]  # untyped
             called = _called_functions(text, dict(Graph().namespaces()))
@@ -1217,7 +1218,7 @@ def _with_values(g: Graph, *, integers: bool = True) -> Graph:
     """A copy of ``g`` with :func:`_with_value` applied to the literals rdflib may misjudge."""
     out = Graph()
     done: dict[Literal, Literal] = {}  # equal integer terms have the same datatype and text
-    with _quiet_logging(), warnings.catch_warnings():
+    with PROCESS_STATE_LOCK, _quiet_logging(), warnings.catch_warnings():
         warnings.simplefilter("ignore")  # rdflib logs or warns about each value it cannot convert
         for s, p, o in g:
             if isinstance(o, Literal) and _is_doubtful(o, integers=integers):
@@ -1231,7 +1232,7 @@ def _with_values(g: Graph, *, integers: bool = True) -> Graph:
 
 def _run_pyshacl(data: Graph, shapes: Graph) -> tuple[Graph | None, str | None]:
     try:
-        with _quiet_logging(), no_external_access(), every_value_counts(), warnings.catch_warnings():
+        with private_state(), _quiet_logging(), no_external_access(), every_value_counts(), warnings.catch_warnings():
             # recursion is reported as not_evaluable; the caller's warning filters must not decide the result
             warnings.simplefilter("ignore", ShapeRecursionWarning)
             report = validate(

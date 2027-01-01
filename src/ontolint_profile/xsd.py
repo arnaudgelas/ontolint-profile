@@ -145,10 +145,22 @@ _FLOAT_LEXICAL_NORMALIZED = re.compile(rf"(?:{_FLOAT_NUMBER}|[+-]?(?:INF|inf)|Na
 _FLOAT_TYPES = frozenset({XSD_NS + "float", XSD_NS + "double"})
 _BOOLEAN = XSD_NS + "boolean"
 _BOOLEAN_LEXICAL = frozenset({"true", "false", "0", "1"})
-# ``rdflib.NORMALIZE_LITERALS`` is process-global and read each time a Literal is built, so it is switched under a lock
-# and restored on exit. The lock serializes this package's own parses; it cannot stop other threads of the host program
-# from building literals un-normalized while a parse is running (see :func:`exact_lexical_forms`).
-_NORMALIZE_LOCK = threading.RLock()
+# Held by whatever in this package changes state of the whole process or depends on it: ``rdflib.NORMALIZE_LITERALS``,
+# which is read each time a Literal is built, the warning filters, and what pyshacl changes (``_pyshacl_state``). Each
+# restores what it found. The lock cannot stop other threads of the host program from building literals meanwhile.
+PROCESS_STATE_LOCK = threading.RLock()
+
+
+@contextmanager
+def normalized_literals(normalize: bool) -> Generator[None]:  # noqa: FBT001 - the value of the switch
+    """Hold :data:`PROCESS_STATE_LOCK` with ``rdflib.NORMALIZE_LITERALS`` set to ``normalize``, and restore it."""
+    with PROCESS_STATE_LOCK:
+        previous = rdflib.NORMALIZE_LITERALS
+        rdflib.NORMALIZE_LITERALS = normalize
+        try:
+            yield
+        finally:
+            rdflib.NORMALIZE_LITERALS = previous
 
 
 @contextmanager
@@ -161,18 +173,13 @@ def exact_lexical_forms() -> Generator[None]:
     this block rdflib keeps the original. Two consequences, both closer to RDF: ``"01"^^xsd:integer`` and
     ``"1"^^xsd:integer`` are two different terms (so two triples), and a literal is judged on the text that was written.
 
-    The switch is process-global (``rdflib.NORMALIZE_LITERALS``). Parses done through this package are serialized by a
-    lock and the previous value is always restored, but code in other threads that builds literals during a parse
-    sees the un-normalized mode. Graphs the caller parsed themselves are already normalized: pass them to the profiler
-    knowing that those forms cannot be seen.
+    The switch is process-global (``rdflib.NORMALIZE_LITERALS``). Parses and SHACL validations done through this package
+    are serialized by a lock and the previous value is always restored, but code in other threads that builds literals
+    during a parse sees the un-normalized mode. Graphs the caller parsed themselves are already normalized: pass them to
+    the profiler knowing that those forms cannot be seen.
     """
-    with _NORMALIZE_LOCK:
-        previous = rdflib.NORMALIZE_LITERALS
-        rdflib.NORMALIZE_LITERALS = False
-        try:
-            yield
-        finally:
-            rdflib.NORMALIZE_LITERALS = previous
+    with normalized_literals(False):  # noqa: FBT003
+        yield
 
 
 def literal_datatype(lit: Literal) -> str:
