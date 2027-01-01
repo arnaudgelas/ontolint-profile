@@ -507,7 +507,7 @@ Snapshot description and semantic profiling, as in the phase list above. `contex
 
 ### Relative IRIs
 
-Every input is parsed against an explicit base. rdflib would otherwise resolve a relative Turtle IRI against the current directory as a `file://` URI (so the profile depended on where the tool was run, and local paths leaked into the report) and leave a relative RDF/XML reference as it is. With no `--base-iri`, a fixed placeholder on the reserved `.invalid` host is used, `graph.relative_iri_count` counts the affected IRIs, and the text report says what to do. The count is `null` once a base is supplied, because the IRIs were resolved before they could be counted.
+Every input is parsed against an explicit base. rdflib would otherwise resolve a relative Turtle IRI against the current directory as a `file://` URI (so the profile depended on where the tool was run, and local paths leaked into the report) and leave a relative RDF/XML reference as it is. With no `--base-iri`, a fixed placeholder on the reserved `.invalid` host is used, `graph.relative_iri_count` counts the affected IRIs, and the text report says what to do. The responses of a store (`--sparql`) are always read with that placeholder: a store should not hold IRIs without a scheme, but some do. The count is `null` once a base is supplied, because the IRIs were resolved before they could be counted.
 
 ### Semantic choices
 

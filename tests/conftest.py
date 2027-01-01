@@ -120,8 +120,9 @@ class FakeState:
 
     def answer(self, result: Graph, headers: dict[str, str]) -> tuple[int, str, bytes]:
         """``result`` in the format that comes first in the ``Accept`` header."""
-        if self.relative_iri and headers.get("accept", "").startswith("application/n-triples"):
-            return 200, "application/n-triples", result.serialize(format="nt").replace(EX.o00, "o00").encode()
+        if self.relative_iri:
+            form = "application/n-triples" if "n-triples" in headers.get("accept", "") else "text/turtle"
+            return 200, form, result.serialize(format="nt").replace(EX.o00, "o00").encode()
         if headers.get("accept", "").startswith("application/n-triples") and not self.only_turtle:
             return 200, "application/n-triples", result.serialize(format="nt").encode()
         if self.bare_numerals:
