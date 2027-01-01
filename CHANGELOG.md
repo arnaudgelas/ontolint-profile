@@ -9,6 +9,54 @@ output schema; the schema version is recorded in every profile as `context.schem
 
 Pending entries are in [`.changelog.d/`](.changelog.d/). Do not add them here.
 
+## [0.4.2] - 2027-01-01
+
+### Fixed
+
+- **An `xsd:boolean` with whitespace around it means what it says everywhere** (#89). `" true "` is a valid form, but
+  rdflib reads it as false and calls it ill-typed. So a term with that value of `owl:deprecated` was reported as not
+  deprecated, a shape with that value of `sh:deactivated` was still evaluated, and `sh:datatype xsd:boolean` was
+  violated. The same now holds for `sh:closed`, `sh:uniqueLang` and the other flags of a shape. **Numbers move** for
+  input with such literals. rdflib's warning about them no longer appears on stderr.
+- **`regression` no longer takes an excluded property for one that is gone** (#94). A profile made with
+  `--exclude-predicate` or `--exclude-namespace` says nothing about the properties it left out. They were listed in
+  `terms_became_unused`, or in `gaps` and `terms_reappeared`, as if the data had lost them. Those lists now use only the
+  profiles that looked for the property, and `term_history` names the others in the new key `excluded_in`.
+- **An IRI without a scheme in N-Quads no longer swallows what follows it** (#159). The line
+  `<http://e.test/s> <http://e.test/p> <www.example.org> <http://e.test/g> .` gave the object
+  `www.example.org> <http://e.test/g` and lost the graph. This is now an error with exit code 2 that names the file, the
+  line and the IRI, as it already was in a line without a graph name. **A file that was accepted can be refused:**
+  N-Quads and N-Triples allow absolute IRIs only, so correct the IRI or remove the line. TriG and Turtle still resolve
+  it.
+- **An `rdf:HTML` literal is never an invalid lexical form** (#162): RDF 1.1 allows any string. rdflib called those
+  invalid that a strict HTML parser rejects, such as `a & b (<) c`. **Numbers move** for data with HTML:
+  `invalid_lexical_form_count`, `ill_formed` in `declared_range_conformance`, `rdfs:range` violations, and results of
+  `sh:datatype rdf:HTML`.
+- **A shape or custom component typed through a subclass is recognized, however many `rdfs:subClassOf` steps lie
+  between** (#184, #219). This covers implicit class targets (`rdfs:Class`, `owl:Class`), `sh:NodeShape`,
+  `sh:PropertyShape` and `sh:ConstraintComponent`, read in the shapes graph. A component two steps down was ignored, so
+  data passed that should fail; a class one step down read `not_observed` although it had violations. **Numbers move**
+  for such shapes graphs: more targets, and violations that were missed.
+- **The parameters that a constraint component or SHACL function declares are no longer counted as shapes** (#185).
+  `sh:parameter` values and the anonymous shapes in them were in `shape_count`, `property_shape_count` and
+  `shapes_without_targets`, and lowered `shape_coverage_rate`. **These numbers move** for shapes graphs with custom
+  components. A value that has a target, or that another shape uses, stays a shape.
+- **A `--source-map` entry that names no graph of the data is reported** (#188). It was ignored, so a misspelled graph
+  name left its graph `unattributed` without a word. The command now warns on stderr, with some of the graph names it
+  found, and also when the input has no named graphs at all. The report lists such entries in the new key
+  `provenance.unmatched_source_map_graphs`. The exit code stays 0, because one map may serve files that do not all have
+  every graph.
+- **A query that uses `$shapesGraph` no longer fails the whole SHACL validation** (#192). pyshacl does not support the
+  variable, and one such query left every shape without a verdict. Now only the shapes that use it are `not_evaluable`,
+  listed in `skipped_constraints` as `sparql_shapes_graph`, a new value; everything else is evaluated. A query
+  with the variable after a comma or an operator was run without a value for it, and could pass by mistake; that is
+  `not_evaluable` as well.
+- **`--sparql` keeps literals of equal value that are spelled differently, such as `7` and `07`** (#211). RDF4J merges
+  them when the order of a page cannot tell them apart, and Fuseki sends them as bare Turtle numerals, which rdflib
+  reads as one. Such a read was `partial`, whatever the page size. Pages are now also ordered by spelling, language and
+  datatype, and N-Triples is asked for before Turtle. **Numbers move** for stores that hold such literals. If triples
+  are still lost, the warning names this cause.
+
 ## [0.4.1] - 2026-12-31
 
 ### Added
@@ -399,6 +447,7 @@ First release.
 - Disjointness co-occurrence is a lower bound without reasoning.
 - Entity churn, update and deletion rates and freshness are reported as `not_evaluable`.
 
+[0.4.2]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.4.2
 [0.4.1]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.4.1
 [0.4.0]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.4.0
 [0.3.0]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.3.0
