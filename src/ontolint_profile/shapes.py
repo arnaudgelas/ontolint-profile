@@ -1274,6 +1274,7 @@ def _empty_graph_summary() -> dict[str, Any]:
         "excess_value_count": 0,
         **_bucket_stats([], set(), evaluated=False),
         "shapes_without_targets": [],
+        "shapes_with_unknown_targets": [],
         "nested_shapes": [],
         "excluded_shapes": [],
         "unevaluable_shapes": [],
@@ -1350,7 +1351,12 @@ def _shape_entry(  # noqa: PLR0913
 
 
 def _graph_summary(
-    entries: dict[str, dict[str, Any]], results: list[dict[str, Any]], targets: set[Node], *, failed: bool
+    entries: dict[str, dict[str, Any]],
+    results: list[dict[str, Any]],
+    targets: set[Node],
+    *,
+    unknown_targets: set[str],
+    failed: bool,
 ) -> dict[str, Any]:
     """Graph-level numbers. Shape counts leave nested and excluded shapes out; result and node counts are apart."""
     own = {k: e for k, e in entries.items() if not e["nested"] and e["status"] != "excluded_by_scope"}
@@ -1374,7 +1380,10 @@ def _graph_summary(
         "missing_property_count": None if failed else sum(n for c, n in comp.items() if c in _MISSING),
         "invalid_value_count": None if failed else sum(n for c, n in comp.items() if c in _INVALID),
         "excess_value_count": None if failed else sum(n for c, n in comp.items() if c in _EXCESS),
-        "shapes_without_targets": sorted(k for k, e in own.items() if e["target_node_count"] == 0),
+        "shapes_without_targets": sorted(
+            k for k, e in own.items() if e["target_node_count"] == 0 and k not in unknown_targets
+        ),
+        "shapes_with_unknown_targets": sorted(unknown_targets & own.keys()),
         "nested_shapes": sorted(k for k, e in entries.items() if e["nested"]),
         "excluded_shapes": sorted(k for k, e in entries.items() if e["status"] == "excluded_by_scope"),
         "unevaluable_shapes": sorted(k for k, e in entries.items() if e["status"] == "not_evaluable"),
@@ -1515,7 +1524,13 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     }
     ordered = dict(sorted(entries.items()))
     graph_summary = {
-        **_graph_summary(ordered, at_graph, checked, failed=error is not None),
+        **_graph_summary(
+            ordered,
+            at_graph,
+            checked,
+            unknown_targets={label(s) for s in custom | _handed_on(shapes, custom, run)},
+            failed=error is not None,
+        ),
         "unevaluated_node_count": None if error is not None else len(unchecked),
         "unevaluated_by_construct": None if error is not None else _unevaluated_by_construct(unchecked, own, causes),
         "skipped_constraints": sorted(skipped, key=lambda d: (d["shape"], d["construct"], d.get("parameter", ""))),
