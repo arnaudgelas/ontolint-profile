@@ -342,10 +342,13 @@ def _fingerprint_duplicates(triples: Triples, cfg: IdentityConfig, limit: int, l
         return _not_evaluable("no fingerprint_properties configured")
     props = sorted(cfg.fingerprint_properties)
     vals: dict[Any, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    blank: dict[str, str] = {}  # compared by id, like any two nodes, and shown by label
     for s, p, o in triples:
         if str(p) in cfg.fingerprint_properties and _is_res(s):
             entity = vals[s]  # entity exists even if no usable value follows
             text = _fp(str(o))
+            if isinstance(o, BNode):
+                blank[text] = labels(o)
             if text:
                 entity[str(p)].add(text)
     buckets: dict[tuple[tuple[str, ...], ...], list[Any]] = defaultdict(list)
@@ -356,7 +359,9 @@ def _fingerprint_duplicates(triples: Triples, cfg: IdentityConfig, limit: int, l
         else:
             buckets[tuple(tuple(sorted(by_prop[p])) for p in props)].append(ent)
     groups = sorted(
-        ([v for part in key for v in part], sorted(map(labels, ents))) for key, ents in buckets.items() if len(ents) > 1
+        ([v for part in key for v in sorted(blank.get(v, v) for v in part)], sorted(map(labels, ents)))
+        for key, ents in buckets.items()
+        if len(ents) > 1
     )
     counts: dict[str, Any] = {
         "group_count": len(groups),
