@@ -16,6 +16,7 @@ from typing import Any
 from rdflib import RDF, RDFS, Graph, Literal, URIRef
 from rdflib.term import Node
 
+from ._blank_labels import BlankLabels
 from ._lexical import has_no_lexical_rule, is_checked
 from .stats import summarize
 from .xsd import INT_BOUNDS, LANG_STRING, XSD_NS, XSD_STRING, derives_from, is_ill_typed, literal_datatype
@@ -37,6 +38,9 @@ _ZONE = re.compile(r"(Z|[+-][0-9]{2}:[0-9]{2})\Z")  # a date has no colon, so it
 _MIN_COLLISION_FORMS = 2
 _WS = re.compile(r"\s+")
 
+# Subject, property, literal.
+_Items = list[tuple[Node, str, Literal]]
+
 
 def _rate(numerator: int, denominator: int) -> float | None:
     return numerator / denominator if denominator else None
@@ -46,7 +50,7 @@ def _datatype(lit: Literal) -> str:
     return literal_datatype(lit)
 
 
-def _numeric_range(items: list[tuple[str, str, Literal]]) -> dict[str, Any]:
+def _numeric_range(items: _Items, labels: BlankLabels) -> dict[str, Any]:
     evaluated = 0
     samples: list[dict[str, str]] = []
     for subject, prop, lit in items:
@@ -59,7 +63,9 @@ def _numeric_range(items: list[tuple[str, str, Literal]]) -> dict[str, Any]:
         value = Decimal(lexical)
         low, high = bounds
         if (low is not None and value < low) or (high is not None and value > high):
-            samples.append({"subject": subject, "property": prop, "lexical": str(lit), "datatype": _datatype(lit)})
+            samples.append(
+                {"subject": labels(subject), "property": prop, "lexical": str(lit), "datatype": _datatype(lit)}
+            )
     samples.sort(key=lambda s: (s["property"], s["subject"], s["lexical"], s["datatype"]))
     return {
         "evaluated_count": evaluated,
@@ -76,7 +82,7 @@ def _timezone_state(lit: Literal) -> bool | None:
     return _ZONE.search(str(lit).rstrip(" \t\n\r")) is not None
 
 
-def _timezone_consistency(items: list[tuple[str, str, Literal]]) -> dict[str, Any]:
+def _timezone_consistency(items: _Items) -> dict[str, Any]:
     states = [s for s in (_timezone_state(lit) for _, _, lit in items) if s is not None]
     with_tz = sum(states)
     return {
@@ -92,7 +98,7 @@ def _normalize(text: str) -> str:
     return _WS.sub(" ", unicodedata.normalize("NFKC", text).casefold().strip())
 
 
-def _normalization_collisions(items: list[tuple[str, str, Literal]]) -> dict[str, Any]:
+def _normalization_collisions(items: _Items) -> dict[str, Any]:
     """Group string-like literals by (property, language, normalized form); >= 2 distinct forms collide."""
     groups: dict[tuple[str, str, str], list[str]] = defaultdict(list)
     for _, prop, lit in items:
@@ -155,7 +161,7 @@ def _declared_ranges(ontology: Graph) -> dict[str, str]:
     }
 
 
-def _metrics(items: list[tuple[str, str, Literal]], *, exact: bool) -> dict[str, Any]:
+def _metrics(items: _Items, labels: BlankLabels, *, exact: bool) -> dict[str, Any]:
     distribution: dict[str, int] = defaultdict(int)
     evaluable = invalid = unevaluable = 0
     samples: list[dict[str, str]] = []
@@ -189,7 +195,7 @@ def _metrics(items: list[tuple[str, str, Literal]], *, exact: bool) -> dict[str,
         evaluable += 1
         if is_ill_typed(lit, exact=exact):
             invalid += 1
-            samples.append({"subject": subject, "property": prop, "lexical": str(lit), "datatype": dt})
+            samples.append({"subject": labels(subject), "property": prop, "lexical": str(lit), "datatype": dt})
     samples.sort(key=lambda s: (s["property"], s["subject"], s["lexical"], s["datatype"]))
     return {
         "literal_count": len(items),
@@ -208,7 +214,7 @@ def _metrics(items: list[tuple[str, str, Literal]], *, exact: bool) -> dict[str,
         "whitespace_only_count": blank,
         "whitespace_only_rate": _rate(blank, string_like),
         "literal_length": summarize(lengths),
-        "numeric_range": _numeric_range(items),
+        "numeric_range": _numeric_range(items, labels),
         "timezone_consistency": _timezone_consistency(items),
         "normalization_collisions": _normalization_collisions(items),
         "declared_range_conformance": None,
@@ -245,16 +251,17 @@ def profile_literals(
     spellings. The default is for a graph the caller parsed, where rdflib wrote them itself for ``INF``, ``NaN`` and an
     overflowing ``1e400`` and they cannot be told from the author's own.
     """
-    items: list[tuple[str, str, Literal]] = []
+    labels = BlankLabels(data)
+    items: _Items = []
     for subj, pred, obj in data:
         if isinstance(obj, Literal) and pred != RDF.type:
-            items.append((str(subj), str(pred), obj))
-    by_prop: dict[str, list[tuple[str, str, Literal]]] = defaultdict(list)
+            items.append((subj, str(pred), obj))
+    by_prop: dict[str, _Items] = defaultdict(list)
     for item in items:
         by_prop[item[1]].append(item)
 
-    result = _metrics(items, exact=exact_lexical_forms)
-    result["by_property"] = {p: _metrics(by_prop[p], exact=exact_lexical_forms) for p in sorted(by_prop)}
+    result = _metrics(items, labels, exact=exact_lexical_forms)
+    result["by_property"] = {p: _metrics(by_prop[p], labels, exact=exact_lexical_forms) for p in sorted(by_prop)}
     if ontology is not None:
         declared = _declared_ranges(ontology)
         evaluated = total = 0

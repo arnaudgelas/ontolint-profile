@@ -17,6 +17,7 @@ import rdflib
 from rdflib import XSD, Graph, Literal
 
 from ontolint_profile import ProfileOptions, datatypes, profile_files, profile_population, profile_snapshot
+from ontolint_profile._blank_labels import BlankLabels
 from ontolint_profile.adapters.base import SnapshotDeclaration
 from ontolint_profile.adapters.sparql import SparqlAdapter
 from ontolint_profile.cli import main
@@ -163,9 +164,9 @@ def test_float_spellings_python_accepts_but_xsd_does_not_are_counted_invalid(tmp
 
 def test_an_ill_typed_literal_renders_like_rdflib_would_without_its_cast_warning() -> None:
     xsd = str(XSD)
-    assert _render(Literal('a"b', datatype=XSD.integer)) == f'"a\\"b"^^<{xsd}integer>'
-    assert _render(Literal("e5", datatype=XSD.double)) == f'"e5"^^<{xsd}double>'
-    assert _render(Literal("5", datatype=XSD.integer)) == Literal("5", datatype=XSD.integer).n3()
+    assert _render(Literal('a"b', datatype=XSD.integer), BlankLabels(Graph())) == f'"a\\"b"^^<{xsd}integer>'
+    assert _render(Literal("e5", datatype=XSD.double), BlankLabels(Graph())) == f'"e5"^^<{xsd}double>'
+    assert _render(Literal("5", datatype=XSD.integer), BlankLabels(Graph())) == Literal("5", datatype=XSD.integer).n3()
 
 
 # Lower-case "inf" and "nan" are what rdflib WRITES for INF, NaN and an overflowing "1e400" when it normalizes a graph

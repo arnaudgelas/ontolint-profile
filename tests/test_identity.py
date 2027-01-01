@@ -8,6 +8,7 @@ from rdflib import RDF, BNode, Graph, Literal, Namespace, URIRef
 from rdflib.compare import isomorphic
 from rdflib.namespace import OWL, XSD
 
+from ontolint_profile._blank_labels import BlankLabels
 from ontolint_profile.identity import IdentityConfig, profile_identity
 
 EX = Namespace("https://example.test/")
@@ -739,7 +740,7 @@ def test_functional_conflicts_multi_valued_non_functional_and_blank_subject() ->
     f = run(data, onto)["functional_conflicts"]
     assert f["status"] == "observed_invalid"
     assert f["conflicting_subject_count"] == 1  # the blank node; EX.multi is not functional
-    assert f["samples"] == [{"property": str(EX.id), "subject": str(n), "values": ["1", "2"]}]
+    assert f["samples"] == [{"property": str(EX.id), "subject": BlankLabels(data)(n), "values": ["1", "2"]}]
 
 
 def test_functional_conflicts_single_value_everywhere_is_observed_valid() -> None:

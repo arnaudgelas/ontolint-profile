@@ -555,8 +555,21 @@ Every input is parsed against an explicit base. rdflib would otherwise resolve a
   It also does so every Monday. That run is an early warning: it resolves what is on PyPI that day, so it says nothing
   about the environment of a release, which is the one in `uv.lock`.
 
+### Blank nodes in a report
+
+A parser gives a blank node a new id on every run, so an id would say nothing and would make two profiles of one file
+differ. In samples a blank node is written as `_:` and a hash of what it is linked to, in both directions, for four
+steps. The same input gives the same label. Nodes that look alike for four steps share a label, although they are
+counted as the different nodes they are: several sample rows, or entries in one row, can show the same one. A label is
+for reading one report. It changes when something near the node changes, and the profile of a named graph, which does
+not see the links in the other graphs, can have another label for the same node.
+
+An anonymous SHACL shape, or a path that is not an IRI, is labelled by its own content. Shapes with the same content are
+numbered (`-2`, `-3`) in an order that depends on what refers to them.
+
 ### Known limitations
 
+- Two things still differ between runs on the same input: the key of a named graph whose name is a blank node, and the `message` of a SHACL result that quotes blank nodes linked in a cycle or nested more than about six levels deep, where pyshacl cuts the text at a place that depends on its order of work.
 - Disjointness co-occurrence is a lower bound under `asserted`, because inferred types are not visible.
 - With unresolved imports every domain and range result is provisional: it covers only the constraints in the ontology provided.
 - The language-tag check is a shape check, and rdflib rejects malformed tags at parse time, so `language_tag_invalid_count` is rarely non-zero on parsed files.

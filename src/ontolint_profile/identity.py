@@ -45,6 +45,8 @@ from rdflib.namespace import OWL
 
 from ontolint_profile.stats import DEFAULT_DISTRIBUTION_LIMIT, summarize
 
+from ._blank_labels import BlankLabels
+
 _DEFAULT_PORTS = {"http": "80", "https": "443"}
 _URI_RE = re.compile(r"^([^:/?#]+):(?://([^/?#]*))?([^?#]*)(\?[^#]*)?(#.*)?$", re.DOTALL)
 _PCT_RE = re.compile(r"%([0-9A-Fa-f]{2})")
@@ -137,10 +139,6 @@ def _local_split(iri: str) -> tuple[str, str] | None:
     if not local:
         return None
     return local, iri[: cut + 1]
-
-
-def _lex(term: Any) -> str:
-    return str(term)
 
 
 def _is_res(term: Any) -> bool:
@@ -284,7 +282,7 @@ def _blank_nodes(nodes: set[Any], non_type: Triples) -> dict[str, Any]:
     }
 
 
-def _functional_conflicts(triples: Triples, ontology: Graph | None, limit: int) -> dict[str, Any]:
+def _functional_conflicts(triples: Triples, ontology: Graph | None, limit: int, labels: BlankLabels) -> dict[str, Any]:
     """Subjects with several distinct values for a property the ontology declares ``owl:FunctionalProperty``.
 
     Configured identifier properties are deliberately not added: an entity can carry several identifiers (a
@@ -301,7 +299,9 @@ def _functional_conflicts(triples: Triples, ontology: Graph | None, limit: int) 
         if str(p) in functional:
             values_by[(str(p), s)].add(o)
     conflicts = sorted(
-        (prop, str(subj), sorted(_lex(v) for v in vals)) for (prop, subj), vals in values_by.items() if len(vals) > 1
+        (prop, labels(subj), sorted(labels(v) for v in vals))
+        for (prop, subj), vals in values_by.items()
+        if len(vals) > 1
     )
     observed = {prop for prop, _ in values_by}
     counts: dict[str, Any] = {
@@ -317,15 +317,16 @@ def _functional_conflicts(triples: Triples, ontology: Graph | None, limit: int) 
     return {"status": _verdict(len(conflicts)), **counts}
 
 
-def _duplicate_identifiers(triples: Triples, cfg: IdentityConfig, limit: int) -> dict[str, Any]:
+def _duplicate_identifiers(triples: Triples, cfg: IdentityConfig, limit: int, labels: BlankLabels) -> dict[str, Any]:
     if not cfg.identifier_properties:
         return _not_evaluable("no identifier_properties configured")
-    holders: dict[tuple[str, Any], set[str]] = defaultdict(set)
+    holders: dict[tuple[str, Any], set[Any]] = defaultdict(set)
     for s, p, o in triples:
         if str(p) in cfg.identifier_properties and _is_res(s):
-            holders[(str(p), o)].add(str(s))
-    dups = sorted((prop, _lex(val), sorted(ents)) for (prop, val), ents in holders.items() if len(ents) > 1)
-    involved = {e for _, _, ents in dups for e in ents}
+            holders[(str(p), o)].add(s)
+    shared = {key: ents for key, ents in holders.items() if len(ents) > 1}
+    involved = set[Any]().union(*shared.values())
+    dups = sorted((prop, labels(val), sorted(map(labels, ents))) for (prop, val), ents in shared.items())
     counts: dict[str, Any] = {
         "duplicate_value_count": len(dups),
         "entities_involved": len(involved),
@@ -336,7 +337,7 @@ def _duplicate_identifiers(triples: Triples, cfg: IdentityConfig, limit: int) ->
     return {"status": _verdict(len(dups)), **counts}
 
 
-def _fingerprint_duplicates(triples: Triples, cfg: IdentityConfig, limit: int) -> dict[str, Any]:
+def _fingerprint_duplicates(triples: Triples, cfg: IdentityConfig, limit: int, labels: BlankLabels) -> dict[str, Any]:
     if not cfg.fingerprint_properties:
         return _not_evaluable("no fingerprint_properties configured")
     props = sorted(cfg.fingerprint_properties)
@@ -347,14 +348,16 @@ def _fingerprint_duplicates(triples: Triples, cfg: IdentityConfig, limit: int) -
             text = _fp(str(o))
             if text:
                 entity[str(p)].add(text)
-    buckets: dict[tuple[tuple[str, ...], ...], list[str]] = defaultdict(list)
+    buckets: dict[tuple[tuple[str, ...], ...], list[Any]] = defaultdict(list)
     without = 0
     for ent, by_prop in vals.items():
         if any(not by_prop.get(p) for p in props):
             without += 1
         else:
-            buckets[tuple(tuple(sorted(by_prop[p])) for p in props)].append(str(ent))
-    groups = sorted(([v for part in key for v in part], sorted(ents)) for key, ents in buckets.items() if len(ents) > 1)
+            buckets[tuple(tuple(sorted(by_prop[p])) for p in props)].append(ent)
+    groups = sorted(
+        ([v for part in key for v in part], sorted(map(labels, ents))) for key, ents in buckets.items() if len(ents) > 1
+    )
     counts: dict[str, Any] = {
         "group_count": len(groups),
         "entities_involved": sum(len(e) for _, e in groups),
@@ -378,6 +381,7 @@ def profile_identity(
     cfg = config or IdentityConfig()
     limit = max(0, cfg.sample_limit)
     triples: Triples = list(data)
+    labels = BlankLabels(data)
     non_type = [t for t in triples if t[1] != RDF.type]
     subjects = {s for s, _, _ in triples}
     local = _local_authorities(cfg, subjects)
@@ -397,7 +401,7 @@ def profile_identity(
         "uri_normalization": _uri_normalization(iris, limit),
         "namespace_migration": _namespace_migration(iris, limit),
         "blank_nodes": _blank_nodes(nodes, non_type),
-        "functional_conflicts": _functional_conflicts(triples, ontology, limit),
-        "duplicate_identifiers": _duplicate_identifiers(triples, cfg, limit),
-        "fingerprint_duplicates": _fingerprint_duplicates(triples, cfg, limit),
+        "functional_conflicts": _functional_conflicts(triples, ontology, limit, labels),
+        "duplicate_identifiers": _duplicate_identifiers(triples, cfg, limit, labels),
+        "fingerprint_duplicates": _fingerprint_duplicates(triples, cfg, limit, labels),
     }

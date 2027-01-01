@@ -113,6 +113,7 @@ from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.term import BNode, Node
 
+from ._blank_labels import BlankLabels
 from ._isolation import no_external_access
 from ._pyshacl_state import private_state
 from ._pyshacl_values import every_value_counts
@@ -239,19 +240,35 @@ def _canon(g: Graph, node: Node, seen: frozenset[Node] = frozenset()) -> str:
     return "[" + ";".join(parts) + "]"
 
 
-class _Labels:
-    """Stable string ids for nodes: URI string, or ``_:`` + content hash for blank nodes."""
+def _blank_id(g: Graph, node: BNode) -> str:
+    """``_:`` and a hash of what is written below ``node``."""
+    return "_:" + hashlib.sha1(_canon(g, node).encode(), usedforsecurity=False).hexdigest()[:12]
 
-    def __init__(self, g: Graph) -> None:
+
+# Far enough to tell apart most shapes with the same content by the shapes that refer to them.
+_SHAPE_STEPS = 16
+
+
+class _Labels:
+    """Stable string ids for nodes: URI string, or ``_:`` + content hash for blank nodes.
+
+    Nodes with the same content are numbered: ``-2``, ``-3``. Those in ``nodes`` come first, in an order that depends on
+    what surrounds them in the graph, such as the shape that refers to them, and not on the ids the parser made up.
+    """
+
+    def __init__(self, g: Graph, nodes: Iterable[Node] = ()) -> None:
         self._g = g
         self._cache: dict[Node, str] = {}
         self._used: Counter[str] = Counter()
+        surroundings = BlankLabels(g, steps=_SHAPE_STEPS)
+        for node in sorted((n for n in nodes if isinstance(n, BNode)), key=surroundings.look):
+            self(node)
 
     def __call__(self, node: Node) -> str:
         if not isinstance(node, BNode):
             return str(node)
         if node not in self._cache:
-            base = "_:" + hashlib.sha1(_canon(self._g, node).encode(), usedforsecurity=False).hexdigest()[:12]
+            base = _blank_id(self._g, node)
             self._used[base] += 1
             n = self._used[base]
             self._cache[node] = base if n == 1 else f"{base}-{n}"
@@ -976,7 +993,12 @@ def _component(node: Node | None) -> str:
     return str(node).rsplit("#", 1)[-1] if node is not None else "Unknown"
 
 
-def _read_results(report: Graph, label: _Labels, report_label: _Labels) -> list[dict[str, Any]]:
+def _path_label(g: Graph, path: Node) -> str:
+    """The IRI of a path, or ``_:`` + content hash: the same for every copy of a path that pyshacl puts in a report."""
+    return _blank_id(g, path) if isinstance(path, BNode) else str(path)
+
+
+def _read_results(report: Graph, label: _Labels, data_label: BlankLabels) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     # Only the report's own sh:result values: pyshacl also types the results it nests under sh:detail as
     # sh:ValidationResult, and counting those would count one finding twice.
@@ -988,8 +1010,8 @@ def _read_results(report: Graph, label: _Labels, report_label: _Labels) -> list[
         value = report.value(res, SH.value)
         row: dict[str, Any] = {
             "shape": label(source) if source is not None else None,
-            "focus_node": report_label(focus) if focus is not None else None,
-            "path": report_label(path) if path is not None else None,
+            "focus_node": data_label(focus) if focus is not None else None,
+            "path": _path_label(report, path) if path is not None else None,
             "component": _component(report.value(res, SH.sourceConstraintComponent)),
             "severity": _severity(report.value(res, SH.resultSeverity)),
             "_focus": focus,
@@ -1000,7 +1022,7 @@ def _read_results(report: Graph, label: _Labels, report_label: _Labels) -> list[
         if msg is not None:
             row["message"] = str(msg)
         # equal keys are copies of one finding, reached by different routes (or indistinguishable to a reader)
-        row["_key"] = (source, focus, report_label(value) if value is not None else None, *_sort_key(row))
+        row["_key"] = (source, focus, value if isinstance(value, BNode) else str(value), *_sort_key(row))
         results.append(row)
     return results
 
@@ -1464,7 +1486,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
     if not shape_nodes and not refused:
         return {"shapes": {}, "graph": _empty_graph_summary(), "violations": [], "violations_truncated": False}
 
-    label = _Labels(given)  # an id is a hash of what the author wrote
+    label = _Labels(given, shape_nodes)  # an id is a hash of what the author wrote
     ont = ontology if ontology is not None else Graph()
     shapes = _with_values(shapes, integers=False)  # sh:deactivated and other flags, for this module and for pyshacl
     states = {s: _deactivation(shapes, s) for s in shape_nodes}
@@ -1482,7 +1504,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
 
     results: list[dict[str, Any]] = []
     if report is not None:
-        results = _read_results(report, label, _Labels(report))
+        results = _read_results(report, label, BlankLabels(validated))
     coverage = _Coverage(shapes, states)
     results = [r for r in results if not coverage.negated(r) and not coverage.made_up(r)]
 
