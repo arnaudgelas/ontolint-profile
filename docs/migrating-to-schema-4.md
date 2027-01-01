@@ -17,7 +17,8 @@ the `shapes` section; the [changelog](../CHANGELOG.md) lists every other change 
    `target_node_count` holds the nodes that were found, none of which was checked.
 4. **What was judged is a number of its own:** `target_node_count` / (`target_node_count` +
    `unevaluated_node_count`). Show it beside the rate.
-5. Nodes that only a custom `sh:target` selects are unknown and in no count. `unevaluable_shapes` names the shape.
+5. Nodes that only a custom `sh:target` selects are unknown and in no count. `shapes_with_unknown_targets`
+   names the shape. A node it may select still counts as conforming if it passes the shapes known to target it.
 
 A key that is removed or changes its meaning gets a new schema version. A new key does not.
 

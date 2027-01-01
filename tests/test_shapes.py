@@ -355,6 +355,7 @@ def test_after_a_failed_validation_nothing_claims_knowledge_of_the_report(
         "shape_coverage_rate",
         "target_node_count",
         "shapes_without_targets",
+        "shapes_with_unknown_targets",
         "nested_shapes",
         "excluded_shapes",
         "unevaluable_shapes",
