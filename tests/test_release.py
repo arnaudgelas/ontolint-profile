@@ -6,6 +6,7 @@ import tomllib
 from importlib import metadata, resources
 from pathlib import Path
 from typing import cast
+from urllib.parse import unquote
 
 import pytest
 
@@ -123,39 +124,61 @@ def test_readme_links_resolve_outside_the_repository() -> None:
     assert [a or b for a, b in targets if not (a or b).startswith(("https://", "#"))] == []
 
 
-_GITHUB_DOCS_LINK = re.compile(r"https://github\.com/arnaudgelas/ontolint-profile/(?:blob|tree)/main/([^)#?]+)")
+_GITHUB_DOCS_LINK = re.compile(r"https://github\.com/arnaudgelas/ontolint-profile/(blob|tree)/main/([^)#?\s]+)")
 
 
-def _readme_repository_paths(readme: str) -> list[str]:
-    return _GITHUB_DOCS_LINK.findall(readme)
+def _readme_repository_links(readme: str) -> list[tuple[str, str]]:
+    """(``blob`` or ``tree``, path) of each link to this repository, the path as it is on disk."""
+    return [(kind, unquote(path)) for kind, path in _GITHUB_DOCS_LINK.findall(readme)]
 
 
-def _missing_readme_repository_paths(readme: str, root: Path) -> list[str]:
-    return [path for path in _readme_repository_paths(readme) if not (root / path).exists()]
+def _broken_readme_repository_links(readme: str, root: Path) -> list[str]:
+    """Links whose path is not in ``root``, or is not what the link says: a ``blob`` is a file, a ``tree`` a folder."""
+    broken: list[str] = []
+    for kind, path in _readme_repository_links(readme):
+        target = (root / path).resolve()
+        found = target.is_file() if kind == "blob" else target.is_dir()
+        if not (found and target.is_relative_to(root.resolve())):
+            broken.append(f"{kind}/main/{path}")
+    return broken
 
 
 def test_readme_github_links_resolve_in_the_repository() -> None:
     # Absolute GitHub links are shown on PyPI too, so their repository paths must exist.
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    paths = _readme_repository_paths(readme)
-    assert paths
+    links = _readme_repository_links(readme)
     for doc in (
         "docs/shacl-support.md",
         "docs/shacl-coverage-loss.md",
         "docs/migrating-to-schema-4.md",
     ):
-        assert doc in paths
-    assert _missing_readme_repository_paths(readme, ROOT) == []
+        assert ("blob", doc) in links
+    assert _broken_readme_repository_links(readme, ROOT) == []
 
 
-def test_readme_github_link_check_rejects_missing_file() -> None:
-    readme = (
-        "[SHACL support](https://github.com/arnaudgelas/ontolint-profile"
-        "/blob/main/docs/shacl-support.md) and "
-        "[gone](https://github.com/arnaudgelas/ontolint-profile"
-        "/blob/main/docs/removed-doc.md)"
-    )
-    assert _missing_readme_repository_paths(readme, ROOT) == ["docs/removed-doc.md"]
+@pytest.mark.parametrize(
+    ("link", "accepted"),
+    [
+        ("blob/main/docs/a.md", True),
+        ("blob/main/docs/a.md#part", True),
+        ("blob/main/docs/with%20space.md", True),
+        ("tree/main/docs", True),
+        ("blob/main/docs/gone.md", False),
+        ("tree/main/gone", False),
+        ("blob/main/docs", False),  # a folder
+        ("tree/main/docs/a.md", False),  # a file
+        ("blob/main/../outside.md", False),  # exists, but not in the repository
+        ("blob/main/%2E%2E/outside.md", False),
+        ("tree/main/..", False),
+    ],
+)
+def test_readme_github_link_check(link: str, accepted: bool, tmp_path: Path) -> None:  # noqa: FBT001
+    root = tmp_path / "repository"
+    (root / "docs").mkdir(parents=True)
+    for file in (root / "docs" / "a.md", root / "docs" / "with space.md", tmp_path / "outside.md"):
+        file.touch()
+    readme = f"[a link](https://github.com/arnaudgelas/ontolint-profile/{link})"
+    assert (_broken_readme_repository_links(readme, root) == []) is accepted
 
 
 def test_the_readme_names_the_current_output_schema() -> None:
