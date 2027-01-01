@@ -260,6 +260,46 @@ def test_timezone_ill_formed_excluded() -> None:
     assert tz["with_timezone"] == 1 and tz["consistent"] is True
 
 
+@pytest.mark.parametrize(
+    ("text", "datatype"),
+    [
+        ("2020-02-30T00:00:00Z", XSD.dateTime),  # no such day
+        ("2021-02-29T00:00:00Z", XSD.dateTime),  # not a leap year
+        ("2020-04-31T00:00:00Z", XSD.dateTimeStamp),
+        ("2020-01-01T00:00:00+14:01", XSD.dateTime),
+        ("2020-01-01T00:00:00", XSD.dateTimeStamp),  # a zone is required
+        ("24:00:01Z", XSD.time),
+        ("\u00a010:00:00Z", XSD.time),  # no white space in XSD
+    ],
+)
+def test_timezone_skips_what_the_lexical_check_rejects(text: str, datatype: URIRef) -> None:
+    g = _g(
+        (EX.a, EX.t, _lit(text, datatype)),
+        (EX.b, EX.t, _lit("2020-01-01T00:00:00Z" if datatype == XSD.dateTimeStamp else "10:00:00", XSD.time)),
+        (EX.c, EX.t, _lit("10:00:00", XSD.time)),
+    )
+    r = profile_literals(g, exact_lexical_forms=True)
+    assert r["timezone_consistency"]["consistent"] is True
+    assert (
+        r["timezone_consistency"]["evaluated_count"] == r["evaluable_literal_count"] - r["invalid_lexical_form_count"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "datatype", "zoned"),
+    [
+        ("24:00:00", XSD.time, False),
+        ("2020-02-29T24:00:00-14:00", XSD.dateTime, True),
+        ("-12020-01-01T00:00:00.123456789", XSD.dateTime, False),
+        ("\n2020-01-01T00:00:00Z ", XSD.dateTime, True),
+        ("2020-01-01T00:00:00+00:00", XSD.dateTimeStamp, True),
+    ],
+)
+def test_timezone_of_unusual_valid_forms(text: str, datatype: URIRef, zoned: bool) -> None:
+    tz = profile_literals(_g((EX.a, EX.t, _lit(text, datatype))), exact_lexical_forms=True)["timezone_consistency"]
+    assert (tz["evaluated_count"], tz["with_timezone"]) == (1, int(zoned))
+
+
 def test_timezone_datetimestamp_counted() -> None:
     g = _g(
         (EX.a, EX.t, _lit("2020-01-01T00:00:00Z", XSD.dateTimeStamp)),
@@ -276,8 +316,8 @@ def test_timezone_ill_formed_datetimestamp_excluded() -> None:
         (EX.c, EX.t, _lit("2020-01-01T00:00:00Z", XSD.dateTimeStamp)),
     )
     tz = profile_literals(g)["timezone_consistency"]
-    assert tz["evaluated_count"] == 2  # "garbageZ" excluded; missing timezone is still evaluated
-    assert tz["with_timezone"] == 1 and tz["without_timezone"] == 1
+    assert tz["evaluated_count"] == 1  # a dateTimeStamp without a timezone is invalid, and reported as that
+    assert tz["with_timezone"] == 1 and tz["without_timezone"] == 0
 
 
 def test_timezone_by_property() -> None:
