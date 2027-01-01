@@ -16,13 +16,15 @@ import pytest
 import rdflib
 from pyshacl.constraints.sparql.sparql_based_constraint_components import SPARQLConstraintComponentValidator
 from pyshacl.monkey import rdflib_bool_patch
-from rdflib import XSD, Graph, Literal
+from pyshacl.rdfutil.stringify import stringify_blank_node
+from rdflib import XSD, BNode, Graph, Literal, Namespace
 from rdflib.term import _toPythonMapping  # pyright: ignore[reportPrivateUsage]
 
 from ontolint_profile import profile_files, shapes
 from ontolint_profile.shapes import profile_shapes
 from ontolint_profile.xsd import exact_lexical_forms
 
+EX = Namespace("http://example.org/")
 PREFIXES = """@prefix ex: <http://example.org/> . @prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 """
@@ -180,3 +182,44 @@ def test_what_the_host_program_cached_stays() -> None:
     assert SPARQLConstraintComponentValidator.validator_cache is cache
     assert cache == kept
     cache.clear()
+
+
+def test_a_message_quotes_the_graph_that_was_validated() -> None:
+    # As in JSON-LD: a blank node keeps its label, so two graphs can have one of the same name.
+    shapes_graph = _graph("ex:S a sh:NodeShape ; sh:targetClass ex:C ; sh:property [ sh:path ex:p ; sh:in ( ex:a ) ] .")
+    for number in range(20):
+        data = _graph("ex:x a ex:C .")
+        data.add((EX.x, EX.p, BNode("b0")))
+        data.add((BNode("b0"), EX.v, Literal(f"text {number}")))
+        (violation,) = profile_shapes(data, shapes_graph)["violations"]
+        assert f'"text {number}"' in violation["message"]
+        del data
+        gc.collect()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_texts_of_the_host_program_stay_and_none_is_added(fails: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    shape = "ex:S a sh:NodeShape ; sh:targetClass ex:C ; sh:node [ sh:class ex:D ] ."
+    texts: Any = stringify_blank_node
+    cache = texts.dict_cache
+    host = _graph("ex:a a ex:C ."), _graph(shape)
+    pyshacl.validate(host[0], shacl_graph=host[1])  # pyright: ignore[reportUnknownMemberType]
+    kept = dict(cache)
+    assert kept
+    real: Any = shapes.validate  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
+    written: list[int] = []
+
+    def watched(*args: Any, **kwargs: Any) -> Any:
+        assert texts.dict_cache == {}
+        result = real(*args, **kwargs)
+        written.append(len(texts.dict_cache))
+        if fails:
+            raise RuntimeError("stopped after the messages are written")
+        return result
+
+    monkeypatch.setattr(shapes, "validate", watched)
+    assert ("error" in _profile(shape)) is fails
+    assert written
+    assert all(written)
+    assert texts.dict_cache is cache
+    assert cache == kept
