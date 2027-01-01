@@ -60,6 +60,7 @@ from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 from rdflib.namespace import OWL
 from rdflib.term import Node
 
+from ._blank_labels import BlankLabels
 from .xsd import derives_from, is_ill_typed, is_lexical_form, literal_datatype, primitive_of, satisfies_range
 
 MAX_VIOLATIONS = 100
@@ -362,11 +363,11 @@ def _check_one(  # noqa: PLR0913
     return "compatible" if constraint in node_types else "incompatible"
 
 
-def _render(node: Node) -> str:
-    """URIs as bare strings; literals and blank nodes in N3 form (unambiguous)."""
-    if isinstance(node, URIRef):
-        return str(node)
-    if isinstance(node, Literal) and node.ill_typed and node.datatype is not None:
+def _render(node: Node, labels: BlankLabels) -> str:
+    """URIs as bare strings; literals in N3 form, blank nodes as ``_:`` and a label (unambiguous)."""
+    if not isinstance(node, Literal):
+        return labels(node)
+    if node.ill_typed and node.datatype is not None:
         # rdflib's n3() warns when it cannot cast an ill-typed xsd:float or xsd:double; the form is the same without it.
         return f"{Literal(str(node)).n3()}^^<{node.datatype}>"
     return node.n3()
@@ -445,6 +446,7 @@ def evaluate_domain_range(
     totals = {"domain": _empty(), "range": _empty()}
     per_prop: dict[str, dict[str, dict[str, int]]] = {}
     violations: list[tuple[str, str, str, str]] = []
+    labels = BlankLabels(data)
 
     for s, p, o in data:
         if p == RDF.type:
@@ -468,7 +470,7 @@ def evaluate_domain_range(
             totals[side][state] += 1
             props[side][state] += 1
             if state == "incompatible":
-                violations.append((side, str(p), _render(s), _render(o)))
+                violations.append((side, str(p), _render(s, labels), _render(o, labels)))
 
     violations.sort()
     shown = violations[:MAX_VIOLATIONS]
