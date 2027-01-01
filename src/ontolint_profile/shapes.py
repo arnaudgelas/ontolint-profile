@@ -88,7 +88,7 @@ import re
 import sys
 import warnings
 from collections import Counter, defaultdict
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from collections.abc import Collection as Collection_
 from contextlib import contextmanager
 from functools import cache, partial
@@ -229,15 +229,31 @@ def _with_inherited_types(shapes: Graph) -> Graph:
     return out
 
 
-def _canon(g: Graph, node: Node, seen: frozenset[Node] = frozenset()) -> str:
-    """Blank-node-independent description of ``node`` (cycle-guarded)."""
+def _canon(g: Graph, node: Node) -> str:
+    """Blank-node-independent description of ``node`` (cycle-guarded).
+
+    Without recursion: each cell of a list is one level, and Python allows about a thousand.
+    """
     if not isinstance(node, BNode):
         return node.n3()
-    if node in seen:
-        return "[cycle]"
-    seen = seen | {node}
-    parts = sorted(f"{p.n3()}={_canon(g, o, seen)}" for p, o in g.predicate_objects(node))
-    return "[" + ";".join(parts) + "]"
+    above: set[Node] = {node}  # the nodes on the way down to the current one
+    # for each of them: the node, the text before its description, the links still to describe, and those described
+    levels: list[tuple[Node, str, Iterator[tuple[Node, Node]], list[str]]] = [(node, "", g.predicate_objects(node), [])]
+    while True:
+        current, before, links, parts = levels[-1]
+        for p, o in links:
+            if isinstance(o, BNode) and o not in above:
+                above.add(o)
+                levels.append((o, f"{p.n3()}=", g.predicate_objects(o), []))
+                break
+            parts.append(f"{p.n3()}={'[cycle]' if isinstance(o, BNode) else o.n3()}")
+        else:
+            levels.pop()
+            above.remove(current)
+            text = f"{before}[{';'.join(sorted(parts))}]"
+            if not levels:
+                return text
+            levels[-1][3].append(text)
 
 
 def _blank_id(g: Graph, node: BNode) -> str:
