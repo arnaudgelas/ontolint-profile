@@ -196,11 +196,27 @@ def test_same_as_none_reciprocal_rate_is_zero_not_none() -> None:
     assert s["reciprocal_rate"] == 0.0
 
 
-def test_same_as_ignores_other_predicates_and_literals() -> None:
-    data = g((EX.a, EX.sameAs, EX.b), (EX.a, OWL.sameAs, Literal("x")))
-    s = run(data)["same_as"]
-    assert s["reciprocal_count"] == 0
-    assert s["self_links"] == 0
+def test_same_as_counts_a_literal_object_apart() -> None:
+    data = g(
+        (EX.a, EX.sameAs, EX.b),
+        (EX.a, OWL.sameAs, EX.b),
+        (EX.b, OWL.sameAs, EX.a),
+        (EX.a, OWL.sameAs, BNode()),
+        (EX.a, OWL.sameAs, Literal("x")),
+        (EX.a, OWL.sameAs, Literal(str(EX.b))),  # an IRI written as text, the usual mapping error
+    )
+    assert run(data)["same_as"] == {
+        "count": 3,
+        "literal_object_count": 2,
+        "reciprocal_count": 2,
+        "reciprocal_rate": pytest.approx(2 / 3),
+        "self_links": 0,
+    }
+
+
+def test_same_as_with_literal_objects_only_has_no_rate() -> None:
+    s = run(g((EX.a, OWL.sameAs, Literal("x"))))["same_as"]
+    assert (s["count"], s["literal_object_count"], s["reciprocal_rate"]) == (0, 1, None)
 
 
 # ---------------------------------------------------------------- links
