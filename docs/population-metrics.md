@@ -429,7 +429,7 @@ Live adapters must declare pagination, consistency, inference, timeout, and samp
 All five phases are implemented, and so are the metric families the first pass left out (identity and linkage, adoption summaries, property population details). Phase 5 ships one generic SPARQL adapter; other stores plug in through a small protocol and are deliberately not bundled. Every emitted key is documented in [`metric-catalog.md`](metric-catalog.md) with its definition, interpretation, non-interpretation and the decision it informs; a test fails when a key has no row. Worked runs on real data are in [`examples/`](examples/).
 
 ```
-ontolint-profile population --ontology onto.ttl (--data data.ttl | --sparql ENDPOINT) \
+ontolint-profile population --ontology onto.ttl (--data data.ttl | --sparql ENDPOINT | --adapter NAME) \
     [--reasoning none|rdfs] [--format json|text] [--no-terms] [--include-deprecated] \
     [--base-iri IRI] [--ontology-base-iri IRI] \
     [--shapes shapes.ttl] [--manifest manifest.json] [--source-map GRAPH=SOURCE ...] \
@@ -478,6 +478,15 @@ Snapshot description and semantic profiling, as in the phase list above. `contex
 ### Phase 5
 
 - `--sparql ENDPOINT` fetches a SPARQL 1.1 endpoint into a local snapshot that the same profiler reads. GraphDB and RDF4J repositories are plain SPARQL endpoints. Neo4j and other non-SPARQL stores are intentionally not bundled and plug in by implementing `SnapshotAdapter.fetch()`.
+- `--adapter NAME` does the same through an adapter that another installed package provides. `--adapter-option KEY=VALUE` (repeatable) and `--adapter-config FILE` (a JSON object) are handed to it; an option on the command line wins over the file, and its value is always text. Which options there are is up to the adapter, and so is the limit of a read. Other users of the machine can see a command line: keep passwords in the file, or where the adapter says. Only the chosen adapter is imported, and it runs with your rights, like any installed package.
+- A package provides an adapter by registering a function in its `pyproject.toml`. The function takes the options as one mapping and returns the adapter:
+
+  ```toml
+  [project.entry-points."ontolint_profile.adapters"]
+  opencypher = "my_package:make_adapter"
+  ```
+
+  For anything the user should read, such as a missing option or a store that does not answer, the function and `fetch()` raise `AdapterError`; its text is printed, so it must hold no secret. Of any other exception only the type is printed, because drivers quote URLs and passwords. To see the whole of it, call the function from Python. A declaration whose endpoint still has a user name, password, query string or fragment is refused.
 - The fetch is declared in `context.snapshot`: pagination, consistency (`none_guaranteed` for paged reads of a mutable store), inference as declared by the caller (`unknown` by default), timeout, sampling, completeness (`complete`, `partial`, `sampled`, `truncated` or `unverified`), named graph, and start and end time. A live source has no byte digest.
 - A failed page raises an error; the triples fetched before it are returned only with `--sparql-allow-partial` and are labelled `partial`. There is one exception: when the last page may have ended the data (the first page, or one shorter than an earlier page, holding less than was asked for), a failure of the next request keeps what was read, without the option, and the warnings say the end was not confirmed (`partial` if the count shows triples missing, else `unverified`).
 - Known limit: a fetch does not end by itself if the store ignores `OFFSET`, returns blank nodes, does not answer the count, and either returns nothing for the request far past the data, or fails it while its pages are as long as asked for. Its pages cannot be told from new data. `--sparql-max-pages` or `--sparql-limit` bounds such a fetch.

@@ -127,7 +127,9 @@ See the [limitations](https://github.com/arnaudgelas/ontolint-profile/blob/main/
 which affect reported numbers.
 
 Neo4j and other non-SPARQL stores are intentionally not bundled. They plug in by implementing the
-`SnapshotAdapter` protocol in `ontolint_profile.adapters`.
+`SnapshotAdapter` protocol in `ontolint_profile.adapters`. An installed package that registers such an adapter can be used
+with `--adapter NAME`; see
+[Phase 5](https://github.com/arnaudgelas/ontolint-profile/blob/main/docs/population-metrics.md#phase-5).
 
 ## Security
 
