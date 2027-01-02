@@ -78,8 +78,11 @@ def quiet_response_parsing() -> Generator[None]:
         _response_parsing.active = previous
 
 
-def _split(url: str) -> tuple[SplitResult, str, int | None]:
-    """Split an http(s) URL into parts, host and port, or raise a :class:`ValueError` that quotes none of it."""
+def _split(url: str, *, any_scheme: bool = False) -> tuple[SplitResult, str, int | None]:
+    """Split a URL into parts, host and port, or raise a :class:`ValueError` that quotes none of it.
+
+    Only an http(s) URL is accepted, unless ``any_scheme`` is set.
+    """
     # Each error is raised outside the ``except`` block: the original, which quotes the URL, is then not even the
     # ``__context__`` of the one a caller sees.
     split: tuple[SplitResult, str | None] | None = None
@@ -91,8 +94,9 @@ def _split(url: str) -> tuple[SplitResult, str, int | None]:
     if split is None:
         raise ValueError(f"the endpoint is not a valid URL; {_ENCODE_HINT}")
     parts, host = split
-    if parts.scheme not in ("http", "https") or not host:
-        raise ValueError("endpoint must be an http or https URL")
+    if not host or not (parts.scheme if any_scheme else parts.scheme in ("http", "https")):
+        wanted = "a URL with a scheme and a host" if any_scheme else "an http or https URL"
+        raise ValueError(f"endpoint must be {wanted}")
     port: int | None = None
     bad_port = False
     try:
@@ -161,6 +165,21 @@ def parse_endpoint(endpoint: str) -> tuple[str, str, str | None]:
     declared = urlunsplit((parts.scheme, netloc, parts.path, "", ""))
     requested = urlunsplit((parts.scheme, netloc, parts.path, parts.query, ""))
     return declared, requested, _basic_authorization(parts)
+
+
+def declared_endpoint(endpoint: str) -> str:
+    """``endpoint`` as a :class:`SnapshotDeclaration` may hold it: without userinfo, query string and fragment.
+
+    For a URL of any scheme, such as ``bolt://`` or ``neo4j+s://``. Raises :class:`ValueError`, which quotes nothing of
+    the URL, where an ``@`` follows the host: an unencoded ``/``, ``?`` or ``#`` may then have cut a password or token
+    short, and the rest of it would be declared as host and path.
+    """
+    parts, host, port = _split(endpoint, any_scheme=True)
+    if "@" in parts.path + parts.query + parts.fragment:
+        raise ValueError(
+            f"endpoint has a literal '@' after the host name; {_ENCODE_HINT}, and write any other '@' as %40"
+        )
+    return urlunsplit((parts.scheme, _netloc(host, port), parts.path, "", ""))
 
 
 def _basic_authorization(parts: SplitResult) -> str | None:

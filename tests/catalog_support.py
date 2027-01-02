@@ -12,10 +12,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
+from rdflib import Graph
+
 from ontolint_profile import ProfileOptions, profile_files, profile_snapshot
-from ontolint_profile.adapters import SparqlAdapter
+from ontolint_profile.adapters import Projection, SnapshotDeclaration, SparqlAdapter
 from ontolint_profile.diff import diff_profiles, regression_report
 from ontolint_profile.identity import IdentityConfig
+from ontolint_profile.population import PopulationProfile
 
 PREFIXES = (
     "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
@@ -129,6 +132,37 @@ def snapshot_profile(tmp: Path, endpoint: str) -> dict[str, Any]:
     return profile_snapshot(tmp / "o.ttl", adapter, observed_at=FIXED).as_dict()
 
 
+class ProjectingAdapter:
+    """An adapter for a store that holds no RDF, as another package would write it."""
+
+    def __init__(self, projection: Projection | None) -> None:
+        self.projection = projection
+
+    def fetch(self) -> tuple[Graph, SnapshotDeclaration]:
+        graph = Graph().parse(data=PREFIXES + 'e:n1 a e:Person ; e:name "A" , "B" .', format="turtle")
+        declaration = SnapshotDeclaration(
+            adapter="opencypher",
+            endpoint="bolt://store.test:7687/people",
+            pagination={"method": "stream", "page_size": None, "pages_fetched": 2},
+            consistency="snapshot_isolated",
+            inference="none",
+            timeout_s=5.0,
+            sampling=None,
+            completeness="complete",
+            named_graph=None,
+            started_at=FIXED.isoformat(),
+            finished_at=FIXED.isoformat(),
+            triples_fetched=len(graph),
+            projection=self.projection,
+        )
+        return graph, declaration
+
+
+def projected_profile(tmp: Path, projection: Projection | None) -> PopulationProfile:
+    (tmp / "o.ttl").write_text(ONTOLOGY)
+    return profile_snapshot(tmp / "o.ttl", ProjectingAdapter(projection), observed_at=FIXED)
+
+
 def flat_profile(tmp: Path) -> dict[str, Any]:
     """A plain Turtle run with no hierarchy and no optional section: the paths the rich sample never takes."""
     (tmp / "flat-o.ttl").write_text(PREFIXES + "e:Person a owl:Class . e:name a owl:DatatypeProperty .")
@@ -163,6 +197,7 @@ def rich_outputs(tmp: Path, endpoint: str) -> dict[str, Any]:
     return {
         "population": before,
         "population_live": snapshot_profile(tmp, endpoint),
+        "population_projected": projected_profile(tmp, Projection("labeled_property_graph", 1, 2, 3)).as_dict(),
         "diff": diff_profiles(copy.deepcopy(before), copy.deepcopy(after)),
         "diff_refused": refused,
         "regression": regression_report([copy.deepcopy(p) for p in (before, after, asserted)]),
