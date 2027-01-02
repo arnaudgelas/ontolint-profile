@@ -9,3 +9,7 @@ build/
 # pytest-gremlins: incremental cache and HTML/JSON reports
 .gremlins_cache/
 coverage/
+
+# Personal settings of a coding agent
+CLAUDE.local.md
+.claude/settings.local.json

@@ -101,6 +101,15 @@ uv pip install --python "$RUNNER_TEMP/sdist-venv/bin/python" --no-deps .
 - **Workflows.** Pin every action to a full commit SHA and give the token no more than it needs. Tests check the
   pins and the workflow-level `permissions`; what a job grants itself is for review.
 
+## Coding agents
+
+You may use a coding agent, and you do not have to. [`AGENTS.md`](AGENTS.md) tells it what is easy to get wrong here;
+`CLAUDE.md` only makes Claude Code read the same file. Neither asks for a plugin or a service, and the rules in this
+guide are the same with and without an agent. You answer for what you submit, so read it first.
+
+Keep your own setup out of the repository. `CLAUDE.local.md` and `.claude/settings.local.json` are ignored by git. For
+the files of other tools, use `.git/info/exclude`, which is yours alone.
+
 ## Changelog
 
 Do not edit `CHANGELOG.md`. Add one file to `.changelog.d/`; see [its README](.changelog.d/README.md). A change users
