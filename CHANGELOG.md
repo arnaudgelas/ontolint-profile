@@ -9,6 +9,56 @@ output schema; the schema version is recorded in every profile as `context.schem
 
 Pending entries are in [`.changelog.d/`](.changelog.d/). Do not add them here.
 
+## [0.4.3] - 2027-01-02
+
+### Fixed
+
+- **Two profiles of the same input no longer differ in the labels of blank nodes** (#142). Samples showed the random id
+  the parser had given a node, and the numbers of anonymous shapes with the same content (`-2`, `-3`) could swap. A
+  blank node in a sample is now written as `_:` and a hash of its surroundings, and shapes are numbered by everything
+  they are connected to. Ids of anonymous shapes keep their hash; counts and verdicts do not change.
+  - Code that looked up the id of a blank node from a sample in a graph it parsed itself can no longer do so.
+  - If a result has a `sh:message` in several languages, the one without a language is shown, else the first by tag.
+    Before, any of them could be.
+  - Still not fixed between runs: the key of a named graph whose name is a blank node, and the order of values in the
+    messages that pyshacl writes itself (see "Known limitations" in `docs/population-metrics.md`).
+- **`timezone_consistency` counts valid literals only** (#149). A literal that `invalid_lexical_form_count` reports, such
+  as `"2020-02-30T00:00:00Z"^^xsd:dateTime` or an `xsd:dateTimeStamp` without a time zone, also counted here and could
+  turn `consistent` to `false`. **Numbers move** for data with such literals: `evaluated_count`, `with_timezone`,
+  `without_timezone`, `timezone_rate` and `consistent`.
+- **A shape with only a custom `sh:target` is no longer listed in `shapes_without_targets`** (#178). It does have a
+  target, which the profiler does not resolve. It is now in the new list `shapes.graph.shapes_with_unknown_targets`.
+  `shape_coverage_rate` is unchanged, and is a lower bound when that list is not empty. The documentation now says that
+  a node such a shape may select still counts as conforming if it passes the other shapes (#194).
+- **A validation no longer keeps its shapes graph in memory** (#201). With a custom component whose SPARQL validator has
+  an IRI, pyshacl kept every shapes graph until the process ended. This matters to long-running programs that use the
+  library.
+- **Profiles that run in several threads no longer change each other's results** (#236). While one thread validated SHACL
+  shapes, a file that another thread parsed could lose its exact spellings: `"07"` and `"7"` became one literal, without
+  a warning. Validations and parses in one process now take turns. **Numbers move** for programs that profile in threads
+  with SHACL shapes; the command line was not affected. A validation also leaves
+  `rdflib.NORMALIZE_LITERALS`, the way rdflib reads booleans and the warning filters as it found them.
+- **`--sparql` no longer resolves an IRI without a scheme against the current folder** (#238). Such an IRI became
+  `file:///<current folder>/…`, so the profile depended on where the command was run and contained the path of that
+  folder. It is now resolved against `http://base.invalid/`, as in a file. For a store, `graph.relative_iri_count` is now
+  a number and `context.dataset.base_iri` is that placeholder; both were `null`.
+- **An anonymous shape can hold a list of any length** (#248). About 480 values or more in `sh:in`, `sh:or`,
+  `sh:languageIn` or a path ended with `RecursionError` and no report. The ids of anonymous shapes do not change.
+
+### Security
+
+- **A SHACL message can no longer quote an input profiled earlier in the same process.** In a program that profiles
+  several inputs with SHACL shapes, `shapes.violations[].message` could describe a blank node with the values it had in
+  an earlier input. This happened when both had a blank node with the same label, as JSON-LD files that name their blank
+  nodes and TriX files can. Counts and verdicts were right, and the command line was not affected. If you serve several
+  customers from one process, upgrade (GHSA-rvrg-3h9j-mr7x).
+
+### Documentation
+
+- **The documentation says where rdflib changes the text of a literal before it is profiled** (#163, #176, #237), also in
+  a file read with exact lexical forms: unquoted numbers such as `07` and `+7` in Turtle, line breaks written as CRLF,
+  and no-break spaces around an `xsd:token`. It also says how to write such data so that the text is kept.
+
 ## [0.4.2] - 2027-01-01
 
 ### Fixed
@@ -447,6 +497,7 @@ First release.
 - Disjointness co-occurrence is a lower bound without reasoning.
 - Entity churn, update and deletion rates and freshness are reported as `not_evaluable`.
 
+[0.4.3]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.4.3
 [0.4.2]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.4.2
 [0.4.1]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.4.1
 [0.4.0]: https://github.com/arnaudgelas/ontolint-profile/releases/tag/v0.4.0
