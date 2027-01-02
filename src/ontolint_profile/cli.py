@@ -19,7 +19,8 @@ from urllib.parse import urlsplit
 from rdflib.exceptions import ParserError
 
 from ._version import __version__
-from .adapters import AdapterError, SparqlAdapter
+from .adapters import AdapterError, SnapshotAdapter, SparqlAdapter
+from .adapters.plugins import load_adapter
 from .diff import diff_profiles, regression_report
 from .identity import IdentityConfig
 from .pipeline import profile_files_as_profile, profile_snapshot, text_report
@@ -36,10 +37,11 @@ class _Parser(argparse.ArgumentParser):
     """argparse quotes arguments in its errors, so a mistyped option would print an endpoint's password."""
 
     def error(self, message: str) -> NoReturn:
-        # Cut at the first URL, or at the first word holding '@': a password may hold spaces, so nothing after is safe.
-        secret = re.search(r"://|\S*@", message)
+        # Cut at the first URL or '=', or at the first word holding '@': a password may hold spaces, so nothing after is
+        # safe. The '=' is the one of an option for an adapter, as in ``password=...``.
+        secret = re.search(r"://|=|\S*@", message)
         if secret:
-            end = secret.end() if secret.group() == "://" else secret.start()
+            end = secret.end() if secret.group() in ("://", "=") else secret.start()
             message = f"{message[:end]}(not shown: it may hold a password)"
         super().error(message)
 
@@ -69,6 +71,22 @@ def _add_population_arguments(population: argparse.ArgumentParser) -> None:
     _add_scope_arguments(population)
     _add_output_arguments(population)
     _add_identity_arguments(population)
+    adapter = population.add_argument_group("live stores through an adapter of another package")
+    adapter.add_argument("--adapter", metavar="NAME", help="profile a live store through this installed adapter")
+    adapter.add_argument(
+        "--adapter-option",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="option for the adapter (repeatable). Other users of the machine can see it: keep passwords in the "
+        "file of --adapter-config or where the adapter says",
+    )
+    adapter.add_argument(
+        "--adapter-config",
+        type=Path,
+        metavar="FILE",
+        help="options for the adapter as a JSON object; --adapter-option wins over it",
+    )
     sparql = population.add_argument_group("live SPARQL options (with --sparql)")
     sparql.add_argument("--sparql-page-size", type=int, default=10_000)
     sparql.add_argument("--sparql-max-pages", type=int)
@@ -92,7 +110,7 @@ def _add_observation_arguments(population: argparse.ArgumentParser) -> None:
         choices=("none", "materialized", "unknown"),
         help="whether --data holds only asserted triples ('none') or triples a reasoner materialized into it; "
         "the profiler cannot tell, so an undeclared input is 'unknown', never asserted "
-        "(for --sparql use --sparql-inference)",
+        "(for --sparql use --sparql-inference, for --adapter an option of the adapter)",
     )
 
 
@@ -195,6 +213,34 @@ def _sparql_adapter(args: argparse.Namespace) -> SparqlAdapter:
     )
 
 
+def _adapter_options(args: argparse.Namespace) -> dict[str, Any]:
+    """The options of ``--adapter-config`` and ``--adapter-option``. An error quotes no value: one may be a password."""
+    options: dict[str, Any] = {}
+    if args.adapter_config is not None:
+        try:
+            loaded = json.loads(args.adapter_config.read_text(encoding="utf-8"))
+        except ValueError as error:
+            where = f" (line {error.lineno})" if isinstance(error, json.JSONDecodeError) else ""
+            raise ValueError(f"{args.adapter_config}: not valid JSON in UTF-8{where}") from None
+        if not isinstance(loaded, dict):
+            raise ValueError(f"{args.adapter_config}: expected a JSON object")
+        options.update(cast("dict[str, Any]", loaded))
+    given: set[str] = set()
+    for pair in args.adapter_option:
+        key, separator, value = pair.partition("=")
+        if not separator or not key:
+            raise ValueError("--adapter-option expects KEY=VALUE (the text given is not shown: it may hold a password)")
+        if key in given:
+            raise ValueError(f"--adapter-option {key} is given twice; write a list in the file of --adapter-config")
+        given.add(key)
+        options[key] = value
+    return options
+
+
+def _live_adapter(args: argparse.Namespace) -> SnapshotAdapter:
+    return _sparql_adapter(args) if args.adapter is None else load_adapter(args.adapter, _adapter_options(args))
+
+
 def _timestamp(text: str | None, flag: str) -> datetime | None:
     if text is None:
         return None
@@ -273,17 +319,18 @@ def _source_map_warning(source_map: Mapping[str, str] | None, provenance: Mappin
 
 
 def _run_population(args: argparse.Namespace) -> str:
-    if (args.data is None) == (args.sparql is None):
-        raise ValueError("exactly one of --data or --sparql is required")
-    if args.sparql is not None and args.input_inference is not None:
-        raise ValueError(
-            "--input-inference applies to --data; declare a live store's inference with --sparql-inference"
-        )
+    if sum(source is not None for source in (args.data, args.sparql, args.adapter)) != 1:
+        raise ValueError("exactly one of --data, --sparql or --adapter is required")
+    if args.adapter is None and (args.adapter_option or args.adapter_config is not None):
+        raise ValueError("--adapter-option and --adapter-config need --adapter")
+    if args.data is None and args.input_inference is not None:
+        how = "--sparql-inference" if args.adapter is None else "an option of its adapter"
+        raise ValueError(f"--input-inference applies to --data; declare a live store's inference with {how}")
     options = _options(args)
     if args.data is not None:
         profile = profile_files_as_profile(args.ontology, args.data, options=options)
     else:
-        profile = profile_snapshot(args.ontology, _sparql_adapter(args), options=options)
+        profile = profile_snapshot(args.ontology, _live_adapter(args), options=options)
     if warning := _source_map_warning(options.source_map, profile.provenance):
         print(f"warning: {warning}", file=sys.stderr)
     return json.dumps(profile.as_dict(), indent=2, sort_keys=True) if args.format == "json" else text_report(profile)
