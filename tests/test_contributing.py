@@ -60,10 +60,45 @@ def test_the_documented_distribution_check_stops_at_the_first_failure(
     assert (tmp_path / "calls").read_text(encoding="utf-8").splitlines()[-1].startswith("run --locked twine check")
 
 
-def test_every_relative_link_in_the_guide_points_to_a_file() -> None:
-    targets = [t for t in re.findall(r"\]\(([^)#]+)", GUIDE) if "://" not in t]
-    assert targets
-    assert [target for target in targets if not (ROOT / target).is_file()] == []
+@pytest.mark.parametrize("name", ["CONTRIBUTING.md", "AGENTS.md"])
+def test_every_relative_link_in_a_guide_points_to_a_file_and_a_heading(name: str) -> None:
+    links = re.findall(r"\]\(([^)#]*)(?:#([^)]*))?\)", (ROOT / name).read_text(encoding="utf-8"))
+    links = [(target or name, anchor) for target, anchor in links if "://" not in target]
+    assert links
+    assert [target for target, _ in links if not (ROOT / target).is_file()] == []
+    assert [(target, anchor) for target, anchor in links if anchor and anchor not in _anchors(ROOT / target)] == []
+
+
+def _anchors(path: Path) -> set[str]:
+    headings = re.findall(r"^#+ (.+)$", path.read_text(encoding="utf-8"), flags=re.MULTILINE)
+    return {re.sub(r"[^\w -]", "", heading.lower()).replace(" ", "-") for heading in headings}
+
+
+def test_every_name_the_agent_instructions_give_is_in_the_file_they_give() -> None:
+    text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    names = re.findall(r"`(\w+)` in\s+`(src/[\w/]+\.py)`", text)
+    assert len(names) == text.count("`src/")  # a name written in another way would not be checked
+    assert names
+    missing = [
+        (name, file) for name, file in names if not re.search(rf"\b{name}\b", (ROOT / file).read_text(encoding="utf-8"))
+    ]
+    assert missing == []
+
+
+def test_every_step_for_an_agent_fills_a_section_of_the_template() -> None:
+    text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    template = (ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
+    template = re.sub(r"<!--.*?-->", "", template, flags=re.DOTALL)  # the examples have headings too
+    sections = {heading.strip() for heading in re.findall(r"^#+ (.+)$", template, flags=re.MULTILINE)}
+    named = re.findall(r"(?<!\*)\*([A-Z][^*\n]+)\*(?!\*)", text)
+    assert len(named) >= 15
+    assert [name for name in named if name not in sections] == []
+
+
+def test_claude_code_reads_the_instructions_of_every_agent() -> None:
+    # An import and not a symbolic link, which a clone on Windows turns into a text file.
+    assert not (ROOT / "CLAUDE.md").is_symlink()
+    assert (ROOT / "CLAUDE.md").read_text(encoding="utf-8").splitlines()[0] == "@AGENTS.md"
 
 
 def _git(cwd: Path, *args: str) -> str:
