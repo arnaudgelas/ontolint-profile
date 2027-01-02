@@ -219,7 +219,7 @@ def _adapter_options(args: argparse.Namespace) -> dict[str, Any]:
     if args.adapter_config is not None:
         try:
             loaded = json.loads(args.adapter_config.read_text(encoding="utf-8"))
-        except ValueError as error:
+        except (ValueError, RecursionError) as error:  # nested too deeply
             where = f" (line {error.lineno})" if isinstance(error, json.JSONDecodeError) else ""
             raise ValueError(f"{args.adapter_config}: not valid JSON in UTF-8{where}") from None
         if not isinstance(loaded, dict):
@@ -235,6 +235,14 @@ def _adapter_options(args: argparse.Namespace) -> dict[str, Any]:
         given.add(key)
         options[key] = value
     return options
+
+
+def _refuse_sparql_options(args: argparse.Namespace) -> None:
+    """With ``--adapter`` they would have no effect, and the store would be read without the limit asked for."""
+    defaults = vars(_parser().parse_args(["population", "--ontology", "any"]))
+    for name, value in vars(args).items():
+        if name.startswith("sparql_") and value != defaults[name]:
+            raise ValueError(f"--{name.replace('_', '-')} applies to --sparql; an adapter has its own options")
 
 
 def _live_adapter(args: argparse.Namespace) -> SnapshotAdapter:
@@ -323,6 +331,8 @@ def _run_population(args: argparse.Namespace) -> str:
         raise ValueError("exactly one of --data, --sparql or --adapter is required")
     if args.adapter is None and (args.adapter_option or args.adapter_config is not None):
         raise ValueError("--adapter-option and --adapter-config need --adapter")
+    if args.adapter is not None:
+        _refuse_sparql_options(args)
     if args.data is None and args.input_inference is not None:
         how = "--sparql-inference" if args.adapter is None else "an option of its adapter"
         raise ValueError(f"--input-inference applies to --data; declare a live store's inference with {how}")

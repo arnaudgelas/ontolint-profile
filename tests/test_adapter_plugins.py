@@ -127,10 +127,55 @@ def test_an_unknown_name_lists_the_installed_ones(install: Install, run: Run) ->
     assert "expects the name" in _error(run("--adapter", f"bolt://u:{HIDDEN}@store.test"))
 
 
-def test_a_name_that_two_packages_register_is_refused(install: Install, run: Run) -> None:
+@pytest.mark.parametrize("target", ["second_store:make", "fake_store:make"])  # also for the same function
+def test_a_name_that_two_packages_register_is_refused(install: Install, run: Run, tmp_path: Path, target: str) -> None:
     install()
     install(package="second_store")
-    assert "several packages register an adapter 'fake': fake_store, second_store" in _error(run("--adapter", "fake"))
+    entry_points = tmp_path / "second_store" / "second_store-1.0.dist-info" / "entry_points.txt"
+    entry_points.write_text(f"[ontolint_profile.adapters]\nfake = {target}\n", encoding="utf-8")
+    message = "adapter 'fake' is registered more than once, by: fake_store, second_store"
+    assert message in _error(run("--adapter", "fake"))
+
+
+@pytest.mark.parametrize(
+    "option",
+    [("--sparql-limit", "5"), ("--sparql-max-pages", "1"), ("--sparql-graph", "http://g"), ("--sparql-allow-partial",)],
+)
+def test_an_option_for_sparql_is_refused(install: Install, run: Run, option: tuple[str, ...]) -> None:
+    install()
+    assert f"{option[0]} applies to --sparql" in _error(run("--adapter", "fake", *option))
+
+
+@pytest.mark.parametrize("name", ["exact_lexical_forms", "placeholder_base", "fetch"])
+def test_an_attribute_that_raises(install: Install, run: Run, name: str) -> None:
+    install(f"{ADAPTER}\ndef broken(self): raise OSError('{HIDDEN}')\nAdapter.{name} = property(broken)")
+    assert "could not be set up: OSError (its text is not shown" in _error(run("--adapter", "fake"))
+
+
+def test_a_base_that_is_no_text(install: Install, run: Run) -> None:
+    install(f"{ADAPTER}\nAdapter.placeholder_base = object()")
+    assert "placeholder_base must be a text or None" in _error(run("--adapter", "fake"))
+
+
+def test_a_graph_that_still_reads_the_store_is_read_in_full_first(install: Install, run: Run) -> None:
+    """A store that fails while the profiler reads it would fail outside of what is checked."""
+    remote = """
+from rdflib.plugins.stores.memory import Memory
+class Remote(Memory):
+    down = False
+    def triples(self, *args, **kwargs):
+        if Remote.down: raise OSError("s3cret")
+        return super().triples(*args, **kwargs)
+def fetch(self):
+    graph = Graph(store=Remote())
+    graph.parse(data="<http://e.test/a> a <http://e.test/C> .", format="turtle")
+    Remote.down = self.options.get("down") == "yes"
+    return graph, SnapshotDeclaration(**DECLARED)
+Adapter.fetch = fetch
+"""
+    install(f"{ADAPTER}\n{remote}")
+    assert run("--adapter", "fake")[0] == 0
+    assert "unusable result: OSError" in _error(run("--adapter", "fake", "--adapter-option", "down=yes"))
 
 
 @pytest.mark.parametrize(
@@ -158,6 +203,7 @@ def test_wrong_arguments(install: Install, run: Run, arguments: tuple[str, ...],
     [
         (f'{{"password": "{HIDDEN}",\n}}'.encode(), "not valid JSON in UTF-8 (line "),
         (f'["{HIDDEN}"]'.encode(), "expected a JSON object"),
+        (b"[" * 200_000, "not valid JSON in UTF-8"),
         (f'{{"password": "{HIDDEN}\xe9"}}'.encode("latin-1"), "not valid JSON in UTF-8"),
     ],
 )
@@ -212,9 +258,19 @@ def test_an_adapter_that_cannot_be_made(install: Install, run: Run, code: str, m
         (f"DECLARED['inference'] = '{HIDDEN}'", "inference must be one of unknown, none"),
         ("DECLARED['pagination'] = {'method': object()}", "returned an unusable result: TypeError"),
         ("DECLARED['endpoint'] = None", "returned an unusable result: TypeError"),
+        ("DECLARED['pagination'] = {1: 1, 'a': 1}", "returned an unusable result: TypeError"),
+        ("DECLARED['warnings'] = None", "warnings must be a list of texts"),
+        ("DECLARED['warnings'] = 'text'", "warnings must be a list of texts"),
+        ("DECLARED['warnings'] = [1]", "warnings must be a list of texts"),
+        ("DECLARED['projection'] = {'source_model': 'x'}", "projection must be a Projection or None"),
+        (
+            "def fetch(self): import rdflib; return rdflib.Dataset(), SnapshotDeclaration(**DECLARED)",
+            "must return a Graph and a SnapshotDeclaration",
+        ),
     ],
 )
 def test_an_adapter_that_fails_or_breaks_the_contract(install: Install, run: Run, change: str, message: str) -> None:
     replaced = f"{change}\nAdapter.fetch = fetch" if change.startswith("def") else change
     install(f"{ADAPTER}\n{replaced}")
-    assert message in _error(run("--adapter", "fake"))
+    for output in ("json", "text"):
+        assert message in _error(run("--adapter", "fake", "--format", output))
