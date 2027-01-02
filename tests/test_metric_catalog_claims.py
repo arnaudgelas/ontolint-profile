@@ -153,7 +153,7 @@ def _shapes(tmp: Path, shapes: str, data: str) -> dict[str, Any]:
     return _profile(tmp, "", data, shapes_path=tmp / "shapes.ttl")["shapes"]
 
 
-@pytest.mark.parametrize("constraint", ['sh:js [ sh:jsFunctionName "f" ]', "sh:rule [ a sh:TripleRule ]"])
+@pytest.mark.parametrize("constraint", ['sh:js [ sh:jsFunctionName "f" ]', "sh:expression false"])
 def test_a_node_of_a_shape_that_is_never_run_does_not_count_as_conforming(tmp_path: Path, constraint: str) -> None:
     out = _shapes(tmp_path, f"e:S a sh:NodeShape ; sh:targetClass e:C ; {constraint} .", "e:a a e:C .")
     assert out["shapes"]["https://e.test/S"]["status"] == "not_evaluable"

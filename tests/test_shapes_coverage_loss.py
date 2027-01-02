@@ -27,8 +27,8 @@ def run(shapes: str, data: str = _DATA) -> dict[str, Any]:
         (f"ex:S sh:targetClass ex:C ; {_JS} .", {"js": 2}),
         # a node withheld for two reasons counts under both
         (
-            f"ex:S sh:targetClass ex:C ; {_JS} . ex:T sh:targetClass ex:D ; sh:rule [ a sh:Rule ] .",
-            {"js": 2, "rule": 2},
+            f"ex:S sh:targetClass ex:C ; {_JS} . ex:T sh:targetClass ex:D ; sh:expression false .",
+            {"js": 2, "expression": 2},
         ),
         # handed on through any chain of references, under the name of what started it
         (f"ex:S sh:targetClass ex:C ; sh:node ex:M . ex:M sh:node ex:B . ex:B a sh:NodeShape ; {_JS} .", {"js": 2}),
@@ -59,19 +59,20 @@ def test_nodes_without_a_verdict_are_counted_per_construct(shapes: str, expected
 def test_overlapping_direct_and_negated_causes_are_attributed_by_hand() -> None:
     """Worked out by hand, node by node.
 
-    ex:S targets a, b, c: its own sh:js, and sh:not of ex:B, which has an sh:rule. ex:T targets c, d: only sh:node ex:B.
+    ex:S targets a, b, c: its own sh:js, and sh:not of ex:B, which has an sh:expression. ex:T targets c, d: only
+    sh:node ex:B.
     ex:S also requires a name, which a lacks: a fails for certain. So a has a verdict; b and c are withheld by js and
-    by rule; d by rule alone. ex:U targets e and is checked in full.
+    by expression; d by expression alone. ex:U targets e and is checked in full.
     """
     data = """ex:a a ex:C . ex:b a ex:C ; ex:name "b" . ex:c a ex:C, ex:D ; ex:name "c" . ex:d a ex:D .
         ex:e a ex:E ."""
     graph = run(
         f"""ex:S sh:targetClass ex:C ; {_JS} ; sh:not ex:B ; sh:property [ sh:path ex:name ; sh:minCount 1 ] .
-        ex:T sh:targetClass ex:D ; sh:node ex:B . ex:B a sh:NodeShape ; sh:rule [ a sh:TripleRule ] .
+        ex:T sh:targetClass ex:D ; sh:node ex:B . ex:B a sh:NodeShape ; sh:expression false .
         ex:U sh:targetClass ex:E ; sh:class ex:E .""",
         data,
     )
-    assert graph["unevaluated_by_construct"] == {"js": 2, "rule": 3}  # {b, c} and {b, c, d}
+    assert graph["unevaluated_by_construct"] == {"js": 2, "expression": 3}  # {b, c} and {b, c, d}
     assert graph["unevaluated_node_count"] == 3
     assert (graph["target_node_count"], graph["violating_node_count"], graph["conforming_node_count"]) == (2, 1, 1)
 

@@ -216,7 +216,7 @@ def test_what_was_and_was_not_evaluated_adds_up_over_every_mechanism() -> None:
         ex:S1 sh:targetClass ex:C1 ; sh:class ex:Absent .
         ex:S2 sh:targetClass ex:C2 ; sh:js [ sh:jsFunctionName "f" ] .
         ex:S3 sh:targetClass ex:C3 ; sh:property [ sh:path ex:p ; sh:node ex:S3 ] .
-        ex:S4 sh:targetClass ex:C4 ; sh:not [ sh:rule [ a sh:TripleRule ] ] .
+        ex:S4 sh:targetClass ex:C4 ; sh:not [ sh:expression false ] .
         ex:S5 sh:targetClass ex:C5 ; sh:sparql [ sh:select "SELECT $this WHERE {{ FILTER(<urn:f>(1)) }}" ] .
         ex:S6 sh:targetClass ex:C6 ; ex:flag 1, 2 .
         ex:S7 sh:targetClass ex:C7 ; sh:sparql [ sh:select "SELECT $this WHERE {{ $this a <urn:absent> }}" ] .
@@ -228,5 +228,5 @@ def test_what_was_and_was_not_evaluated_adds_up_over_every_mechanism() -> None:
     assert counts == {"conforming_node_count": 2, "violating_node_count": 2, "unevaluated_node_count": 5}
     assert graph["target_node_count"] == 4
     assert {c["construct"] for c in graph["skipped_constraints"]} == {
-        "js", "recursion", "rule", "sparql_function", "sparql_choice", "negated_unevaluated_shape",
+        "js", "recursion", "expression", "sparql_function", "sparql_choice", "negated_unevaluated_shape",
     }  # fmt: skip

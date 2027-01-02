@@ -360,6 +360,7 @@ def test_after_a_failed_validation_nothing_claims_knowledge_of_the_report(
         "excluded_shapes",
         "unevaluable_shapes",
         "skipped_constraints",
+        "shapes_with_unapplied_rules",
     }
     for entry in r["shapes"].values():
         assert {k for k, v in entry.items() if v is None} == _ENTRY_UNKNOWN

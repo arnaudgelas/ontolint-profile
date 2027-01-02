@@ -483,6 +483,9 @@ def text_report(profile: PopulationProfile) -> str:
                 + (f"; results can be withheld for {withheld}" if withheld else "")
                 + " (see shapes.graph.skipped_constraints)"
             )
+        if shapes["shapes_with_unapplied_rules"]:
+            with_rules = len(shapes["shapes_with_unapplied_rules"])
+            lines.append(f"shapes whose rules (sh:rule) were not applied: {with_rules} (the data is checked as given)")
         if shapes["excluded_shapes"]:
             lines.append(f"shapes excluded as deactivated: {len(shapes['excluded_shapes'])}")
     return "\n".join(lines)

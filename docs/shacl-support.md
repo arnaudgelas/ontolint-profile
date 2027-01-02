@@ -14,9 +14,10 @@ rule is that a construct known not to be checked never reads as conforming: the 
 | `sh:sparql` constraints, custom components with `sh:ask` or `sh:select` validators | yes, under the conditions below | `not_evaluable`, listed as `sparql_function` or `sparql_choice`, and their results dropped |
 | A query that contains `$shapesGraph` | no: SHACL 1.0 (section 5.3.2) leaves it to the processor | `not_evaluable`, listed as `sparql_shapes_graph`, and the results of that constraint on the shape dropped |
 | `sh:target` | no | the shape is `not_evaluable`, listed as `target` and in `shapes_with_unknown_targets`; the nodes are unknown. Any node could be one of them, so a node that passes the shapes known to target it still counts as conforming |
-| `sh:rule`, `sh:expression`, `sh:values`, `sh:js` | no | `not_evaluable`, listed under that name; results found on the asserted values stay |
+| `sh:rule` | not applied | the shape is evaluated on the triples as given, and listed in `shapes_with_unapplied_rules`. A rule adds triples and checks none. The verdict after the rules can differ: apply them first and profile the result if it matters |
+| `sh:expression`, `sh:values`, `sh:js` | no | `not_evaluable`, listed under that name; results found on the asserted values stay |
 | Any other property of a shape in the namespace `http://www.w3.org/ns/shacl#`: a misspelling such as `sh:minCout`, or a constraint of a later SHACL version such as `sh:memberShape` | no | `not_evaluable`, listed as `unknown_parameter` with the name in `parameter` |
-| `sh:entailment` | no | the whole validation fails: `shapes.error`, as SHACL 1.0 (section 1.5) requires of a processor that does not support the regime. `http://www.w3.org/ns/entailment/Simple` asks for nothing more than the triples as given and is accepted |
+| `sh:entailment` | no | the whole validation fails: `shapes.error`, as SHACL 1.0 (section 1.5) requires of a processor that does not support the regime. `http://www.w3.org/ns/entailment/Simple` asks for nothing more than the triples as given and is accepted. `sh:Rules` is how a shapes graph says that its verdict needs the rules, and is refused like the others |
 | `owl:imports`, `sh:shapesGraph`, `sh:suggestedShapesGraph` | no: only the given files are read | not listed |
 | `sh:message`, `sh:severity`, `sh:name`, `sh:description`, `sh:order`, `sh:group`, `sh:defaultValue` | annotations | no verdict depends on them |
 | JavaScript validators | no | the whole validation fails: `shapes.error` |
