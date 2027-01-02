@@ -14,7 +14,7 @@ import re
 from collections import defaultdict
 from collections.abc import Mapping
 
-from rdflib import SH, XSD, Graph, Literal
+from rdflib import OWL, RDF, SH, XSD, Graph, Literal
 from rdflib.term import Node
 
 _STRING = XSD.string  # looked up once: this is compared for every literal
@@ -67,13 +67,19 @@ def plain_strings_in_query(query: str, prefixes: Mapping[str, str]) -> str:
     return _TOKEN.sub(plain, query)
 
 
-def _declared_prefixes(shapes: Graph) -> dict[str, str]:
-    """The prefixes that queries of ``shapes`` can use. One with several namespaces is left out: which is meant depends
-    on the query."""
+def query_prefixes(shapes: Graph, holder: Node) -> dict[str, str]:
+    """The prefixes that pyshacl puts before the query of ``holder``, which depend on its ``sh:prefixes``.
+
+    A prefix with several namespaces among them is left out: pyshacl then takes any of them.
+    """
+    ontologies = set(shapes.subjects(RDF.type, OWL.Ontology))
+    general = {node for ontology in ontologies for node in shapes.objects(ontology, SH.declare)}
     declared: dict[str, set[str]] = defaultdict(set)
-    for node in shapes.objects(None, SH.declare):
-        for prefix in shapes.objects(node, SH.prefix):
-            declared[str(prefix)].update(str(namespace) for namespace in shapes.objects(node, SH.namespace))
+    for source in shapes.objects(holder, SH.prefixes):
+        own = set(shapes.objects(source, SH.declare))
+        for node in own if own and source in ontologies else own | general:
+            for prefix in shapes.objects(node, SH.prefix):
+                declared[str(prefix)].update(str(namespace) for namespace in shapes.objects(node, SH.namespace))
     declared.setdefault("xsd", {str(XSD)})  # rdflib knows it in every query
     return {prefix: next(iter(namespaces)) for prefix, namespaces in declared.items() if len(namespaces) == 1}
 
@@ -81,11 +87,13 @@ def _declared_prefixes(shapes: Graph) -> dict[str, str]:
 def plain_strings_in_shapes(shapes: Graph) -> Graph:
     """:func:`plain_strings`, for the queries of ``shapes`` as well."""
     shapes = plain_strings(shapes)
-    prefixes = _declared_prefixes(shapes)
     changed: dict[tuple[Node, Node, Node], Node] = {}
     for predicate in _QUERIES:
         for holder, query in shapes.subject_objects(predicate):
-            if isinstance(query, Literal) and (text := plain_strings_in_query(str(query), prefixes)) != str(query):
+            if not isinstance(query, Literal) or "string" not in query:
+                continue
+            text = plain_strings_in_query(str(query), query_prefixes(shapes, holder))
+            if text != str(query):
                 changed[holder, predicate, query] = Literal(text, lang=query.language, datatype=query.datatype)
     if not changed:
         return shapes
