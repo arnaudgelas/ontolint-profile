@@ -11,6 +11,7 @@ domain/range evaluation. Statuses therefore never include ``observed_invalid``.
 from __future__ import annotations
 
 import logging
+import re
 from collections import Counter, defaultdict
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
@@ -27,7 +28,7 @@ from . import _population_extras as extras
 from ._quiet import quiet_loggers
 from ._strings import plain_strings
 from ._version import SCHEMA_VERSION, __version__
-from .datatypes import profile_literals
+from .datatypes import MAX_SAMPLES, profile_literals
 from .domain_range import evaluate_domain_range
 from .exclusions import Exclusions
 from .hierarchy import analyze_hierarchy
@@ -59,6 +60,7 @@ _PROPERTY_TYPES = frozenset(
 # resolve them against the current directory as file:// URIs, which varies by run and leaks local paths. RFC 6761
 # reserves .invalid: it can never name a real host, so this placeholder is recognisable and never dereferenceable.
 PLACEHOLDER_BASE = "http://base.invalid/"
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 
 
 @dataclass(frozen=True)
@@ -635,6 +637,18 @@ def _relative_iri_count(data: Graph, context: ObservationContext) -> int | None:
     return len({term for triple in data for term in triple if isinstance(term, URIRef) and str(term).startswith(base)})
 
 
+def has_scheme(iri: URIRef) -> bool:
+    """Whether ``iri`` starts with a scheme (RFC 3986, section 3.1), as every absolute IRI does."""
+    return _SCHEME.match(iri) is not None
+
+
+def _iris_without_scheme(data: Graph) -> dict[str, Any]:
+    """IRIs that are not absolute, datatypes included. N-Triples and N-Quads forbid them; rdflib lets some through."""
+    terms = {term.datatype if isinstance(term, Literal) else term for triple in data for term in triple}
+    found = sorted(str(iri) for iri in terms if isinstance(iri, URIRef) and not has_scheme(iri))
+    return {"count": len(found), "samples": found[:MAX_SAMPLES]}
+
+
 def _graph_extras(
     data: Graph, context: ObservationContext, inferred: dict[URIRef, int], excluded_triples: int
 ) -> dict[str, Any]:
@@ -642,6 +656,7 @@ def _graph_extras(
         "named_graph_count": context.named_graph_count,
         "excluded_triple_count": excluded_triples,
         "relative_iri_count": _relative_iri_count(data, context),
+        "iris_without_scheme": _iris_without_scheme(data),
         "inferred_triples": sum(inferred.values()),
         "connected_components": extras.connected_components(data),
     }
