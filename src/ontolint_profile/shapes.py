@@ -118,6 +118,7 @@ from ._isolation import no_external_access
 from ._pyshacl_state import private_state
 from ._pyshacl_values import every_value_counts
 from ._quiet import quiet_loggers
+from ._strings import plain_strings, plain_strings_in_shapes
 from .xsd import INT_BOUNDS, PROCESS_STATE_LOCK, boolean_value, is_ill_typed
 
 MAX_VIOLATIONS = 100
@@ -1496,7 +1497,8 @@ def properties_by_target_class(shapes: Graph) -> dict[URIRef, set[URIRef]]:
 
 def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None) -> dict[str, Any]:
     """Profile SHACL ``shapes`` against ``data``; inputs are never mutated."""
-    given, shapes = shapes, _with_inherited_types(shapes)
+    data = plain_strings(data)
+    given, shapes = shapes, _with_inherited_types(plain_strings_in_shapes(shapes))
     shape_nodes = _find_shapes(shapes)
     refused = _unsupported_entailment(shapes)
     if not shape_nodes and not refused:

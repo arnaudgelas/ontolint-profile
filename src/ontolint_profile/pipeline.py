@@ -24,6 +24,7 @@ from rdflib.plugins.parsers.ntriples import unquote
 from rdflib.util import guess_format
 
 from ._isolation import no_external_access
+from ._strings import plain_strings
 from .adapters.base import SnapshotAdapter
 from .identity import profile_identity
 from .materialization import contradictions
@@ -202,6 +203,8 @@ def _assemble(
     """Profile parsed graphs. ``exact`` says whether the data graph was parsed by this package, with the text kept."""
     options = dataclasses.replace(options, exact_lexical_forms=options.exact_lexical_forms or exact)
     (ontology_graph, _), (data_graph, dataset, _) = ontology, data
+    # Each section does this for itself; done once here, none of them has to make a copy.
+    ontology_graph, data_graph = plain_strings(ontology_graph), plain_strings(data_graph)
     shapes_graph = None if options.shapes_path is None else _load(options.shapes_path, options.data_base_iri)[0]
     profile = profile_population(ontology_graph, data_graph, context=context, options=options, shapes=shapes_graph)
     scoped = dataclasses.replace(context, exclusions=effective_exclusions(context, options))

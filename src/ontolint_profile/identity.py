@@ -46,6 +46,7 @@ from rdflib.namespace import OWL
 from ontolint_profile.stats import DEFAULT_DISTRIBUTION_LIMIT, summarize
 
 from ._blank_labels import BlankLabels
+from ._strings import plain_strings
 
 _DEFAULT_PORTS = {"http": "80", "https": "443"}
 _URI_RE = re.compile(r"^([^:/?#]+):(?://([^/?#]*))?([^?#]*)(\?[^#]*)?(#.*)?$", re.DOTALL)
@@ -385,6 +386,7 @@ def profile_identity(
 ) -> dict[str, Any]:
     if distribution_limit < 0:
         raise ValueError("distribution_limit must not be negative")
+    data = plain_strings(data)
     cfg = config or IdentityConfig()
     limit = max(0, cfg.sample_limit)
     triples: Triples = list(data)

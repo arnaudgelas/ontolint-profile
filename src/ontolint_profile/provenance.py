@@ -33,6 +33,7 @@ from typing import Any, cast
 from rdflib import RDF, BNode, Dataset, Graph, URIRef
 from rdflib.term import Node
 
+from ._strings import plain_strings
 from .datatypes import profile_literals
 from .domain_range import evaluate_domain_range
 from .population import (
@@ -296,7 +297,8 @@ def profile_named_graphs(  # noqa: PLR0913
     options = _scoped_options(options or ProfileOptions(reasoning=reasoning, exact_lexical_forms=exact_lexical_forms))
     reasoning, exact_lexical_forms = options.reasoning, options.exact_lexical_forms
     mapping = dict((options_source_map if source_of is None else source_of) or {})
-    entries = _graph_entries(data)
+    ontology = plain_strings(ontology)
+    entries = {graph_id: plain_strings(graph) for graph_id, graph in _graph_entries(data).items()}
     by_source: dict[str, list[str]] = {}
     graphs: dict[str, Any] = {}
     parent = context or ObservationContext()
