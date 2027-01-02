@@ -85,6 +85,16 @@ def test_every_name_the_agent_instructions_give_is_in_the_file_they_give() -> No
     assert missing == []
 
 
+def test_every_step_for_an_agent_fills_a_section_of_the_template() -> None:
+    text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    template = (ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
+    template = re.sub(r"<!--.*?-->", "", template, flags=re.DOTALL)  # the examples have headings too
+    sections = {heading.strip() for heading in re.findall(r"^#+ (.+)$", template, flags=re.MULTILINE)}
+    named = re.findall(r"(?<!\*)\*([A-Z][^*\n]+)\*(?!\*)", text)
+    assert len(named) >= 15
+    assert [name for name in named if name not in sections] == []
+
+
 def test_claude_code_reads_the_instructions_of_every_agent() -> None:
     # An import and not a symbolic link, which a clone on Windows turns into a text file.
     assert not (ROOT / "CLAUDE.md").is_symlink()
