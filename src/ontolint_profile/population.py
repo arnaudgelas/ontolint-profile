@@ -25,6 +25,7 @@ from rdflib.term import Node
 
 from . import _population_extras as extras
 from ._quiet import quiet_loggers
+from ._strings import plain_strings
 from ._version import SCHEMA_VERSION, __version__
 from .datatypes import profile_literals
 from .domain_range import evaluate_domain_range
@@ -709,8 +710,8 @@ def profile_population(  # noqa: PLR0913
     read.
     """
     return build_profile(
-        ontology,
-        data,
+        plain_strings(ontology),
+        plain_strings(data),
         context=context,
         include_deprecated=include_deprecated,
         include_terms=include_terms,
