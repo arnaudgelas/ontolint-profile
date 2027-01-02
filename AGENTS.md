@@ -44,8 +44,15 @@ go back and correct it. A small change goes through the same steps, with a line 
 7. Update the tests again if the design has cases of its own. *Tests*
 8. Plan the edits: code, tests, documentation, changelog. *Changes*
 9. Implement the plan.
-10. Verify that it is built right: every check in [`CONTRIBUTING.md`](CONTRIBUTING.md#check-your-change). Then break
-    the new code on purpose and see a test fail. *Verification*
+10. Verify that it is built right. *Verification*
+    - Run every check in [`CONTRIBUTING.md`](CONTRIBUTING.md#check-your-change). `ruff format --check`, `ruff check`,
+      `pyright`, both `mypy` runs and the whole test suite end without an error. Fix the cause of a finding; an ignore
+      comment is the last resort, and names its rule and its reason.
+    - Mutate the code you changed, and see the new tests fail. For one module and its tests:
+      `uv run --locked pytest tests/test_stats.py --gremlins --gremlin-targets=src/ontolint_profile/stats.py`. It
+      changes comparisons, arithmetic, boolean logic and return values only, so also break by hand what it does not
+      reach: leave out a line, a sort, a limit or a special case. For each mutant that survives, add a test or say why
+      it does not matter.
 11. Validate that it solves the problem: run the case of the user, on realistic input if you can. *Validation*
 12. Think about what could go wrong, soon and later, and what you did not prove. *Impact*, *Risk and limitations*
 
