@@ -397,6 +397,13 @@ def _relative_iri_lines(profile: PopulationProfile) -> list[str]:
     return [f"relative IRIs: {count} (resolved against {PLACEHOLDER_BASE}; pass --base-iri to resolve them for real)"]
 
 
+def _scheme_lines(profile: PopulationProfile) -> list[str]:
+    found = profile.graph["iris_without_scheme"]
+    if not found["count"]:
+        return []
+    return [f"IRIs without a scheme: {found['count']}, kept as written, for example <{found['samples'][0]}>"]
+
+
 def _materialization_lines(profile: PopulationProfile) -> list[str]:
     evidence = profile.context.get("materialization_evidence")
     if not evidence:
@@ -461,6 +468,7 @@ def text_report(profile: PopulationProfile) -> str:
         *_materialization_lines(profile),
         *_exclusion_lines(profile),
         *_relative_iri_lines(profile),
+        *_scheme_lines(profile),
         *_semantic_lines(profile),
     ]
     if profile.shapes is not None:

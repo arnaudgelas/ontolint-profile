@@ -42,6 +42,7 @@ from .population import (
     ProfileOptions,
     build_profile,
     effective_exclusions,
+    has_scheme,
 )
 from .reasoning import Mode, type_index, unresolved_imports
 from .stats import DEFAULT_DISTRIBUTION_LIMIT
@@ -352,6 +353,11 @@ def profile_named_graphs(  # noqa: PLR0913
     return {
         "graph_count": len(entries),
         "unmatched_source_map_graphs": sorted(mapping.keys() - entries.keys()),
+        "graph_names_without_scheme": sorted(
+            str(graph.identifier)
+            for graph in _graph_entries(data).values()
+            if isinstance(graph.identifier, URIRef) and not has_scheme(graph.identifier)
+        ),
         "graphs": graphs,
         "sources": sources,
         "datatype_by_source": dict(sorted(datatypes.items())),
