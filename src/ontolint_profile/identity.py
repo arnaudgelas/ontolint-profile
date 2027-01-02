@@ -166,10 +166,12 @@ Triples = list[tuple[Any, Any, Any]]
 
 
 def _same_as(triples: Triples, data: Graph) -> dict[str, Any]:
-    same = [(s, o) for s, p, o in triples if p == OWL.sameAs]
+    stated = [(s, o) for s, p, o in triples if p == OWL.sameAs]
+    same = [(s, o) for s, o in stated if _is_res(o)]  # a literal is no individual, so it has no equivalent
     reciprocal = sum(1 for s, o in same if (o, OWL.sameAs, s) in data)
     return {
         "count": len(same),
+        "literal_object_count": len(stated) - len(same),
         "reciprocal_count": reciprocal,
         "reciprocal_rate": _rate(reciprocal, len(same)),
         "self_links": sum(1 for s, o in same if s == o),
