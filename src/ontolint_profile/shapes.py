@@ -23,7 +23,7 @@ Semantics:
 * ``sh:sparql`` constraints (SHACL-SPARQL, section 5) are run by pyshacl, so their shapes are evaluated like any other.
   The SPARQL in a shapes graph is executed on the data.
 * ``not_evaluable``: the shape was not fully checked. pyshacl is run without the Advanced Features and JavaScript, so it
-  ignores ``sh:js``, ``sh:rule``, ``sh:expression``, ``sh:values``, a ``sh:qualifiedValueShape`` on a node shape and any
+  ignores ``sh:js``, ``sh:expression``, ``sh:values``, a ``sh:qualifiedValueShape`` on a node shape and any
   ``sh:`` property it does not know (a misspelling, or a constraint of a later SHACL version); a SPARQL query (of
   ``sh:sparql`` or of the validator a custom constraint component uses on that shape) cannot read ``$shapesGraph``, nor
   call a function rdflib has no implementation for, such as one the shapes graph declares, so the results of that
@@ -39,6 +39,9 @@ Semantics:
   ``negated_unevaluated_shape``, whether or not there was a result to drop. A shape with a custom ``sh:target`` is also
   ``not_evaluable``, because which nodes it selects is unknown, and so are the shapes it hands nodes to through
   ``sh:property``; the nodes its other targets select are checked.
+* ``sh:rule`` is not applied either, but it adds triples and checks none, so the verdict on the triples as given is
+  complete. The shape is evaluated and listed in ``shapes_with_unapplied_rules``. A shapes graph whose verdict needs the
+  rules says so with ``sh:entailment sh:Rules`` (SHACL-AF, "The sh:Rules Entailment Regime"), which is refused.
 * At graph level a node conforms only if every shape that targets it was checked in full. A node with a finding does
   not conform, however it was checked. The other nodes targeted by a shape that was not checked in full have no verdict:
   they are left out of the node counts and rates, and counted in ``unevaluated_node_count``.
@@ -127,7 +130,7 @@ _SIMPLE_ENTAILMENT = "http://www.w3.org/ns/entailment/Simple"
 _RECURSION_PASSES = 6  # pyshacl backs out of a recursive shape before this many levels
 _SEVERITIES = ("Info", "Violation", "Warning")
 _TARGET_PREDS = (SH.targetClass, SH.targetNode, SH.targetSubjectsOf, SH.targetObjectsOf)
-_UNRUN_PREDS = (SH.js, SH.rule, SH.expression, URIRef(f"{SH}values"))  # constraints pyshacl ignores as it is run here
+_UNRUN_PREDS = (SH.js, SH.expression, URIRef(f"{SH}values"))  # constraints pyshacl ignores as it is run here
 _UNEVALUABLE_TARGETS = (SH.target,)
 _MISSING = frozenset({"MinCountConstraintComponent", "QualifiedMinCountConstraintComponent"})
 _EXCESS = frozenset({"MaxCountConstraintComponent", "QualifiedMaxCountConstraintComponent"})
@@ -502,6 +505,10 @@ def _deactivation(shapes: Graph, shape: Node) -> str:
         return "off" if value.value else "on"
     # pyshacl tests bool(value.value): whatever it skips must not be reported as evaluated
     return "invalid" if value.value else "on"
+
+
+def _has_active_rule(shapes: Graph, shape: Node) -> bool:
+    return any(_deactivation(shapes, rule) != "off" for rule in shapes.objects(shape, SH.rule))
 
 
 def _is_disjoint(shapes: Graph, shape: Node) -> bool:
@@ -1319,6 +1326,7 @@ def _empty_graph_summary() -> dict[str, Any]:
         "excluded_shapes": [],
         "unevaluable_shapes": [],
         "skipped_constraints": [],
+        "shapes_with_unapplied_rules": [],
     }
 
 
@@ -1575,6 +1583,7 @@ def profile_shapes(data: Graph, shapes: Graph, *, ontology: Graph | None = None)
         "unevaluated_node_count": None if error is not None else len(unchecked),
         "unevaluated_by_construct": None if error is not None else _unevaluated_by_construct(unchecked, own, causes),
         "skipped_constraints": sorted(skipped, key=lambda d: (d["shape"], d["construct"], d.get("parameter", ""))),
+        "shapes_with_unapplied_rules": sorted(label(s) for s in shape_nodes - excluded if _has_active_rule(shapes, s)),
     }
 
     samples = sorted(({k: v for k, v in r.items() if not k.startswith("_")} for r in results), key=_sort_key)

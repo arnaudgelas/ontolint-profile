@@ -22,7 +22,7 @@ _PREFIXES = """
 """
 _EX = "https://example.test/"
 _JS = 'sh:js [ sh:jsFunctionName "f" ]'
-_UNRUN = [_JS, "sh:rule [ a sh:TripleRule ]", "sh:expression false"]
+_UNRUN = [_JS, "sh:values [ sh:path ex:p ]", "sh:expression false"]
 _NODE_COUNTS = (
     "conforming_node_count",
     "violating_node_count",

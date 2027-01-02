@@ -26,8 +26,8 @@ Measured with `scripts/measure_shacl_coverage.py`, pyshacl 0.40.2 and rdflib 7.6
 
 | Shapes | Data | Targeted | No verdict | Construct | Reported rate | Rate over all targets |
 | --- | --- | --- | --- | --- | --- | --- |
-| [Brick](https://brickschema.org) 1.5.0 | eight example buildings of its repository | 272 | 230 (84.6%) | `rule` | 14.3% | 2.2% to 86.8% |
-| Brick 1.5.0 | the same and Brick itself | 1,239 | 1,108 (89.4%) | `rule` | 96.2% | 10.2% to 99.6% |
+| [Brick](https://brickschema.org) 1.5.0 | eight example buildings of its repository | 272 | 0 | | 0.4% | 0.4% |
+| Brick 1.5.0 | the same and Brick itself | 1,239 | 0 | | 9.8% | 9.8% |
 | DCAT-AP 3.0.0 | catalogue page of data.gov.ie | 1,422 | 0 | | 7.2% | 7.2% |
 | DCAT-AP 3.0.0 | catalogue page of open.canada.ca | 917 | 0 | | 100% | 100% |
 | DCAT-AP 3.0.0 | catalogue page of data.nsw.gov.au | 501 | 0 | | 79.4% | 79.4% |
@@ -35,10 +35,13 @@ Measured with `scripts/measure_shacl_coverage.py`, pyshacl 0.40.2 and rdflib 7.6
 | SHACL for SHACL (W3C) | the DCAT-AP shapes | 342 | 0 | | 0% | 0% |
 
 The QUDT shapes themselves could not be used: pyshacl rejects one of their lists, which is reported as
-`shapes.error`. The shapes above that use only SHACL Core and no recursion lose nothing. **Brick loses most of its coverage to `sh:rule` alone:** 1,310
-of its 2,461 shapes carry one. With the rules removed from the shapes graph, the same buildings give the same 14
-results on the same 6 nodes, all 272 nodes have a verdict, and the rate is 2.2%. A rule adds triples and checks none, so
-whether it should withhold a verdict on the triples as given is an open question.
+`shapes.error`. The shapes above that use only SHACL Core and no recursion lose nothing. Brick has rules (`sh:rule`) on
+1,310 of its 2,461 shapes. They are not applied, and withhold no verdict: a rule adds triples and checks none. With the
+rules removed from the shapes graph, the results are the same.
+
+Until version 0.4.3 these rows were 230 of 272 nodes without a verdict and a reported rate of 14.3%, and 1,108 of 1,239
+and 96.2%. Rules withheld the verdict, and 8 of the 14 results on the buildings were wrong: one of them writes
+`"AC"^^xsd:string` where the shapes list `"AC"`, which is the same value (#87).
 
 On the 121 validation tests of the W3C SHACL test suite no node is without a verdict where validation succeeds, 111
 agree and 7 fail where a

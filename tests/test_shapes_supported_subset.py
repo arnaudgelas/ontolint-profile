@@ -313,7 +313,7 @@ def test_values_that_are_equal_but_not_the_same_term_are_a_choice() -> None:
 def test_the_catalog_names_every_construct_that_can_be_listed() -> None:
     source = (Path(__file__).resolve().parent.parent / "src" / "ontolint_profile" / "shapes.py").read_text("utf-8")
     constructs = set(re.findall(r'"construct": "(\w+)"', source)) | set(re.findall(r'= "(sparql_\w+)"', source))
-    constructs |= {"js", "rule", "expression", "values", "qualifiedValueShape", "target", "recursion", "deactivated"}
+    constructs |= {"js", "expression", "values", "qualifiedValueShape", "target", "recursion", "deactivated"}
     assert {"unknown_parameter", "negated_unevaluated_shape", "sparql_choice"} <= constructs
     (row,) = [r for r in _CATALOG.read_text("utf-8").splitlines() if "`shapes.graph.skipped_constraints.**`" in r]
     assert {c for c in constructs if f"`{c}`" not in row} == set()
