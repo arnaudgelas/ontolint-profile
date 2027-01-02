@@ -10,7 +10,7 @@ from rdflib import SH, XSD, Dataset, Graph, Literal, Namespace
 from rdflib.compare import isomorphic
 
 from ontolint_profile import ProfileOptions, profile_files, profile_population
-from ontolint_profile._strings import plain_strings, plain_strings_in_query, plain_strings_in_shapes
+from ontolint_profile._strings import plain_strings, plain_strings_in_query, plain_strings_in_shapes, query_prefixes
 from ontolint_profile.identity import IdentityConfig, profile_identity
 from ontolint_profile.provenance import profile_named_graphs
 from ontolint_profile.shapes import profile_shapes
@@ -163,20 +163,57 @@ def test_only_the_datatype_of_a_literal_is_removed_from_a_query(query: str, expe
     assert plain_strings_in_query(query, {"xsd": str(XSD)}) == (query if expected == "same" else expected)
 
 
+XS = 'sh:declare [ sh:prefix "xs" ; sh:namespace "http://www.w3.org/2001/XMLSchema#"^^xsd:anyURI ]'
+OTHER = 'sh:declare [ sh:prefix "xs" ; sh:namespace "http://other.test/"^^xsd:anyURI ]'
+
+
+@pytest.mark.parametrize(
+    ("declared", "found"),
+    [
+        (f"e:o {XS} .", True),
+        (f"e:o {OTHER} .", False),
+        (f"e:o {XS} . e:o2 {OTHER} .", True),  # the query does not use e:o2 (#256)
+        (f"e:o {OTHER} . e:o2 {XS} .", False),
+        (f"e:o a owl:Ontology ; {XS} . e:o2 a owl:Ontology ; {OTHER} .", True),  # an ontology has its own only
+        (f"e:o2 a owl:Ontology ; {XS} .", True),  # without any of its own, those of every ontology
+        (f"e:o a owl:Ontology . e:o2 a owl:Ontology ; {XS} .", True),
+        (f"e:o2 {XS} .", None),
+    ],
+)
+def test_a_prefix_means_what_it_means_in_the_query(declared: str, found: bool | None) -> None:
+    """Checked against what pyshacl does: the query looks for the value by its datatype and by its text."""
+    shapes = _ttl(f"""e:S a sh:NodeShape ; sh:targetNode e:a , e:b ; sh:sparql [ sh:prefixes e:o ;
+        sh:select '''SELECT $this WHERE {{ $this <http://e.test/p> "x"^^xs:string }}''' ] . {declared}""")
+    data = _ttl('e:a <http://e.test/p> "x" . e:b <http://e.test/p> "x"^^xsd:string .')
+    result = profile_shapes(data, shapes)
+    assert ("error" in result) is (found is None)  # the query has a prefix that nothing declares
+    if found is not None:
+        assert len(result["violations"]) == (2 if found else 0)
+
+
+def test_each_query_has_its_own_prefixes() -> None:
+    shapes = _ttl(
+        f"e:q1 sh:prefixes e:o . e:q2 sh:prefixes e:o2 . e:o {XS} . e:o2 {OTHER} . e:q3 sh:prefixes e:o , e:o2 ."
+    )
+    assert query_prefixes(shapes, E.q1)["xs"] == str(XSD)
+    assert query_prefixes(shapes, E.q2)["xs"] == "http://other.test/"
+    assert "xs" not in query_prefixes(shapes, E.q3)  # pyshacl takes any of the two
+
+
 @pytest.mark.parametrize(
     ("declared", "found"),
     [
         ("", True),  # rdflib knows xsd: in every query
         ('e:o sh:declare [ sh:prefix "xsd" ; sh:namespace "http://e.test/" ] .', False),
         (
-            """e:o sh:declare [ sh:prefix "xsd" ; sh:namespace "http://www.w3.org/2001/XMLSchema#" ] .
-            e:o2 sh:declare [ sh:prefix "xsd" ; sh:namespace "http://e.test/" ] .""",
+            """e:o sh:declare [ sh:prefix "xsd" ; sh:namespace "http://www.w3.org/2001/XMLSchema#" ] ,
+            [ sh:prefix "xsd" ; sh:namespace "http://e.test/" ] .""",
             False,
-        ),  # which one is not known
+        ),  # pyshacl takes any of the two
     ],
 )
-def test_a_prefix_means_what_the_shapes_graph_says(declared: str, found: bool) -> None:
-    shape = """e:S sh:sparql [ sh:select 'SELECT $this { $this ?p "x"^^xsd:string }' ] . """
+def test_the_prefix_xsd_can_be_declared(declared: str, found: bool) -> None:
+    shape = """e:S sh:sparql [ sh:prefixes e:o ; sh:select 'SELECT $this { $this ?p "x"^^xsd:string }' ] . """
     (query,) = plain_strings_in_shapes(_ttl(shape + declared)).objects(None, SH.select)
     assert ("xsd:string" not in str(query)) is found
 
