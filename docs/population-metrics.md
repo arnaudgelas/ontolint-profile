@@ -501,6 +501,37 @@ Snapshot description and semantic profiling, as in the phase list above. `contex
 - The userinfo, query string and fragment of the endpoint URL are left out of the report, warnings and error messages, and errors do not quote header values, the response or a parser's excerpt of it; while a response is parsed, rdflib's log records and warnings about its terms are dropped, so a bad literal or IRI of the store is not logged either. **The path is kept**: it names the repository, and it is written to every report. Do not profile an endpoint whose path holds a token if the report is shared; send the token as a header where the store allows it. This covers what the endpoint configuration holds, not the data: the `--sparql-graph` IRI is reported as it is, and whatever parses as RDF is data: IRIs and sample literals of the store appear in the report, even if a server built them from the request.
 - An `Authorization` value can come from `ONTOLINT_SPARQL_AUTHORIZATION`, which keeps it out of the process list; surrounding spaces and newlines are trimmed. Redirects are refused, because urllib would replay the request headers to the new target. The error shows where the redirect pointed: its scheme, host, port and **path**, without credentials, query string or fragment. The server chooses that path, and a token it puts there is printed. `--sparql-graph` rejects characters that are not valid in an IRI instead of escaping them. Blank node labels are not stable across responses: a fetch whose blank nodes arrived in several pages carries a warning and is never `complete`, because their structure may be split. A page size of at least the number of triples avoids this, if the store returns that much at once.
 
+#### Adapters for other stores
+
+An adapter for a store that does not hold RDF, such as a labeled property graph read with openCypher, makes the triples
+itself. The profile then describes the store through a mapping, and the adapter has to say so. It fills the
+`SnapshotDeclaration` as follows; every field is written to the report.
+
+| Field | What to declare |
+|---|---|
+| `adapter` | A short fixed name, such as `opencypher`. |
+| `endpoint` | `declared_endpoint(url)` from `ontolint_profile.adapters`, which removes the user name, password, query string and fragment of a URL of any scheme (`bolt://`, `neo4j+s://`) and refuses one with a literal `@` after the host, where the end of the password is unclear. If one address serves several databases, add the name of the one that was read as the path. |
+| `pagination` | `method`, `page_size` and `pages_fetched`. The method is `limit_offset`, `keyset` (each page starts after the last key of the one before) or `stream` (one result read to its end, with `page_size` `None`). |
+| `sampling` | `None`, or `method` and `limit`. `limit` as the method counts triples; a cap on nodes or relationships needs a name of its own, such as `node_limit`. `diff` only compares profiles with equal sampling. |
+| `completeness` | `complete` only if the adapter can show that every node and relationship was read, for example by comparing with the store's own counts. Values that the mapping leaves out do not make a read `partial`: count them in `projection`. |
+| `consistency` | `snapshot_isolated` only if everything was read in one transaction that guarantees it. Read committed, the default of several stores, does not. |
+| `named_graph` | `None` if the store has no named graphs. |
+| `triples_fetched` | The size of the graph, after the mapping. |
+| `projection` | Required: a `Projection` with the kind of store and three counts. Leave a count `None` if it was not counted; 0 says that nothing was affected. |
+| `warnings` | Everything else a reader has to know, without values from the data. |
+
+What the mapping does to the numbers:
+
+| In the store | In the graph | Read with care |
+|---|---|---|
+| A node without a stored IRI | An IRI made from its internal id (`synthetic_iri_count`) | The identity numbers, and comparisons of entities between two reads: internal ids can be reused. |
+| A label, relationship type or property key without an IRI in the mapping | An IRI that the ontology does not declare | Undeclared classes and predicates, which then show gaps of the mapping. |
+| A property of a relationship | Nothing, or a node for the relationship (`skipped_relationship_property_count`) | Completeness: the values are not in the profile. |
+| A list | One triple per distinct item (`expanded_list_count`) | `values_per_subject`, and `sh:maxCount`. |
+
+`diff` does not compare mappings, because it cannot tell a changed mapping from a changed store. Record the version of the
+mapping with `pipeline_version`; `diff` then attributes the change.
+
 ### Identity and linkage
 
 `--identity` adds `owl:sameAs` count and reciprocity, the external-link rate against an explicit list of local authorities (reported in `links.local_authorities`), isolated nodes (no link to another resource, in either direction; a record with only literals is isolated without being defective), dangling local references, URI normalization collisions, namespace-migration candidates, blank-node reuse and functional-property conflicts. Functional-property conflicts come from the ontology's `owl:FunctionalProperty` only (configured identifier properties are not assumed functional) and are `not_evaluable` without an ontology. Duplicate identifiers and fingerprint duplicates need `--identifier-property` and `--fingerprint-property` and are `not_evaluable` without them. These three checks use the status model above: `observed_valid` or `observed_invalid`, `not_applicable`, `not_observed` (nothing in the data uses the declared or configured properties, so a clean result would say nothing) or `not_evaluable`. Authorities are normalized before they are compared, and credentials in an IRI never reach the report. **Broken external links are `not_evaluable` and will stay so**: finding them means dereferencing URLs taken from untrusted data, and the profiler never opens a connection for that; a test asserts it.

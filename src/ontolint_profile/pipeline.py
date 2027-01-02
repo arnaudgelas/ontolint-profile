@@ -415,7 +415,21 @@ def _materialization_lines(profile: PopulationProfile) -> list[str]:
 
 def _snapshot_lines(profile: PopulationProfile) -> list[str]:
     snapshot: dict[str, Any] | None = profile.context.get("snapshot")
-    return [] if snapshot is None else [f"warning: {message}" for message in snapshot["warnings"]]
+    if snapshot is None:
+        return []
+    return [*_projection_lines(snapshot["projection"]), *(f"warning: {message}" for message in snapshot["warnings"])]
+
+
+def _projection_lines(projection: dict[str, Any] | None) -> list[str]:
+    if projection is None:
+        return []
+    counts = {
+        "nodes with an IRI made from an internal id": projection["synthetic_iri_count"],
+        "relationship property values left out": projection["skipped_relationship_property_count"],
+        "lists written as several triples": projection["expanded_list_count"],
+    }
+    found = "; ".join(f"{name}: {'not counted' if count is None else count}" for name, count in counts.items())
+    return [f"mapped to RDF from {projection['source_model']}; {found}"]
 
 
 def text_report(profile: PopulationProfile) -> str:
